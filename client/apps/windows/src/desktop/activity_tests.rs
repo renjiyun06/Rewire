@@ -186,6 +186,65 @@ fn activity_shows_only_matching_local_turns() {
 }
 
 #[test]
+fn forwarded_activity_uses_the_same_strip_but_not_the_local_transcript() {
+    let (mut s, _rx) = fixture();
+    let page = |stream: &str| {
+        let Event::Chat(mut page, _, _) = update(Some("b"), true) else {
+            unreachable!()
+        };
+        let v = page.view.as_mut().unwrap();
+        v.activity_stream = Some(stream.into());
+        v.control = Some(
+            serde_json::from_value(json!({
+                "online":true,"paused":false,"busy":true,"supported":true,"version":"v",
+                "currentCall":{"id":"sample","state":"running","source":"chat","summary":"task",
+                    "selector":"replyTo:","at":123,"async":false},"waitingCalls":[]
+            }))
+            .unwrap(),
+        );
+        v.pending = true;
+        v.turns = Some(vec![]);
+        page
+    };
+    let p = page("first");
+    let key = crate::activity::remote::Watch::for_page(&p).unwrap();
+    s.receive(Event::Chat(p, None, true));
+    let mut t = Timeline::new("b".into(), "sample".into());
+    for i in 1..=3 {
+        t.observe(
+            &json!({"type":"fileChange","id":i.to_string(),"changes":[{"path":"main.rs"}]}),
+            true,
+            500 * i,
+        );
+    }
+    let t = Arc::new(t);
+    s.receive(Event::Remote(key.clone(), Some(t.clone())));
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+    settle(&mut rt);
+    check_status(&rt, "activity-live");
+    assert!(rect(&rt, "activity-pending").is_none());
+    press(&mut rt, "activity-toggle");
+    press(&mut rt, "activity-group-sample-1");
+    assert!(rect(&rt, "activity-step-sample-1").is_some());
+    assert!(rect(&rt, "activity-step-sample-3").is_some());
+    press(&mut rt, "transcript-grip");
+    assert!(rect(&rt, "tab-queue").is_some());
+    assert!(rect(&rt, "tab-activity").is_none());
+    rt.state.receive(Event::Chat(page("resumed"), None, true));
+    rt.state.receive(Event::Remote(key, Some(t.clone())));
+    assert!(activity_ui::live(&rt.state).is_none());
+    let resumed = crate::activity::remote::Watch::for_page(&page("resumed")).unwrap();
+    rt.state
+        .receive(Event::Remote(resumed.clone(), Some(t.clone())));
+    assert!(activity_ui::live(&rt.state).is_some());
+    rt.state.receive(Event::Remote(resumed.clone(), None));
+    assert!(activity_ui::live(&rt.state).is_none());
+    rt.state.select("a");
+    rt.state.receive(Event::Remote(resumed, Some(t)));
+    assert!(activity_ui::live(&rt.state).is_none());
+}
+
+#[test]
 fn completion_removes_activity_before_or_after_the_reply() {
     for reply_first in [true, false] {
         let (mut s, _rx) = fixture();

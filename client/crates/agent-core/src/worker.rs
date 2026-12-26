@@ -9,6 +9,7 @@ use crate::{
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -20,6 +21,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
     Connecting,
+    Reconnecting,
     Ready,
     Busy,
     Offline,
@@ -41,11 +43,30 @@ pub type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 struct Activity {
     ready: bool,
     active: usize,
+    recovering: HashSet<String>,
+    confirmed: Option<Instant>,
 }
 impl Activity {
+    fn heartbeat(&mut self, id: &str, success: bool, notify: &Notify) {
+        let changed = if success {
+            self.confirmed = Some(Instant::now());
+            self.recovering.remove(id)
+        } else {
+            self.recovering.insert(id.to_owned())
+        };
+        if changed {
+            self.publish(notify);
+        }
+    }
+
     fn publish(&self, notify: &Notify) {
         if self.ready {
-            if self.active == 0 {
+            if !self.recovering.is_empty() {
+                notify(Event::Status(
+                    State::Reconnecting,
+                    "正在重连，已保留当前任务".into(),
+                ))
+            } else if self.active == 0 {
                 notify(Event::Status(State::Ready, "Codex 已就绪".into()))
             } else {
                 notify(Event::Status(
@@ -146,6 +167,7 @@ impl Worker {
     ) -> Result<()> {
         let activity = Mutex::new(Activity::default());
         let recheck = AtomicBool::new(false);
+        let monitor = crate::host::Monitor::start(wire.clone(), cfg.workspace.clone());
         thread::scope(|scope| {
             let mut client: Option<codex::Client> = None;
             let mut catalog = Vec::new();
@@ -175,7 +197,18 @@ impl Worker {
                     }
                     next_probe = Instant::now() + Duration::from_secs(30);
                 }
-                let next = wire.take().context("连接已断开")?;
+                let next = match wire.take_with_host(|| monitor.request(client.clone())) {
+                    Ok(next) => next,
+                    Err(err) => {
+                        // Do not abandon the registration (or blindly replay a
+                        // lost take). Resume polling only after a worker has
+                        // reconfirmed a live lease on this same connection.
+                        if crate::wire::transport_lost(&err) && self.wait_for_beat(cfg, &activity) {
+                            continue;
+                        }
+                        return Err(err).context("连接已断开");
+                    }
+                };
                 *delay = 1;
                 let Some(lease) = next else { continue };
                 // The server may have exited during the long poll. This lease has
@@ -214,8 +247,23 @@ impl Worker {
                             state.active += 1;
                             state.publish(notify);
                         }
-                        self.run_turn(cfg, wire, notify, &task, &link, recheck);
+                        let result = codex::execute_monitored(
+                            cfg,
+                            wire,
+                            &task,
+                            &link,
+                            &self.stop,
+                            notify.clone(),
+                            |ok| {
+                                activity
+                                    .lock()
+                                    .unwrap()
+                                    .heartbeat(&task.call.id, ok, notify)
+                            },
+                        );
+                        self.deliver(cfg, wire, notify, &task, result, recheck);
                         let mut state = activity.lock().unwrap();
+                        state.recovering.remove(&task.call.id);
                         state.active -= 1;
                         if !self.changed(cfg) {
                             state.publish(notify);
@@ -234,21 +282,38 @@ impl Worker {
         })
     }
 
-    fn run_turn(
+    fn wait_for_beat(&self, cfg: &Config, activity: &Mutex<Activity>) -> bool {
+        let since = Instant::now();
+        while !self.changed(cfg) && since.elapsed() < codex::HEARTBEAT_GRACE {
+            {
+                let state = activity.lock().unwrap();
+                if state.confirmed.is_some_and(|t| t >= since) {
+                    return true;
+                }
+                if state.active == 0 {
+                    return false;
+                }
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
+    fn deliver(
         &self,
-        cfg: &Config,
+        _cfg: &Config,
         wire: &Wire,
         notify: &Notify,
         lease: &crate::wire::Lease,
-        client: &codex::Client,
+        result: Result<(String, Option<crate::wire::Usage>)>,
         recheck: &AtomicBool,
     ) {
         // Each turn owns a subscription, heartbeat, call id and receipt.
         // A revoked or failing turn must not interrupt its siblings.
-        let delivered = match codex::execute(cfg, wire, lease, client, &self.stop, notify.clone()) {
+        let delivered = match result {
             Ok((text, usage)) => {
                 #[cfg(windows)]
-                let (_, proposal) = crate::guide::split_answer(&cfg.workspace, text);
+                let (_, proposal) = crate::guide::split_answer(&_cfg.workspace, text);
                 #[cfg(not(windows))]
                 drop(text); // no interactive guide editor on the service
                 let receipt = wire.finish(lease, usage);

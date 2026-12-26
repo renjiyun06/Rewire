@@ -16,7 +16,7 @@ enum Mode {
         version: u64,
     },
     New {
-        owner: String,
+        target: CreateTarget,
     },
 }
 pub(super) struct Editor {
@@ -136,7 +136,7 @@ pub(super) fn poll(s: &mut Desktop, tx: &mut Tx) -> bool {
     true
 }
 pub(super) fn available(s: &Desktop) -> bool {
-    !s.settings
+    s.in_chat()
         && !s.working
         && s.binding.is_some()
         && locate(&s.groups, &s.selected).is_some_and(|(_, t)| t.appearance_version.is_some())
@@ -239,7 +239,7 @@ fn title_problem(title: &str) -> Option<&'static str> {
 // The field, picker and submit gesture are shared. Only creation can resolve
 // a name to another session. Editing always targets the captured session ID.
 enum Intent<'a> {
-    Create(&'a str),
+    Create(&'a CreateTarget),
     Open(&'a crate::wire::Session),
     Save {
         id: &'a str,
@@ -253,7 +253,7 @@ enum Intent<'a> {
 fn intent<'a>(s: &'a Desktop, edit: &'a Editor) -> Intent<'a> {
     let title = edit.name.text.trim();
     match &edit.mode {
-        Mode::New { owner } => create::intent(s, owner, title),
+        Mode::New { target } => create::intent(s, target, title),
         Mode::Existing {
             id,
             binding,
@@ -288,8 +288,8 @@ fn submit(s: &mut Desktop) {
     }
     let title = edit.name.text.trim();
     let action = match intent(s, edit) {
-        Intent::Create(owner) => Action::CreateLocal {
-            owner: owner.into(),
+        Intent::Create(target) => Action::CreateSession {
+            target: target.clone(),
             name: title.into(),
             icon: edit.icon.clone(),
         },

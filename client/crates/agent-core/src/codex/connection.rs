@@ -8,6 +8,9 @@ use std::{
     thread,
 };
 
+#[path = "quota.rs"]
+mod quota;
+
 pub(super) struct Server {
     pub(super) child: Child,
     pub(super) client: Client,
@@ -32,6 +35,7 @@ struct Slot {
 }
 #[derive(Default)]
 struct Routes {
+    quota: quota::Cache,
     out: Option<mpsc::Sender<Value>>,
     seq: u64,
     pending: HashMap<u64, Pending>,
@@ -117,6 +121,10 @@ impl Routes {
             );
         }
         let p = &msg["params"];
+        // Account notifications have no thread and are shared by all sessions.
+        if self.quota.observe(method, p) {
+            return Ok(());
+        }
         let Some(id) = p["threadId"].as_str() else {
             return Ok(());
         };

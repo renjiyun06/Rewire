@@ -154,7 +154,7 @@ RwRelay >> beginContext: packet for: session record: record binding: binding [
 { #category : 'node sessions' }
 RwRelay >> browse: data record: caller [
     "The caller owns its registration, never the target. The relay Mutex is reentrant.
-    Only the initial read defaults to this node. Creating is an explicit local operation."
+    Only the initial read defaults to this node. Legacy browse/create remains local."
     | target packet page key |
     target := data at: 'id' ifAbsent: [ nil ].
     packet := data at: 'message' ifAbsent: [ nil ].
@@ -192,6 +192,9 @@ RwRelay >> browse: data record: caller [
                     (self jobsFor: session) isEmpty ] ]) ifTrue: [
                     self acceptUsage: (data at: 'contextUsage') for: session record: caller ] ].
             session ifNotNil: [ self addUsageTo: view session: session ] ] ].
+    (page at: 'view' ifAbsent: [ nil ]) ifNotNil: [ :view |
+        (self activityJobFor: (view at: 'id') viewer: caller) ifNotNil: [ :job |
+            view at: 'activityStream' put: (job at: #activityStream) ] ].
     (caller includesKey: #models) ifTrue: [^ self withExecution: page].
     ^ page
 ]
@@ -214,6 +217,25 @@ RwRelay >> canPause: session record: record [
     (record isNil or: [record at: #controls ifAbsent: [false]]) ifTrue: [^ true].
     ^ (self jobsFor: session) noneSatisfy: [ :job |
         (job includesKey: #lease) and: [ (job at: #call) isDone not ] ]
+]
+
+{ #category : 'node sessions' }
+RwRelay >> addCreateBindingsTo: page [
+    self addCreateBindingsTo: page includeAgentVersions: false
+]
+
+{ #category : 'node sessions' }
+RwRelay >> addCreateBindingsTo: page includeAgentVersions: forDesktop [
+    "Under the relay lock. Only registered desktops see the agent version.
+    A connected host can report its version before the executor is ready."
+    (page at: 'groups' ifAbsent: [ #() ]) do: [ :group | | main |
+        main := (group at: 'sessions') detect: [ :entry | entry at: 'main' ].
+        online at: (main at: 'id') ifPresent: [ :record |
+            (group at: 'ready') ifTrue: [
+                group at: 'createBinding' put: (record at: #binding) ].
+            forDesktop ifTrue: [
+                record at: #version ifPresent: [ :version |
+                    group at: 'agentVersion' put: version ] ] ] ]
 ]
 
 { #category : 'web sessions' }
@@ -243,12 +265,7 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
         page := self webSessionsFor: peer select: targetId since: (creating ifFalse: [ known ])
             sending: ((configure or: [ creating ]) ifFalse: [ packet ]).
         (page includesKey: 'reason') ifTrue: [ ^ page ].
-        writable ifTrue: [
-            (page at: 'groups') do: [ :group | | main record |
-                (group at: 'ready') ifTrue: [
-                    main := (group at: 'sessions') detect: [ :entry | entry at: 'main' ].
-                    record := online at: (main at: 'id').
-                    group at: 'createBinding' put: (record at: #binding) ] ] ].
+        writable ifTrue: [ self addCreateBindingsTo: page ].
         view := page at: 'view'.
         view ifNil: [ ^ configure ifTrue: [ self reject: 'missing' ] ifFalse: [ page ] ].
         session := self publishedSessionAt: targetId.
@@ -415,14 +432,19 @@ RwRelay >> desktopControl: data record: caller [
 
 { #category : 'node sessions' }
 RwRelay >> desktopCreate: data record: current [
-    "The old browse/create operation still reopens a stable key. This operation
-    creates only. It cannot rename, re-icon or post to a pre-existing session."
-    | node session |
-    (data keys asSet = #('op' 'agent' 'instance' 'owner' 'name' 'icon') asSet)
-        ifFalse: [ ^ self reject: 'invalid-request' ].
-    node := current at: #node.
-    (data at: 'owner') = node nodeId ifFalse: [ ^ self reject: 'reconnected' ].
-    session := self createSessionFrom: data on: node.
+    "The original six-field request is local only. Remote creation must also
+    match the chosen computer's current registration. Never send a message."
+    | owner packet session |
+    owner := data at: 'owner' ifAbsent: [ ^ self reject: 'invalid-request' ].
+    packet := data copy.
+    #('agent' 'instance' 'owner') do: [ :key | packet removeKey: key ].
+    owner = (current at: #node) nodeId
+        ifTrue: [
+            packet keys asSet = #('op' 'name' 'icon') asSet ifFalse: [ ^ self reject: 'invalid-request' ].
+            session := self createSessionFrom: packet on: (current at: #node) ]
+        ifFalse: [
+            (packet includesKey: 'binding') ifFalse: [ ^ self reject: 'reconnected' ].
+            session := self createWebSession: packet owner: owner ].
     session isString ifTrue: [ ^ self reject: session ].
     ^ self browse: { 'id' -> session id asString. 'includeLocalThread' -> true } asDictionary record: current
 ]
@@ -583,6 +605,14 @@ RwRelay >> handle: data from: peer [
     instance := data at: 'instance' ifAbsent: [ nil ].
     instance ifNil: [ ^ self reject: 'upgrade-required' ].
     op = 'hello' ifTrue: [ ^ lock critical: [ self register: data agent: agent from: peer ] ].
+    op = 'host-watch' ifTrue: [ | wait |
+        wait := lock critical: [ self expire. self process: data agent: agent instance: instance op: op peer: peer ].
+        (wait includesKey: #gate) ifFalse: [ ^ wait ].
+        ^ self waitForHost: wait ].
+    op = 'activity-watch' ifTrue: [ | wait |
+        wait := lock critical: [ self process: data agent: agent instance: instance op: op peer: peer ].
+        (wait includesKey: #gate) ifFalse: [ ^ wait ].
+        ^ self waitForActivity: wait request: data ].
     op = 'take' ifTrue: [
         16 timesRepeat: [ | result |
             result := lock critical: [
@@ -729,6 +759,10 @@ RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
         ifNone: [ ^ self reject: 'register' ].
     ((current at: #peer) = peer and: [ (current at: #name) = agent ])
         ifFalse: [ ^ self reject: 'register' ].
+    op = 'host-watch' ifTrue: [ ^ self requestHost: data viewer: current ].
+    op = 'host-send' ifTrue: [ ^ self forwardHost: data producer: current ].
+    op = 'activity-watch' ifTrue: [ ^ self requestActivity: data viewer: current ].
+    op = 'activity-send' ifTrue: [ ^ self forwardActivity: data producer: current ].
     op = 'voice-block' ifTrue: [ ^ self voiceBlock: data record: current ].
     op = 'media' ifTrue: [ ^ self media: data ].
     op = 'retry-speech' ifTrue: [ self expire. ^ self retrySpeech: data record: current ].
@@ -746,8 +780,11 @@ RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
         ^ { 'ok' -> true } asDictionary ].
     op = 'take' ifTrue: [
         current at: #last put: Time millisecondClockValue.
-        (current at: #ready) ifFalse: [ ^ nil ].
-        ^ self takeFor: (current at: #nodeId) ].
+        result := self takeFor: (current at: #nodeId).
+        (self hostRequested: current) ifTrue: [
+            result ifNil: [ result := { 'ok' -> true. 'call' -> nil } asDictionary ].
+            result at: 'hostSample' put: true ].
+        ^ result ].
     (#('beat' 'started' 'done' 'fail' 'paused' 'held') includes: op) ifFalse: [ ^ self reject: 'invalid-op' ].
     result := self update: data agent: (current at: #nodeId) op: op.
     (result at: 'ok') ifTrue: [ current at: #last put: Time millisecondClockValue ].
@@ -855,6 +892,8 @@ RwRelay >> register: data agent: agent from: peer [
         online at: nodeId put: current ].
     (current at: #node) displayName: agent.
     current at: #controls put: ((data at: 'sessionControl' ifAbsent: [ nil ]) = 1).
+    current at: #hostVersion put: ((data at: 'hostVersion' ifAbsent: [ nil ]) = 1).
+    current at: #activity put: ((data at: 'activityVersion' ifAbsent: [ nil ]) = 1).
     current at: #peer put: peer; at: #last put: Time millisecondClockValue;
         at: #ready put: ((data at: 'ready' ifAbsent: [ false ]) == true).
     options ifNotNil: [
@@ -1279,6 +1318,10 @@ RwRelay >> takeFor: nodeId [
                         (self permitsSettings: settings on: record) ifFalse: [
                             call fail: '目标代理不支持当前配置，请在会话设置中重新选择模型、思考强度或 Fast'. ^ nil]].
                     job at: #lease put: UUID new asString; at: #heartbeat put: Time millisecondClockValue.
+                    "The public stream id changes even on resume. Never expose the worker lease."
+                    job removeKey: #activityStream ifAbsent: [ ].
+                    (record at: #activity ifAbsent: [ false ]) ifTrue: [
+                        job at: #activityStream put: UUID new asString ].
                     call agent: (record at: #name).
                     call transition: #connecting.
                     packet := { 'ok' -> true. 'call' -> call envelope. 'lease' -> (job at: #lease) } asDictionary.
@@ -1700,6 +1743,7 @@ RwRelay >> webSessionsFor: peer select: selectedId since: known sending: packet 
 { #category : 'execution settings' }
 RwRelay >> withExecution: page [
     | view session profile |
+    self addCreateBindingsTo: page includeAgentVersions: true.
     view := page at: 'view' ifAbsent: [ nil ].
     view ifNil: [ ^ page ].
     session := self publishedSessionAt: (view at: 'id').
@@ -1721,6 +1765,226 @@ RwRelay >> workerDirective: job [
     | reply |
     reply := { 'ok' -> true } asDictionary.
     ((job includesKey: #interrupt) and: [ (job at: #call) isDone not ])
-        ifTrue: [ reply at: 'pause' put: true ].
+        ifTrue: [ reply at: 'pause' put: true. ^ reply ].
+    (job at: #call) state == #running ifTrue: [
+        job at: #activityStream ifPresent: [ :stream |
+            online valuesDo: [ :record |
+                record at: #activityWait ifPresent: [ :wait |
+                    (wait at: #stream) = stream ifTrue: [ | after |
+                        after := wait at: #after.
+                        reply at: 'activityAfter' put: (after min: (reply at: 'activityAfter' ifAbsent: [ after ])) ] ] ] ] ].
     ^ reply
+]
+
+{ #category : 'live activity' }
+RwRelay >> activityJobFor: target viewer: viewer [
+    "Only a registered desktop browsing another published node gets a stream."
+    | producer |
+    (viewer at: #activity ifAbsent: [ false ]) ifFalse: [ ^ nil ].
+    producer := self recordForSessionId: target.
+    (producer isNil or: [ producer == viewer or: [ (producer at: #ready) not or: [
+        (producer at: #activity ifAbsent: [ false ]) not ] ] ]) ifTrue: [ ^ nil ].
+    ^ jobs detect: [ :job | | call |
+        call := job at: #call.
+        (job includesKey: #activityStream) and: [ (job includesKey: #lease) and: [
+            (job at: #nodeId) = (producer at: #nodeId) and: [ call session id asString = target and: [
+            call state == #running and: [ call cancelRequested not and: [
+            call session isPaused not and: [ (job includesKey: #interrupt) not ] ] ] ] ] ] ] ]
+        ifNone: [ nil ]
+]
+
+{ #category : 'live activity' }
+RwRelay >> validActivityRead: data viewer: viewer [
+    | target job call binding |
+    (online at: (viewer at: #nodeId) ifAbsent: [ nil ]) == viewer ifFalse: [ ^ false ].
+    target := data at: 'id' ifAbsent: [ ^ false ].
+    job := self activityJobFor: target viewer: viewer.
+    job ifNil: [ ^ false ].
+    call := job at: #call.
+    binding := call session contextBinding: ((online at: (job at: #nodeId)) at: #binding), '/', target.
+    ^ (data at: 'binding' ifAbsent: [ nil ]) = binding and: [
+        (data at: 'call' ifAbsent: [ nil ]) = call id and: [
+        (data at: 'stream' ifAbsent: [ nil ]) = (job at: #activityStream) ] ]
+]
+
+{ #category : 'live activity' }
+RwRelay >> requestActivity: data viewer: viewer [
+    | after wait |
+    after := data at: 'after' ifAbsent: [ nil ].
+    (after isInteger and: [ (after between: 0 and: 4294967295) and: [
+        self validActivityRead: data viewer: viewer ] ]) ifFalse: [ ^ self reject: 'stale-activity' ].
+    (viewer includesKey: #activityWait) ifTrue: [ ^ self reject: 'busy' ].
+    wait := { #viewer -> viewer. #peer -> (viewer at: #peer). #gate -> Semaphore new.
+        #stream -> (data at: 'stream'). #after -> after } asDictionary.
+    viewer at: #activityWait put: wait.
+    ^ wait
+]
+
+{ #category : 'live activity' }
+RwRelay >> waitForActivity: wait request: data [
+    "Wait outside the relay lock. A timed-out read leaves no subscription."
+    | viewer |
+    viewer := wait at: #viewer.
+    [ (wait at: #gate) waitTimeoutMilliseconds: 2000 ]
+        ensure: [ lock critical: [
+            (viewer at: #activityWait ifAbsent: [ nil ]) == wait ifTrue: [
+                viewer removeKey: #activityWait ] ] ].
+    ^ lock critical: [
+        ((wait includesKey: #frame) and: [ (viewer at: #peer) = (wait at: #peer) and: [
+            self validActivityRead: data viewer: viewer ] ])
+            ifTrue: [ { 'ok' -> true. 'stream' -> (wait at: #stream). 'frame' -> (wait at: #frame) } asDictionary ]
+            ifFalse: [ self reject: 'stale-activity' ] ]
+]
+
+{ #category : 'live activity' }
+RwRelay >> forwardActivity: data producer: producer [
+    "Hand off only to in-flight reads. Do not retain frames on jobs, sessions or
+    registrations. Progress never renews a lease or changes a call's state."
+    | job stream frame |
+    job := jobs detect: [ :each |
+        (each at: #nodeId) = (producer at: #nodeId) and: [
+        (each at: #call) id = (data at: 'id' ifAbsent: [ nil ]) and: [
+        (each includesKey: #lease) and: [
+        (each at: #lease) = (data at: 'lease' ifAbsent: [ nil ]) ] ] ] ]
+        ifNone: [ ^ self reject: 'stale-activity' ].
+    stream := job at: #activityStream ifAbsent: [ ^ self reject: 'stale-activity' ].
+    ((job at: #call) state == #running and: [ (job includesKey: #interrupt) not
+        and: [ (job at: #call) cancelRequested not ] ]) ifFalse: [ ^ self reject: 'stale-activity' ].
+    frame := data at: 'frame' ifAbsent: [ nil ].
+    (self validActivityFrame: frame) ifFalse: [ ^ self reject: 'invalid-activity' ].
+    online valuesDo: [ :viewer |
+        viewer at: #activityWait ifPresent: [ :wait |
+            ((wait at: #stream) = stream and: [ (wait at: #after) >= (frame at: 'after') ]) ifTrue: [
+                viewer removeKey: #activityWait.
+                wait at: #frame put: frame.
+                (wait at: #gate) signal ] ] ].
+    ^ { 'ok' -> true } asDictionary
+]
+
+{ #category : 'live activity' }
+RwRelay >> validActivityFrame: frame [
+    | rows last total elapsed number |
+    ((frame isKindOf: Dictionary) and: [ frame size = 4 ]) ifFalse: [ ^ false ].
+    rows := frame at: 'rows' ifAbsent: [ ^ false ].
+    last := frame at: 'after' ifAbsent: [ ^ false ].
+    total := frame at: 'total' ifAbsent: [ ^ false ].
+    elapsed := frame at: 'elapsed' ifAbsent: [ ^ false ].
+    number := [ :n | n isInteger and: [ n between: 0 and: 4294967295 ] ].
+    ((rows isArray and: [ rows size <= 512 ]) and: [
+        { last. total. elapsed } allSatisfy: number ]) ifFalse: [ ^ false ].
+    rows do: [ :row | | title |
+        (row isArray and: [ row size = 6 ]) ifFalse: [ ^ false ].
+        ((number value: row first) and: [ row first > last ]) ifFalse: [ ^ false ].
+        last := row first.
+        (#('read' 'search' 'edit' 'tool' 'think' 'context' 'plan' 'command' 'note') includes: row second)
+            ifFalse: [ ^ false ].
+        (#('running' 'done' 'failed' 'stopped') includes: row third) ifFalse: [ ^ false ].
+        title := row fourth.
+        (title isString and: [ (title size between: 1 and: 100) and: [
+            (title anySatisfy: [ :ch | ch asciiValue < 32 ]) not ] ]) ifFalse: [ ^ false ].
+        (row second = 'note' and: [ title ~= '更新进度' ]) ifTrue: [ ^ false ].
+        ((number value: row fifth) and: [ row fifth <= elapsed ]) ifFalse: [ ^ false ].
+        (row third = 'running' ifTrue: [ row sixth isNil ] ifFalse: [ number value: row sixth ])
+            ifFalse: [ ^ false ] ].
+    ^ total = last
+]
+
+{ #category : 'host status' }
+RwRelay >> requestHost: data viewer: viewer [
+    "Target a stable published main session, even if Codex is not ready.
+    A registration is the boundary for both local and remote requests."
+    | target producer wait |
+    target := data at: 'id' ifAbsent: [ nil ].
+    producer := self recordForSessionId: target.
+    (producer isNil or: [ (producer at: #node) mainSession id asString ~= target ])
+        ifTrue: [ ^ self reject: 'host-offline' ].
+    ((viewer at: #hostVersion ifAbsent: [ false ]) and: [
+        producer at: #hostVersion ifAbsent: [ false ] ]) ifFalse: [ ^ self reject: 'host-legacy' ].
+    (viewer includesKey: #hostWait) ifTrue: [ ^ self reject: 'busy' ].
+    wait := { #viewer -> viewer. #producer -> producer. #target -> target.
+        #gate -> Semaphore new. #requested -> false } asDictionary.
+    viewer at: #hostWait put: wait.
+    ^ wait
+]
+
+{ #category : 'host status' }
+RwRelay >> hostRequested: producer [
+    "Piggyback on take. Once per outstanding read, with no extra idle traffic."
+    | requested |
+    (producer at: #hostVersion ifAbsent: [ false ]) ifFalse: [ ^ false ].
+    requested := false.
+    online valuesDo: [ :viewer |
+        viewer at: #hostWait ifPresent: [ :wait |
+            ((wait at: #producer) == producer and: [ (wait at: #requested) not ]) ifTrue: [
+                requested := true. wait at: #requested put: true ] ] ].
+    ^ requested
+]
+
+{ #category : 'host status' }
+RwRelay >> waitForHost: wait [
+    | viewer producer |
+    viewer := wait at: #viewer.
+    producer := wait at: #producer.
+    [ (wait at: #gate) waitTimeoutMilliseconds: 3000 ]
+        ensure: [ lock critical: [
+            (viewer at: #hostWait ifAbsent: [ nil ]) == wait ifTrue: [
+                viewer removeKey: #hostWait ] ] ].
+    ^ lock critical: [
+        ((wait includesKey: #frame) and: [
+            (online at: (viewer at: #nodeId) ifAbsent: [ nil ]) == viewer and: [
+            (online at: (producer at: #nodeId) ifAbsent: [ nil ]) == producer ] ])
+            ifTrue: [ { 'ok' -> true. 'id' -> (wait at: #target). 'frame' -> (wait at: #frame) } asDictionary ]
+            ifFalse: [ self reject: 'stale-host' ] ]
+]
+
+{ #category : 'host status' }
+RwRelay >> forwardHost: data producer: producer [
+    "No cache on Rewire sessions or nodes. A frame can only answer a pending
+    request for the sender's own registration. Never trust a supplied target."
+    | frame |
+    (producer at: #hostVersion ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'host-legacy' ].
+    frame := data at: 'frame' ifAbsent: [ nil ].
+    (self validHostFrame: frame) ifFalse: [ ^ self reject: 'invalid-host' ].
+    online valuesDo: [ :viewer |
+        viewer at: #hostWait ifPresent: [ :wait |
+            ((wait at: #producer) == producer and: [ wait at: #requested ]) ifTrue: [
+                viewer removeKey: #hostWait.
+                wait at: #frame put: frame.
+                (wait at: #gate) signal ] ] ].
+    ^ { 'ok' -> true } asDictionary
+]
+
+{ #category : 'host status' }
+RwRelay >> validHostFrame: frame [
+    | history volumes quota tag percent bytes space timestamp |
+    ((frame isKindOf: Dictionary) and: [
+        frame keys asSet = #('os' 'history' 'memory' 'swap' 'volumes' 'quota') asSet ]) ifFalse: [ ^ false ].
+    (#('linux' 'windows') includes: (frame at: 'os')) ifFalse: [ ^ false ].
+    percent := [ :v | v isNil or: [ v isInteger and: [ v between: 0 and: 100 ] ] ].
+    bytes := [ :v | v isInteger and: [ v between: 0 and: 18446744073709551615 ] ].
+    space := [ :v | v isArray and: [ v size = 2 and: [
+        (v allSatisfy: bytes) and: [ v first <= v second ] ] ] ].
+    history := frame at: 'history'.
+    (history isArray and: [ (history size between: 1 and: 31) and: [
+        history allSatisfy: [ :p | p isArray and: [ p size = 2 and: [ p allSatisfy: percent ] ] ] ] ])
+        ifFalse: [ ^ false ].
+    #('memory' 'swap') do: [ :k | (frame at: k) ifNotNil: [ :v |
+        (space value: v) ifFalse: [ ^ false ] ] ].
+    volumes := frame at: 'volumes'.
+    (volumes isArray and: [ volumes size <= 10 ]) ifFalse: [ ^ false ].
+    volumes do: [ :item |
+        (item isArray and: [ item size = 2 and: [
+            (#('system' 'work' 'data') includes: item first) and: [ space value: item second ] ] ])
+            ifFalse: [ ^ false ] ].
+    quota := frame at: 'quota'.
+    ((quota isKindOf: Dictionary) and: [
+        quota keys asSet = #('state' 'remaining' 'tag' 'reset' 'updated') asSet ]) ifFalse: [ ^ false ].
+    (#('loading' 'chatgpt' 'loggedout' 'other' 'unavailable' 'stale') includes: (quota at: 'state'))
+        ifFalse: [ ^ false ].
+    tag := quota at: 'tag'.
+    (tag isNil or: [ tag isString and: [ tag size = 8 and: [
+        tag allSatisfy: [ :ch | '0123456789ABCDEF' includes: ch ] ] ] ]) ifFalse: [ ^ false ].
+    timestamp := [ :v | v isNil or: [ v isInteger and: [ v between: 0 and: 253402300799 ] ] ].
+    ^ (percent value: (quota at: 'remaining')) and: [
+        (timestamp value: (quota at: 'reset')) and: [ timestamp value: (quota at: 'updated') ] ]
 ]

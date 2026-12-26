@@ -145,6 +145,15 @@ fn context_meter_reference() {
     }
 }
 
+#[test]
+#[ignore = "render the two single-host panels with synthetic samples"]
+fn host_reference() {
+    render_reference("host-linux", (740., 535.), "1", false, false);
+    render_reference("host-windows", (940., 680.), "1.25", false, false);
+    render_reference("host-hover-name", (940., 535.), "1.5", false, false);
+    render_reference("host-hover-add", (940., 535.), "1.5", false, false);
+}
+
 fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, settings: bool) {
     let (mut s, _rx) = fixture();
     s.cfg.name = "办公室".into();
@@ -153,6 +162,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     for (i, group) in s.groups.iter_mut().enumerate() {
         group.agent = if i == 0 { "办公室" } else { "笔记本" }.into();
         group.sessions[0].pending = i == 0;
+        group.sessions[0].main = false;
         group.sessions.insert(
             0,
             Session {
@@ -366,9 +376,20 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
             e.page = execution_ui::Page::Efforts;
         }
     }
+    if name == "host-linux" || name == "host-windows" {
+        let os = if name == "host-linux" {
+            rewire_core::host::System::Linux
+        } else {
+            rewire_core::host::System::Windows
+        };
+        s.groups[1].agent = "工作站".into();
+        host_tests::example(&mut s, os);
+    }
     let spec = AppSpec::<Desktop> {
         scenes: &[
             ("header-hover", |_| rune::scene_hover("session-toggle")),
+            ("host-hover-name", |_| rune::scene_hover("host-m0")),
+            ("host-hover-add", |_| rune::scene_hover("new-m1")),
             ("tip-attach", |_| rune::scene_hover("attach")),
             ("tip-context", |_| rune::scene_hover("composer-context")),
             ("tip-voice", |_| rune::scene_hover("voice")),
@@ -402,6 +423,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
         tree.as_str(),
     ];
     if name.starts_with("tip-")
+        || name.starts_with("host-hover-")
         || name.starts_with("options-hover-")
         || matches!(name, "draft-select" | "header-hover")
     {

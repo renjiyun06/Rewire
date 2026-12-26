@@ -1,5 +1,6 @@
-//! Per-turn observer of local stdio notifications. No network, disk or serialization.
-//! Only the labels constructed here can enter the desktop timeline.
+//! Per-turn observer of local stdio notifications. Only a bounded projection
+//! of the display steps may leave the executor, on demand (see remote).
+pub mod remote;
 use crate::{
     wire::Lease,
     worker::{Event, Notify},
@@ -12,14 +13,16 @@ use std::{
 };
 
 pub const LIMIT: usize = 512;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Status {
     Running,
     Done,
     Failed,
     Stopped,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Kind {
     Note,
     Plan,
@@ -247,6 +250,7 @@ pub struct Report {
     last: Instant,
     dirty: bool,
     notify: Notify,
+    forwarder: remote::Forwarder,
 }
 impl Report {
     pub fn start(lease: &Lease, notify: Notify) -> Option<Self> {
@@ -258,12 +262,17 @@ impl Report {
             last: start,
             dirty: false,
             notify,
+            forwarder: Default::default(),
         };
         r.publish();
         Some(r)
     }
     fn publish(&self) {
         (self.notify)(Event::Progress(Arc::new(self.state.clone())))
+    }
+    pub fn forward(&mut self, wire: &crate::wire::Wire, lease: &Lease, after: usize) {
+        self.state.elapsed = self.start.elapsed().as_millis() as u64;
+        self.forwarder.offer(wire, lease, &self.state, after);
     }
     pub fn item(&mut self, item: &Value, completed: bool) {
         self.dirty |= self

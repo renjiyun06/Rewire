@@ -3,6 +3,7 @@ pub mod activity;
 pub mod codex;
 pub mod config;
 pub mod execution;
+pub mod host;
 #[cfg(windows)]
 #[path = "platform/windows_guide.rs"]
 pub mod guide;

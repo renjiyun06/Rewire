@@ -7,7 +7,7 @@ use crate::{
     config::{Config, VERSION},
     instance::Instance,
     message_time::MessageTime,
-    wire::{Delivery, Group, Message, Turn, locate},
+    wire::{CreateTarget, Delivery, Group, Message, Turn, locate},
 };
 use anyhow::{Result, anyhow};
 use local_ui::{Destination, settings};
@@ -40,6 +40,7 @@ mod caption;
 mod composer;
 mod context_ui;
 mod execution_ui;
+mod host_ui;
 mod queue_ui;
 mod recording;
 mod session_editor;
@@ -140,6 +141,7 @@ struct Desktop {
     context: Option<context_ui::Confirmation>,
     usage: Option<crate::wire::Usage>,
     usage_open: bool,
+    host: Option<host_ui::Page>,
     pausing: bool,
     appearance: Option<session_editor::Editor>,
     turns: Vec<Turn>,
@@ -187,6 +189,7 @@ impl Desktop {
             context: None,
             usage: None,
             usage_open: false,
+            host: None,
             pausing: false,
             appearance: None,
             turns: Vec::new(),
@@ -216,6 +219,7 @@ impl Desktop {
     fn badge(&self) -> (&'static str, &'static str) {
         match self.state {
             State::Connecting => ("正在连接", QUIET),
+            State::Reconnecting => ("正在重连", QUIET),
             State::Ready => ("已就绪", SUB),
             State::Busy => ("执行中", ACTION),
             State::Offline => ("连接断开", DANGER),
@@ -231,10 +235,15 @@ impl Desktop {
             }
             Event::Status(state, detail) => {
                 if matches!(state, State::Offline | State::Stopping | State::Connecting) {
+                    self.activity.bind(None);
+                    self.ctl.watch(None);
                     self.show_transcript(false);
                     self.transcript.thread = None;
                     self.usage = None;
                     self.usage_open = false;
+                    if let Some(page) = &mut self.host {
+                        page.data = Some(Err("本机代理正在重新连接".into()));
+                    }
                 }
                 if !self.ctl.closing() {
                     self.logo.status(self.state, state);
@@ -254,6 +263,18 @@ impl Desktop {
                 return;
             }
             Event::Progress(t) => self.activity.update(t),
+            Event::Host(target, result) => {
+                if let Some(page) = &mut self.host
+                    && Arc::ptr_eq(&page.id, &target)
+                {
+                    page.data = Some(result);
+                }
+                return;
+            }
+            Event::Remote(target, value) => {
+                self.activity.receive(target, value);
+                return;
+            }
             Event::Guide(change) => self.guide.receive(change),
             Event::Stopped => {}
             Event::Saved(cfg, error) => self.saved(cfg, error),
@@ -264,6 +285,8 @@ impl Desktop {
                 }
             }
             Event::SyncError(error, explicit) => {
+                self.activity.bind(None);
+                self.ctl.watch(None);
                 self.binding = None;
                 self.bind_transcript(None);
                 if explicit && self.sending.is_some() {
@@ -290,6 +313,7 @@ impl Desktop {
                 {
                     return;
                 }
+                let watch = crate::activity::remote::Watch::for_page(&page);
                 self.groups = page.groups;
                 session_editor::refresh_images(self);
                 self.binding = None;
@@ -331,6 +355,8 @@ impl Desktop {
                 } else {
                     self.bind_transcript(None);
                 }
+                self.activity.bind(watch);
+                activity_ui::subscribe(self);
                 if explicit {
                     self.working = false;
                     self.editor = None;
@@ -368,6 +394,8 @@ impl Desktop {
         // Cache the visible target so losing a peer never relabels its draft.
         self.heading = format!("{} · {}", agent_title(&self.groups, group), session.name);
         if self.selected != id {
+            self.activity.bind(None);
+            self.ctl.watch(None);
             self.activity.reset_headline();
             let pending = session.pending;
             self.show_transcript(false);
@@ -416,7 +444,8 @@ impl Desktop {
         composer::too_long(self)
     }
     fn session_ready(&self) -> bool {
-        matches!(self.state, State::Ready | State::Busy | State::Setup)
+        self.in_chat()
+            && matches!(self.state, State::Ready | State::Busy | State::Setup)
             && self.binding.is_some()
             && locate(&self.groups, &self.selected)
                 .is_some_and(|(g, _)| g.ready && (!g.local || self.state != State::Setup))
@@ -526,10 +555,17 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
     let mut list = col().w_full().gap(CHAT_GROUP_GAP);
     for group in &s.groups {
         let title = agent_title(&s.groups, group);
-        let mut header = row()
-            .key(format!("agent-{}", agent_id(group)))
-            .w_full()
+        let id = agent_id(group).to_owned();
+        let selected_host = s.host.as_ref().is_some_and(|p| p.id.as_ref() == id);
+        let mut host = row()
+            .key(format!("host-{id}"))
+            .role("button")
+            .label(format!("查看主机状态 · {title}"))
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
             .h(CONTROL_NORMAL)
+            .min_w(0.)
+            .grow(1.)
             .pl(SPACE_SM)
             .pr(SPACE_XS)
             .gap(SPACE_SM)
@@ -546,32 +582,65 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
         if !group.local
             && let Some((_, tag)) = title.rsplit_once(" · ")
         {
-            header = header.child(label(tag, TYPE_NOTE, WEIGHT_NOTE, QUIET));
+            host = host.child(label(tag, TYPE_NOTE, WEIGHT_NOTE, QUIET));
         }
         if group.local {
-            header = header
-                .child(label("本机", TYPE_NOTE, WEIGHT_NOTE, QUIET))
-                .child(space())
-                .child(
-                    row()
-                        .key("new")
-                        .role("button")
-                        .focusable(true)
-                        .help("新建本机会话")
-                        .label("新建本机会话")
-                        .has_popup(rune::HasPopup::Dialog)
-                        .cursor(rune::Cursor::Pointer)
-                        .size(CONTROL_SMALL, CONTROL_SMALL)
-                        .center()
-                        .radius(RADIUS_ROW)
-                        .hover(c(COLOR_HOVER))
-                        .child(icon(&ADD, CONTROL_ICON).color(c(SUB)))
-                        .on_press(|s: &mut Desktop, tx: &mut Tx| s.navigate(Destination::New, tx)),
-                );
+            host = host.child(label("本机", TYPE_NOTE, WEIGHT_NOTE, QUIET));
         }
-        let mut section = col().w_full().child(header);
+        let host = host.on_press(move |s: &mut Desktop, tx: &mut Tx| {
+            s.navigate(Destination::Host(id.clone()), tx)
+        });
+        let mut header = row()
+            .key(format!("agent-{}", agent_id(group)))
+            .w_full()
+            .h(CONTROL_NORMAL)
+            .radius(RADIUS_ROW)
+            .fill(c(if selected_host {
+                CHAT_NAV_FILL
+            } else {
+                SIDEBAR
+            }))
+            .group_fill(c(if selected_host {
+                CHAT_NAV_FILL
+            } else {
+                COLOR_HOVER
+            }))
+            .pr(SPACE_XS)
+            .items_center()
+            .child(host);
+        if let Some(target) = group.create_target() {
+            let (key, hint) = if group.local {
+                ("new".to_owned(), "新建本机会话".to_owned())
+            } else {
+                (
+                    format!("new-{}", target.owner),
+                    format!("在「{title}」新建会话"),
+                )
+            };
+            header = header.child(
+                row()
+                    .key(key)
+                    .role("button")
+                    .focusable(true)
+                    .help(hint.clone())
+                    .label(hint)
+                    .has_popup(rune::HasPopup::Dialog)
+                    .cursor(rune::Cursor::Pointer)
+                    .size(CONTROL_SMALL, CONTROL_SMALL)
+                    .center()
+                    .hover_brightness(0.65)
+                    .child(icon(&ADD, CONTROL_ICON).color(c(SUB)))
+                    .on_press(move |s: &mut Desktop, tx: &mut Tx| {
+                        s.navigate(Destination::New(target.clone()), tx)
+                    }),
+            );
+        }
+        // Share one background across both buttons while keeping their hit targets separate.
+        let mut section = col()
+            .w_full()
+            .child(row().w_full().hover_group_pointer().child(header));
         for session in &group.sessions {
-            let chosen = !s.settings && session.id == s.selected;
+            let chosen = s.in_chat() && session.id == s.selected;
             let id = session.id.clone();
             let has_draft = s
                 .drafts
@@ -936,7 +1005,9 @@ fn chat(s: &Desktop, scale: f32, height: f32) -> El {
             }
         });
     let mut form = col().key("compose").w_full().gap(SPACE_SM);
-    let hint = if !s.error.is_empty() {
+    let hint = if s.state == State::Reconnecting && s.send_issue.is_none() {
+        Some((&s.detail[..], SUB))
+    } else if !s.error.is_empty() {
         Some((&s.error[..], DANGER))
     } else if let Some(issue) = &s.send_issue {
         Some((issue.as_str(), DANGER))
@@ -1145,7 +1216,9 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     let width = s.sidebar_size.visible(window_width);
     let main_width = window_width - if s.sidebar_collapsed { 0. } else { width };
     let top = row().key("top").h(CHAT_HEADER).w_full().items_center();
-    let header = if s.settings {
+    let header = if let Some(page) = &s.host {
+        host_ui::header(s, page, top)
+    } else if s.settings {
         let (status, color) = s.badge();
         top.px(CHAT_GUTTER)
             .gap(SPACE_SM)
@@ -1196,7 +1269,9 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         .min_w(0.)
         .h_full()
         .child(header)
-        .child(if s.settings {
+        .child(if let Some(page) = &s.host {
+            host_ui::page(page, main_width, cx.window_size().1, scale)
+        } else if s.settings {
             settings(s)
         } else {
             chat(s, scale, cx.window_size().1)
@@ -1221,18 +1296,20 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     if let Some(confirmation) = &s.context {
         return root.child(context_ui::prompt(confirmation));
     }
-    if !s.settings
+    if s.in_chat()
         && let Some(edit) = &s.editor
     {
         return root.child(execution_ui::panel(s, edit));
     }
-    if !s.settings && s.usage_open {
+    if s.in_chat() && s.usage_open {
         return root.child(context_ui::panel(s));
     }
     if let Some(menu) = s.menu {
         return root.child(caption::panel(s, menu));
     }
-    if s.transcript.open {
+    if s.host.is_some() {
+        host_ui::escape(root)
+    } else if s.transcript.open {
         transcript_ui::escape(s, root)
     } else {
         activity_ui::escape(s, root)
@@ -1339,6 +1416,9 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
         .release_gpu_when_closed()
         .on_close_request(|s, _| s.close_request())
         .on_close(|s, _| {
+            if let Some(page) = &mut s.host {
+                page.data = None;
+            }
             s.logo.stop();
             s.media.suspend();
             s.menu = None;
@@ -1422,7 +1502,10 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
                 handle.quit()
             } else {
                 handle.update(move |s, tx| {
-                    if matches!(event, Event::Progress(_) | Event::Status(..)) {
+                    if matches!(
+                        event,
+                        Event::Progress(_) | Event::Remote(..) | Event::Status(..)
+                    ) {
                         tx.request_poll();
                     }
                     let saved = matches!(event, Event::Saved(_, None));
@@ -1488,8 +1571,10 @@ mod tests {
     fn update(id: Option<&str>, explicit: bool) -> Event {
         let mut groups = vec![Group {
             agent: "本机A".into(),
+            agent_version: Some(VERSION.into()),
             local: true,
             ready: true,
+            create_binding: None,
             sessions: vec![Session {
                 key: None,
                 icon: "chat".into(),
@@ -1499,15 +1584,17 @@ mod tests {
                 waiting: 0,
                 id: "a".into(),
                 name: "开发".into(),
-                main: false,
+                main: true,
                 pending: false,
             }],
         }];
         if id.is_some() {
             groups.push(Group {
                 agent: "远端B".into(),
+                agent_version: Some("0.23.3".into()),
                 local: false,
                 ready: true,
+                create_binding: Some("remote-b".into()),
                 sessions: vec![Session {
                     key: None,
                     icon: "chat".into(),
@@ -1517,7 +1604,7 @@ mod tests {
                     waiting: 0,
                     id: "b".into(),
                     name: "开发".into(),
-                    main: false,
+                    main: true,
                     pending: false,
                 }],
             });
@@ -1526,6 +1613,7 @@ mod tests {
             Page {
                 groups,
                 view: id.map(|id| View {
+                    activity_stream: None,
                     local_thread_id: None,
                     usage: None,
                     control: None,
@@ -2347,6 +2435,7 @@ mod tests {
     fn agents_with_equal_names_keep_distinct_targets_after_sort_and_disconnect() {
         let (mut s, _rx) = fixture();
         s.receive(update(Some("b"), true));
+        s.groups[1].sessions[0].main = false;
         let mut other = s.groups[1].clone();
         for g in &mut s.groups {
             g.agent = "办公室".into();
@@ -2413,6 +2502,10 @@ mod tests {
     mod activity_tests {
         use super::*;
         include!("desktop/activity_tests.rs");
+    }
+    mod host_tests {
+        use super::*;
+        include!("desktop/host_tests.rs");
     }
     mod draft_tests {
         use super::*;

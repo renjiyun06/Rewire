@@ -19,8 +19,11 @@ use std::{
 
 #[path = "codex/connection.rs"]
 mod connection;
+mod heartbeat;
 pub use connection::Client;
 use connection::{Server, Subscription};
+pub(crate) use heartbeat::GRACE as HEARTBEAT_GRACE;
+use heartbeat::Heartbeat;
 
 pub fn probe(exe: &Path, work: &Path, stopping: &AtomicBool) -> Result<()> {
     let mut child = Child::launch(exe, &["login", "status"], work)?;
@@ -254,19 +257,13 @@ impl Turn {
         cfg: &Config,
         wire: &Wire,
         lease: &Lease,
-        stop: &AtomicBool,
+        heartbeat: &mut Heartbeat<'_>,
     ) -> Result<String> {
         let call = &lease.call;
-        let mut beat = Instant::now();
-        let update = std::cell::Cell::new(None);
         let pause = std::cell::Cell::new(false);
         let mut check = || -> Result<()> {
-            ensure!(!stop.load(Ordering::Acquire), "代理正在退出");
-            if beat.elapsed() >= Duration::from_millis(900) {
-                if wire.checkpoint(lease, "beat", crate::wire::Usage::packet(update.take()))? {
-                    pause.set(true);
-                }
-                beat = Instant::now();
+            if heartbeat.before_start()? {
+                pause.set(true);
             }
             Ok(())
         };
@@ -282,23 +279,39 @@ impl Turn {
         };
         let thread = &sub.thread;
         self.thread = Some(thread.clone());
+        // Once turn/start is in flight, a pause must wait for the corresponding
+        // turn ID and interrupt it, never acknowledge a pre-start hold.
         let data = client.rpc(
             "turn/start",
             lease.execution.turn(thread, &input),
             &mut check,
         )?;
+        let mut pause = pause.get();
         let turn = field(&data["turn"], "id")?;
         self.turn = Some(turn.clone());
         // Notifications can precede the response. Drain the dedicated queue
         // only after checking the authoritative turn ID, including fast replies.
         let result = (|| -> Result<()> {
-            if wire.checkpoint(lease, "started", json!({"thread":thread,"turn":turn}))? {
-                pause.set(true);
-            }
+            pause |= wire.checkpoint(lease, "started", json!({"thread":thread,"turn":turn}))?;
+            heartbeat.confirmed();
             let mut interrupt_sent = None;
-            while self.finished.is_none() {
-                check()?;
-                if pause.get() && interrupt_sent.is_none() {
+            let mut update = None;
+            // A completed Codex turn can arrive during backoff. Keep the original
+            // lease until it recovers before sending the single final receipt.
+            while self.finished.is_none() || heartbeat.retrying() {
+                let mut requested = None;
+                if let Some(reply) = heartbeat.poll(update)? {
+                    update = None;
+                    pause |= reply["pause"] == true;
+                    requested = reply["activityAfter"].as_u64().map(|n| n as usize);
+                }
+                if self.finished.is_some() {
+                    if heartbeat.retrying() {
+                        std::thread::sleep(heartbeat.wait_time(Duration::from_millis(100)));
+                    }
+                    continue;
+                }
+                if pause && interrupt_sent.is_none() {
                     sub.cancel();
                     interrupt_sent = Some(Instant::now());
                 }
@@ -308,13 +321,21 @@ impl Turn {
                 );
                 if let Some(r) = &mut self.progress {
                     r.tick();
+                    if let Some(after) = requested
+                        && !pause
+                    {
+                        r.forward(wire, lease, after);
+                    }
                 }
-                match sub.events.recv_timeout(Duration::from_millis(150)) {
+                match sub
+                    .events
+                    .recv_timeout(heartbeat.wait_time(Duration::from_millis(150)))
+                {
                     Ok(msg) => {
                         let previous = self.usage;
                         self.observe(&msg);
                         if previous != self.usage {
-                            update.set(self.usage)
+                            update = self.usage
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -339,7 +360,7 @@ impl Turn {
             }
             return Err(err);
         }
-        if pause.get() && self.finished.as_deref() == Some("interrupted") {
+        if pause && self.finished.as_deref() == Some("interrupted") {
             return Err(Suspension::Interrupted {
                 thread: thread.clone(),
                 turn,
@@ -363,7 +384,20 @@ pub fn execute(
     stop: &AtomicBool,
     notify: crate::worker::Notify,
 ) -> Result<(String, Option<crate::wire::Usage>)> {
-    if wire.checkpoint(lease, "beat", json!({}))? {
+    execute_monitored(cfg, wire, lease, client, stop, notify, |_| {})
+}
+
+pub(crate) fn execute_monitored(
+    cfg: &Config,
+    wire: &Wire,
+    lease: &Lease,
+    client: &Client,
+    stop: &AtomicBool,
+    notify: crate::worker::Notify,
+    mut on_beat: impl FnMut(bool),
+) -> Result<(String, Option<crate::wire::Usage>)> {
+    let mut heartbeat = Heartbeat::new(wire, lease, stop, &mut on_beat);
+    if heartbeat.before_start()? {
         return Err(Suspension::Held.into());
     }
     ensure!(!stop.load(Ordering::Acquire), "代理正在退出");
@@ -371,7 +405,7 @@ pub fn execute(
         progress: crate::activity::Report::start(lease, notify),
         ..Turn::default()
     };
-    let result = run.run(client, cfg, wire, lease, stop);
+    let result = run.run(client, cfg, wire, lease, &mut heartbeat);
     if let Some(r) = run.progress.take() {
         use crate::activity::Status;
         let outcome = if run.finished.as_deref() == Some("interrupted")

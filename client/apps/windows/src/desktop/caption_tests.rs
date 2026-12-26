@@ -84,7 +84,12 @@ fn menu_navigation_respects_unsaved_settings_and_dismissal() {
     assert!(rt.state.dirty());
     press(&mut rt, "menu-session");
     press(&mut rt, "menu-new");
-    assert_eq!(rt.state.departure, Some(Destination::New));
+    assert_eq!(
+        rt.state.departure,
+        Some(Destination::New(
+            rt.state.groups[0].create_target().unwrap()
+        ))
+    );
     assert!(rt.state.sidebar_collapsed && rt.state.appearance.is_none());
     press(&mut rt, "discard");
     assert!(rt.state.sidebar_collapsed && rt.state.appearance.is_some() && !rt.state.settings);

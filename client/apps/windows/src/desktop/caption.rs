@@ -179,14 +179,23 @@ pub(super) fn panel(s: &Desktop, tab: Menu) -> El {
         return tips(panel);
     }
     let panel = panel.padding(SPACE_XS).focus_group();
+    let local = s
+        .groups
+        .iter()
+        .find(|g| g.local)
+        .and_then(Group::create_target);
     match tab {
         Menu::Session => panel
             .child(command(
                 "menu-new",
                 &ADD,
                 "新建本机会话",
-                !s.working && s.groups.iter().any(|g| g.local),
-                |s, tx| s.navigate(Destination::New, tx),
+                !s.working && local.is_some(),
+                move |s, tx| {
+                    if let Some(target) = &local {
+                        s.navigate(Destination::New(target.clone()), tx);
+                    }
+                },
             ))
             .child(command(
                 "menu-appearance",
@@ -206,7 +215,7 @@ pub(super) fn panel(s: &Desktop, tab: Menu) -> El {
                 "menu-model",
                 &MODEL,
                 "模型与思考强度",
-                !s.settings && !s.working && s.profile.is_some() && s.binding.is_some(),
+                s.in_chat() && !s.working && s.profile.is_some() && s.binding.is_some(),
                 |s, _| execution_ui::open(s),
             )),
         Menu::View => panel

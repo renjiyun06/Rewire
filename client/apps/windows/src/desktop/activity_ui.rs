@@ -1,6 +1,6 @@
-//! Composer-only activity. Each local session owns at most one running timeline.
+//! Local and forwarded summaries share the same composer strip and controls.
 use super::*;
-use crate::activity::{Kind, Status, Step, Timeline};
+use crate::activity::{Kind, Status, Step, Timeline, remote::Watch};
 use rune::{Curve, Easing, Key, KeyEvent, Transition};
 use std::collections::HashSet;
 
@@ -25,11 +25,44 @@ pub(super) struct Panel {
     changed: bool,
     wake: Option<f64>,
     by_session: HashMap<String, Arc<Timeline>>,
+    remote: Option<Watch>,
+    received: Option<Arc<Timeline>>,
     open: HashSet<String>,
     groups: HashSet<(String, usize)>,
     detached: HashSet<String>,
 }
 impl Panel {
+    pub(super) fn bind(&mut self, target: Option<Watch>) {
+        if self.remote != target {
+            self.received = None;
+            if let Some(old) = self.remote.take() {
+                self.fold(&old.call);
+            }
+            self.remote = target;
+            self.reset_headline();
+        }
+    }
+    pub(super) fn receive(&mut self, target: Watch, value: Option<Arc<Timeline>>) {
+        if self.remote.as_ref() != Some(&target) {
+            return;
+        }
+        if let Some(t) = &value {
+            if t.session != target.session || t.call != target.call || t.status != Status::Running {
+                return;
+            }
+            self.trim(t);
+        } else {
+            self.fold(&target.call);
+        }
+        self.received = value;
+        self.changed = true;
+    }
+    fn trim(&mut self, t: &Timeline) {
+        if t.total > crate::activity::LIMIT {
+            self.groups
+                .retain(|(id, seq)| id != &t.call || t.steps.iter().any(|s| s.seq == *seq));
+        }
+    }
     pub(super) fn update(&mut self, t: Arc<Timeline>) {
         self.changed = true;
         if t.status != Status::Running {
@@ -44,10 +77,7 @@ impl Panel {
             }
             return;
         }
-        if t.total > crate::activity::LIMIT {
-            self.groups
-                .retain(|(id, seq)| id != &t.call || t.steps.iter().any(|s| s.seq == *seq));
-        }
+        self.trim(&t);
         if let Some(previous) = self.by_session.insert(t.session.clone(), t.clone())
             && previous.call != t.call
         {
@@ -81,8 +111,12 @@ impl Panel {
         }
     }
 }
-fn local(s: &Desktop) -> bool {
-    !s.settings && locate(&s.groups, &s.selected).is_some_and(|(g, _)| g.local)
+pub(super) fn subscribe(s: &Desktop) {
+    s.ctl.watch(if !s.in_chat() {
+        None
+    } else {
+        s.activity.remote.clone()
+    });
 }
 fn current(s: &Desktop, id: &str) -> bool {
     s.control
@@ -93,10 +127,28 @@ fn current(s: &Desktop, id: &str) -> bool {
         })
 }
 pub(super) fn live(s: &Desktop) -> Option<&Timeline> {
-    if !local(s) {
+    if !s.in_chat() {
         return None;
     }
-    let t = s.activity.by_session.get(&s.selected)?;
+    let (group, _) = locate(&s.groups, &s.selected)?;
+    let t = if group.local {
+        s.activity.by_session.get(&s.selected)?
+    } else {
+        let t = s.activity.received.as_ref()?;
+        let control = s.control.as_ref()?;
+        let call = control.current_call.as_ref()?;
+        if !group.ready
+            || !control.online
+            || control.paused
+            || s.binding.is_none()
+            || t.session != s.selected
+            || call.id != t.call
+            || call.state != "running"
+        {
+            return None;
+        }
+        t
+    };
     // Page snapshots and local progress arrive independently. Never show a
     // completed answer with a still-running timeline from the same call.
     if !current(s, &t.call) {
@@ -337,7 +389,17 @@ fn details(s: &Desktop, t: &Timeline, rows_limit: usize) -> El {
                 .hover(c(COLOR_HOVER))
                 .child(icon(glyph(step.kind), TYPE_BODY).color(c(QUIET)))
                 .child(label(name, TYPE_UI, WEIGHT_UI, COLOR_READING))
-                .child(icon(if opened { &CHEVRON_DOWN } else { &CHEVRON_RIGHT }, TYPE_NOTE).color(c(QUIET)))
+                .child(
+                    icon(
+                        if opened {
+                            &CHEVRON_DOWN
+                        } else {
+                            &CHEVRON_RIGHT
+                        },
+                        TYPE_NOTE,
+                    )
+                    .color(c(QUIET)),
+                )
                 .child(space())
                 .child(label(duration(elapsed), TYPE_NOTE, WEIGHT_NOTE, SUB))
                 .on_press(move |s: &mut Desktop, tx: &mut Tx| {
@@ -389,10 +451,9 @@ pub(super) fn bar(s: &Desktop, height: f32) -> Option<El> {
         };
         return Some(details_bar(s, t, limit));
     }
-    // Other computers do not forward App Server events. Keep their generic
-    // progress in the same position, without synthesizing a local timeline.
+    // Older agents and the first pending read have no summary yet.
     let (group, _) = locate(&s.groups, &s.selected)?;
-    if !group.ready || group.local || s.settings {
+    if !group.ready || group.local || !s.in_chat() {
         return None;
     }
     let turn = s.turns.iter().rev().find(|t| {
@@ -554,7 +615,7 @@ fn details_bar(s: &Desktop, t: &Timeline, rows_limit: usize) -> El {
     container.child(strip)
 }
 pub(super) fn escape(s: &Desktop, root: El) -> El {
-    if !local(s) || s.activity.open.is_empty() {
+    if !s.in_chat() || s.activity.open.is_empty() {
         return root;
     }
     root.key_layer(|s: &mut Desktop, ev: &KeyEvent, _: &mut Tx| {

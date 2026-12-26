@@ -1,14 +1,15 @@
 // Desktop actions and the view poller. The shared worker never starts a panel.
 use crate::{
+    activity::remote::Watch,
     config::Config,
     execution::Settings,
-    wire::{Message, Page, Target, Wire},
+    wire::{CreateTarget, Message, Page, Target, Wire},
 };
 pub use rewire_core::worker::State;
 use rewire_core::worker::{Event as WorkerEvent, Worker};
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -19,6 +20,8 @@ pub enum Event {
     #[cfg(feature = "desktop")]
     Transcript(u64, crate::transcript::Snapshot),
     Progress(Arc<crate::activity::Timeline>),
+    Host(Arc<str>, Result<Arc<rewire_core::host::Frame>, String>),
+    Remote(Watch, Option<Arc<crate::activity::Timeline>>),
     Status(State, String),
     #[cfg(feature = "desktop")]
     Delivery(String, crate::wire::Delivery),
@@ -31,8 +34,8 @@ pub enum Event {
 }
 pub enum Action {
     Open(String),
-    CreateLocal {
-        owner: String,
+    CreateSession {
+        target: CreateTarget,
         name: String,
         icon: String,
     },
@@ -70,6 +73,10 @@ pub struct Control {
     visible: AtomicBool,
 
     connection: Mutex<Option<Wire>>,
+    watching: Mutex<Option<Watch>>,
+    watch_changed: Condvar,
+    host: Mutex<Option<Arc<str>>>,
+    host_changed: Condvar,
     actions: mpsc::Sender<Action>,
     #[cfg(feature = "desktop")]
     pub(crate) transcript: crate::transcript::Watcher,
@@ -83,6 +90,10 @@ impl Control {
                 visible: visible.into(),
 
                 connection: Mutex::new(None),
+                watching: Default::default(),
+                watch_changed: Default::default(),
+                host: Default::default(),
+                host_changed: Default::default(),
                 actions,
                 #[cfg(feature = "desktop")]
                 transcript: Default::default(),
@@ -98,7 +109,15 @@ impl Control {
         let _ = self.actions.send(action);
     }
     pub fn visible(&self, value: bool) {
-        self.visible.store(value, Ordering::Release);
+        {
+            let _guard = self.watching.lock().unwrap();
+            self.visible.store(value, Ordering::Release);
+            self.watch_changed.notify_one();
+        }
+        {
+            let _guard = self.host.lock().unwrap();
+            self.host_changed.notify_one();
+        }
         if value {
             self.request(Action::Refresh)
         }
@@ -110,6 +129,8 @@ impl Control {
         if !self.worker.request_stop() {
             return;
         }
+        self.watch(None);
+        self.host(None);
         // A blocked HTTP request or a full stdin pipe must not prevent exit.
         // The OS will close the private job handles even on this last-resort path.
         thread::spawn(|| {
@@ -124,11 +145,120 @@ impl Control {
     }
     fn connection(&self, wire: Option<Wire>) {
         *self.connection.lock().unwrap() = wire;
+        self.host_changed.notify_one();
+        self.watch(None);
         self.request(Action::Refresh);
+    }
+    pub fn host(&self, target: Option<Arc<str>>) {
+        *self.host.lock().unwrap() = target;
+        self.host_changed.notify_one();
+    }
+    // Each open gets a fresh Arc, even on the same host. Never display a
+    // response from a previous page or a previous transport generation.
+    fn host_loop(&self, notify: Notify) {
+        let mut wanted = self.host.lock().unwrap();
+        loop {
+            if self.closing() {
+                return;
+            }
+            let Some(target) = wanted
+                .clone()
+                .filter(|_| self.visible.load(Ordering::Acquire))
+            else {
+                wanted = self.host_changed.wait(wanted).unwrap();
+                continue;
+            };
+            drop(wanted);
+            let start = std::time::Instant::now();
+            let wire = self.connection.lock().unwrap().clone();
+            let result = match wire.as_ref() {
+                Some(wire) => rewire_core::host::Frame::read(wire, &target)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string()),
+                None => Err("本机代理正在连接".into()),
+            };
+            wanted = self.host.lock().unwrap();
+            let matches =
+                |v: &Option<Arc<str>>| v.as_ref().is_some_and(|id| Arc::ptr_eq(&target, id));
+            let current = self
+                .connection
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|w| w.instance.clone());
+            if matches(&wanted)
+                && self.visible.load(Ordering::Acquire)
+                && current.as_deref() == wire.as_ref().map(|w| w.instance.as_str())
+            {
+                drop(wanted);
+                notify(Event::Host(target.clone(), result));
+                wanted = self.host.lock().unwrap();
+                if matches(&wanted) {
+                    let rest = Duration::from_secs(2).saturating_sub(start.elapsed());
+                    wanted = self.host_changed.wait_timeout(wanted, rest).unwrap().0;
+                }
+            }
+        }
+    }
+    pub fn watch(&self, target: Option<Watch>) {
+        *self.watching.lock().unwrap() = target;
+        self.watch_changed.notify_one();
+    }
+    // One reader per desktop. Never wait for activity on the view poller,
+    // the UI thread or a worker responsible for execution heartbeats.
+    fn watch_loop(&self, notify: Notify) {
+        let mut previous = None;
+        let mut snapshot = None;
+        while !self.closing() {
+            let target = {
+                let mut wanted = self.watching.lock().unwrap();
+                while wanted.is_none() || !self.visible.load(Ordering::Acquire) {
+                    if self.closing() {
+                        return;
+                    }
+                    previous = None;
+                    snapshot = None;
+                    wanted = self.watch_changed.wait(wanted).unwrap();
+                }
+                wanted.clone().unwrap()
+            };
+            if previous.as_ref() != Some(&target) {
+                snapshot = None;
+                previous = Some(target.clone());
+            }
+            let Some(wire) = self.connection.lock().unwrap().clone() else {
+                thread::sleep(Duration::from_millis(200));
+                continue;
+            };
+            let failed = target.read(&wire, &mut snapshot).is_err();
+            if failed {
+                snapshot = None;
+            }
+            if self.watching.lock().unwrap().as_ref() != Some(&target)
+                || !self.visible.load(Ordering::Acquire)
+                || !self
+                    .connection
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|w| w.instance == wire.instance)
+            {
+                previous = None;
+                continue;
+            }
+            notify(Event::Remote(target, snapshot.clone().map(Arc::new)));
+            if failed {
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
     }
     pub fn start(self: &Arc<Self>, machine: String, rx: mpsc::Receiver<Action>, notify: Notify) {
         #[cfg(feature = "desktop")]
         self.transcript.start(notify.clone());
+        let (reader, events) = (self.clone(), notify.clone());
+        thread::spawn(move || reader.watch_loop(events));
+        let (hosts, events) = (self.clone(), notify.clone());
+        thread::spawn(move || hosts.host_loop(events));
         let (panel, notify_panel) = (self.clone(), notify.clone());
         thread::spawn(move || panel.panel(rx, notify_panel));
         let control = self.clone();
@@ -166,6 +296,7 @@ impl Control {
         let mut control: Option<crate::wire::SessionControl> = None;
         let mut can_start_context = false;
         let mut local_thread: Option<String> = None;
+        let mut activity_stream = None;
         let mut usage = None;
         let mut local_usage = None;
         #[cfg(feature = "desktop")]
@@ -270,8 +401,8 @@ impl Control {
                     revision.clear();
                     (None, None, true)
                 }
-                Action::CreateLocal { owner, name, icon } => {
-                    (Some((owner, name, icon)), None, true)
+                Action::CreateSession { target, name, icon } => {
+                    (Some((target, name, icon)), None, true)
                 }
                 Action::Send(id, msg) => {
                     if id != selected || id.is_empty() {
@@ -292,7 +423,7 @@ impl Control {
                 continue;
             };
             let target = match &create {
-                Some((owner, name, icon)) => Target::NewLocal { owner, name, icon },
+                Some((target, name, icon)) => Target::NewSession { target, name, icon },
                 None if selected.is_empty() => Target::LocalMain,
                 None => Target::Session(&selected),
             };
@@ -374,7 +505,9 @@ impl Control {
                     let next = page.view.as_ref().map_or("", |v| v.revision.as_str());
                     // A result can be visible before the lease finishes, with no revision change.
                     let available = page.view.as_ref().is_some_and(|v| v.can_start_context);
+                    let stream = page.view.as_ref().and_then(|v| v.activity_stream.as_ref());
                     let changed = explicit
+                        || activity_stream.as_ref() != stream
                         || usage != page.view.as_ref().and_then(|v| v.usage)
                         || local_thread.as_ref()
                             != page.view.as_ref().and_then(|v| v.local_thread_id.as_ref())
@@ -387,6 +520,7 @@ impl Control {
                         || groups != page.groups;
                     last_error.clear();
                     if changed {
+                        activity_stream = stream.cloned();
                         // Keep polling the same ID when it disappears from the directory.
                         if let Some(view) = &page.view {
                             selected.clone_from(&view.id);

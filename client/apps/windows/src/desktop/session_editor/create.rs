@@ -1,17 +1,23 @@
-//! Local-only creation. Keep the sidebar, active conversation and its unsent draft in place.
+//! Name lookup and creation are scoped to the computer whose plus button was pressed.
 use super::*;
 use std::collections::HashSet;
 
-pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx) {
+fn destination<'a>(s: &'a Desktop, target: &CreateTarget) -> Option<&'a Group> {
+    s.groups
+        .iter()
+        .find(|g| agent_id(g) == target.owner && g.create_target().as_ref() == Some(target))
+}
+
+pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx, target: CreateTarget) {
     if s.working || s.appearance.is_some() {
         return;
     }
-    let Some(local) = s.groups.iter().find(|g| g.local && !agent_id(g).is_empty()) else {
+    let Some(group) = destination(s, &target) else {
+        s.error = "目标主机连接已变化，请重新选择。".into();
         return;
     };
-    let owner = agent_id(local).to_owned();
     let mut taken = HashSet::new();
-    for entry in &local.sessions {
+    for entry in &group.sessions {
         taken.insert(entry.name.as_str());
         if let Some(k) = &entry.key {
             taken.insert(k.as_str());
@@ -22,8 +28,12 @@ pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx) {
         .find(|name| !taken.contains(name.as_str()))
         .unwrap();
     let editor = Editor {
-        mode: Mode::New { owner },
-        device: format!("本机 · {}", local.agent),
+        mode: Mode::New { target },
+        device: if group.local {
+            format!("本机 · {}", group.agent)
+        } else {
+            format!("远程 · {}", agent_title(&s.groups, group))
+        },
         expanded: false,
         name: TextEdit::new(&suggestion),
         icon: "chat".into(),
@@ -36,13 +46,13 @@ pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx) {
     show(s, tx, editor);
 }
 
-pub(super) fn intent<'a>(s: &'a Desktop, owner: &'a str, title: &str) -> Intent<'a> {
-    let Some(group) = s.groups.iter().find(|g| g.local && agent_id(g) == owner) else {
-        return Intent::Problem("本机连接已变化，请关闭后重新打开。");
+pub(super) fn intent<'a>(s: &'a Desktop, target: &'a CreateTarget, title: &str) -> Intent<'a> {
+    let Some(group) = destination(s, target) else {
+        return Intent::Problem("目标主机已离线或连接已变化，请关闭后重新打开。");
     };
     if matches!(
         s.state,
-        State::Offline | State::Connecting | State::Stopping
+        State::Offline | State::Connecting | State::Reconnecting | State::Stopping
     ) {
         return Intent::Problem("正在等待本机重新连接，已保留输入。");
     }
@@ -56,8 +66,8 @@ pub(super) fn intent<'a>(s: &'a Desktop, owner: &'a str, title: &str) -> Intent<
         t.name == title || t.key.as_deref() == Some(title) || (t.main && title == "main")
     });
     match (matches.next(), matches.next()) {
-        (None, _) => Intent::Create(owner),
+        (None, _) => Intent::Create(target),
         (Some(t), None) => Intent::Open(t),
-        _ => Intent::Problem("本机有多个匹配的会话，请从侧栏选择或换个名称。"),
+        _ => Intent::Problem("这台主机有多个匹配的会话，请从侧栏选择或换个名称。"),
     }
 }

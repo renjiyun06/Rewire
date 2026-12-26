@@ -5,25 +5,31 @@ use super::*;
 #[derive(Debug, PartialEq)]
 pub(super) enum Destination {
     Chat,
+    Host(String),
     Session(String),
-    New,
+    New(CreateTarget),
     Tray,
     Exit,
 }
 
 impl Desktop {
+    pub(super) fn in_chat(&self) -> bool {
+        !self.settings && self.host.is_none()
+    }
     pub(super) fn enter_settings(&mut self) {
         self.menu = None;
         self.usage_open = false;
         if self.settings || self.working {
             return;
         }
+        host_ui::leave(self);
         self.editor = None;
         self.name = TextEdit::new(&self.cfg.name);
         self.guide.leave();
         self.show_transcript(false);
         self.media.suspend();
         self.settings = true;
+        activity_ui::subscribe(self);
         self.appearance = None;
         self.error.clear();
     }
@@ -49,7 +55,11 @@ impl Desktop {
             self.guide.leave();
             self.error.clear();
         }
+        if !matches!(dest, Destination::Host(_)) {
+            host_ui::leave(self);
+        }
         match dest {
+            Destination::Host(id) => host_ui::open(self, &id),
             Destination::Chat => {}
             Destination::Session(id) => {
                 self.open(&id);
@@ -57,10 +67,11 @@ impl Desktop {
                     tx.request_poll();
                 }
             }
-            Destination::New => session_editor::new_session(self, tx),
+            Destination::New(target) => session_editor::new_session(self, tx, target),
             Destination::Tray => tx.close_window(),
             Destination::Exit => self.close(),
         }
+        activity_ui::subscribe(self);
     }
     pub(super) fn close_request(&mut self) -> rune::CloseResponse {
         self.menu = None;
@@ -291,8 +302,25 @@ pub(super) fn settings(s: &Desktop) -> El {
             s.navigate(Destination::Chat, tx)
         }))
         .child(action(s, "save", "保存"));
+    page(
+        "local-settings",
+        "settings-scroll",
+        "settings-footer",
+        form,
+        footer,
+    )
+}
+
+// Shared geometry keeps the header and actions in place when the content scrolls.
+pub(super) fn page(
+    name: &'static str,
+    scroll: impl Into<String>,
+    actions: &'static str,
+    form: El,
+    footer: El,
+) -> El {
     col()
-        .key("local-settings")
+        .key(name)
         .w_full()
         .min_h(0.)
         .grow(1.)
@@ -305,7 +333,7 @@ pub(super) fn settings(s: &Desktop) -> El {
                 .grow(1.)
                 .child(
                     col()
-                        .key("settings-scroll")
+                        .key(scroll.into())
                         .w_full()
                         .grow(1.)
                         .min_h(0.)
@@ -316,7 +344,7 @@ pub(super) fn settings(s: &Desktop) -> El {
                 )
                 .child(
                     col()
-                        .key("settings-footer")
+                        .key(actions)
                         .w_full()
                         .px(CHAT_GUTTER)
                         .pb(SPACE_LG)

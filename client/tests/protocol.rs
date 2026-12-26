@@ -42,6 +42,7 @@ use std::{
 
 fn receive(listener: &TcpListener, path: &str) -> Result<(std::net::TcpStream, Value)> {
     let (stream, _) = listener.accept()?;
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
@@ -370,8 +371,11 @@ fn create_session_calls_require_local_owner_and_exact_appearance() -> Result<()>
     });
     for step in 0..9 {
         let page = w.page(
-            wire::Target::NewLocal {
-                owner: "local-main",
+            wire::Target::NewSession {
+                target: &wire::CreateTarget {
+                    owner: "local-main".into(),
+                    remote_binding: None,
+                },
                 name: "会话 02",
                 icon: "compass",
             },
@@ -385,6 +389,64 @@ fn create_session_calls_require_local_owner_and_exact_appearance() -> Result<()>
         if step == 8 {
             assert!(page.unwrap_err().to_string().contains("同名会话"))
         }
+    }
+    mock.join().unwrap()
+}
+
+#[test]
+fn remote_creation_uses_the_selected_registration_and_rejects_misdirected_replies() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let w = wire::local(listener.local_addr()?);
+    let target = wire::CreateTarget {
+        owner: "remote-main".into(),
+        remote_binding: Some("selected-registration".into()),
+    };
+    let mock = std::thread::spawn(move || -> Result<()> {
+        for step in 0..8 {
+            let (stream, r) = receive(&listener, "/agent")?;
+            assert_eq!(r["agent"], "LocalProbe");
+            assert!(r["instance"].is_string());
+            assert_eq!(r["op"], "create-session");
+            assert_eq!(r["owner"], "remote-main");
+            assert_eq!(r["binding"], "selected-registration");
+            assert_eq!(r["name"], "会话 02");
+            assert_eq!(r["icon"], "compass");
+            assert_eq!(r.as_object().unwrap().len(), 7);
+            let mut page = json!({"ok":true, "groups":[
+                {"agent":"LocalProbe","local":true,"ready":true,"sessions":[
+                    {"id":"local-main","name":"会话 01","main":true,"pending":false}]},
+                {"agent":"LocalProbe","local":false,"ready":true,"createBinding":"selected-registration","sessions":[
+                    {"id":"remote-main","name":"会话 01","main":true,"pending":false},
+                    {"id":"new","key":"key-2","name":"会话 02","main":false,"pending":false,"appearanceVersion":1,"icon":"compass"}]}],
+                "view":{"id":"new","binding":"selected-registration/new","revision":"rev","stored":true,"pending":false,"turns":[]}});
+            match step {
+                1 => page["groups"][1]["local"] = json!(true),
+                2 => page["groups"][1]["ready"] = json!(false),
+                3 => page["groups"][1]["createBinding"] = json!("replacement"),
+                4 => page["groups"][1]["createBinding"] = json!(null),
+                5 => page["groups"][1]["sessions"][0]["id"] = json!("another"),
+                6 => page["view"]["localThreadId"] = json!("wrong"),
+                7 => page["view"]["id"] = json!("local-main"),
+                _ => (),
+            }
+            respond(stream, page.to_string())?;
+        }
+        Ok(())
+    });
+    for step in 0..8 {
+        let page = w.page(
+            wire::Target::NewSession {
+                target: &target,
+                name: "会话 02",
+                icon: "compass",
+            },
+            "",
+            None,
+            None,
+            #[cfg(windows)]
+            |_| {},
+        );
+        assert_eq!(page.is_ok(), step == 0, "case {step}");
     }
     mock.join().unwrap()
 }
@@ -736,6 +798,131 @@ fn parallel_session_calls() -> Result<()> {
     clean_fixture(&dir, &["parallel"])
 }
 
+#[test]
+fn heartbeat_timeout_keeps_one_turn_and_restores_polling() -> Result<()> {
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+    let modes = ["activity", "heartbeat"];
+    let (exe, cfg) = fixture(&modes)?;
+    let gate = cfg.workspace.join("release-A");
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let wire = wire::local(listener.local_addr()?);
+    let control = Arc::new(worker::Worker::new(cfg.clone()));
+    let poller = control.clone();
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let seen = states.clone();
+    let notify: worker::Notify = Arc::new(move |e| {
+        if let worker::Event::Status(state, _) = e {
+            seen.lock().unwrap().push(state);
+        }
+    });
+    let mock = std::thread::spawn(move || -> Result<()> {
+        let task = lease("A");
+        let (mut granted, mut started, mut recovered, mut done) = (false, false, false, false);
+        let mut pending = None;
+        let mut missed: Option<Instant> = None;
+        let start = Instant::now();
+        loop {
+            ensure!(
+                start.elapsed() < Duration::from_secs(21),
+                "polling did not recover"
+            );
+            let (stream, r) = match receive(&listener, "/agent") {
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock) =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                other => other?,
+            };
+            let mut body = json!({"ok":true});
+            match r["op"].as_str().unwrap() {
+                "hello" if !granted => {
+                    body = json!({"ok":true,"protocol":"object-v1","executionVersion":1})
+                }
+                "take" if !granted => {
+                    granted = true;
+                    body = json!({"ok":true,"call":{"id":task.call.id,"protocol":"object-v1","agent":"LocalProbe","thread":"thread-A"},"lease":task.lease,"sessionId":"local-A","execution":test_settings(false)});
+                }
+                "take" if !recovered => {
+                    ensure!(
+                        pending.is_none() && missed.is_none(),
+                        "new take before confirmation"
+                    );
+                    pending = Some(stream);
+                    continue;
+                }
+                "take" if done => {
+                    poller.request_stop();
+                    respond(stream, body.to_string())?;
+                    return Ok(());
+                }
+                "take" => {
+                    // Only a new take can let the original Codex turn finish.
+                    if !gate.exists() {
+                        std::fs::write(&gate, "")?;
+                    }
+                }
+                op @ ("beat" | "started" | "done") => {
+                    assert_eq!(r["id"], task.call.id);
+                    assert_eq!(r["lease"], task.lease);
+                    match op {
+                        "started" => {
+                            assert!(!started);
+                            started = true;
+                        }
+                        "beat" if started && !recovered => {
+                            if let Some(t) = missed {
+                                ensure!(
+                                    t.elapsed() >= Duration::from_millis(8900),
+                                    "missing backoff"
+                                );
+                                recovered = true;
+                            } else {
+                                // Simulate a stalled relay on both open connections.
+                                assert!(pending.is_some());
+                                missed = Some(Instant::now());
+                                std::thread::sleep(Duration::from_millis(8250));
+                                drop(pending.take());
+                                continue;
+                            }
+                        }
+                        "done" => {
+                            assert!(recovered && gate.exists() && !done);
+                            done = true;
+                        }
+                        _ => (),
+                    }
+                }
+                _ => anyhow::bail!("unexpected report: {r}"),
+            }
+            respond(stream, body.to_string())?;
+        }
+    });
+    let mut harness = codex::Harness::default();
+    let result = control.poll(&cfg, &"0".repeat(64), &wire, &notify, &mut 1, || {
+        harness.connect(&exe, &cfg.workspace, &AtomicBool::new(false))
+    });
+    mock.join().unwrap()?;
+    result?;
+    use worker::State::{Busy, Reconnecting};
+    assert!(
+        states
+            .lock()
+            .unwrap()
+            .windows(3)
+            .any(|s| s == [Busy, Reconnecting, Busy])
+    );
+    drop(harness);
+    assert_trace(&cfg.workspace, 1, 0, 1, 1, 0)?;
+    clean_fixture(&cfg.workspace, &modes)
+}
+
 fn assert_trace(
     dir: &std::path::Path,
     pids: usize,
@@ -895,6 +1082,97 @@ fn run_call(
 }
 
 #[test]
+fn remote_activity_is_on_demand_and_a_stalled_upload_cannot_stop_a_turn() -> Result<()> {
+    let (exe, cfg) = fixture(&["activity"])?;
+    let dir = cfg.workspace.clone();
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let wire = wire::local(listener.local_addr()?);
+    let viewer = wire::Wire::at("Viewer", &listener.local_addr()?.to_string());
+    let task = lease("A");
+    let page: wire::Page = serde_json::from_value(json!({
+        "groups":[{"agent":"LocalProbe","local":false,"ready":true,"sessions":[
+            {"id":"s-A","name":"test","main":true,"pending":true}]}],
+        "view":{"id":"s-A","binding":"binding","revision":"1","stored":true,
+            "pending":true,"activityStream":"stream",
+            "control":{"online":true,"paused":false,"busy":true,"supported":true,
+                "version":"v","waitingCalls":[],"currentCall":{"id":task.call.id,
+                    "state":"running","source":"test","selector":"replyTo:","summary":"test",
+                    "at":1,"async":false}}}
+    }))?;
+    let watch = activity::remote::Watch::for_page(&page).unwrap();
+    let read = std::thread::spawn(move || -> Result<()> {
+        let mut snapshot = None;
+        watch.read(&viewer, &mut snapshot)?;
+        let t = snapshot.as_ref().unwrap();
+        assert_eq!(t.steps[0].title, "读取 PRIVATE_ACTIVITY.md");
+        assert_eq!(t.steps[1].title, "更新进度");
+        assert_eq!(t.call, lease("A").call.id);
+        assert_eq!(t.session, "s-A");
+        Ok(())
+    });
+    let mock = std::thread::spawn(move || -> Result<()> {
+        let mut waiting = None;
+        let mut uploading = None;
+        let mut started = false;
+        loop {
+            let (socket, r) = receive(&listener, "/agent")?;
+            let mut response = json!({"ok":true});
+            match r["op"].as_str().unwrap() {
+                "activity-watch" => {
+                    assert_eq!(r["agent"], "Viewer");
+                    assert_eq!(r["call"], lease("A").call.id);
+                    assert_eq!(r["after"], 0);
+                    waiting = Some(socket);
+                    continue;
+                }
+                "started" => started = true,
+                "beat" if started && waiting.is_some() => response["activityAfter"] = json!(0),
+                "beat" => {
+                    if let Some(stalled) = uploading.take() {
+                        // The executor must still heartbeat while the separate
+                        // activity request is awaiting an acknowledgement.
+                        respond(stalled, json!({"ok":false}).to_string())?;
+                        std::fs::write(dir.join("release-A"), "")?;
+                    }
+                }
+                "activity-send" => {
+                    assert_eq!(r["lease"], lease("A").lease);
+                    assert!(!r.to_string().contains("正在执行"));
+                    assert!(!r.to_string().contains("ignored"));
+                    assert_eq!(r["frame"]["total"], 2);
+                    respond(
+                        waiting.take().unwrap(),
+                        json!({
+                            "ok":true,"stream":"stream","frame":r["frame"]
+                        })
+                        .to_string(),
+                    )?;
+                    uploading = Some(socket);
+                    continue;
+                }
+                "leave" => {
+                    respond(socket, response.to_string())?;
+                    return Ok(());
+                }
+                other => anyhow::bail!("unexpected operation {other}"),
+            }
+            respond(socket, response.to_string())?;
+        }
+    });
+    let mut harness = codex::Harness::default();
+    let stop = AtomicBool::new(false);
+    let (client, _) = harness.connect(&exe, &cfg.workspace, &stop)?;
+    let result = run_call(&cfg, &wire, &client, "A", &stop);
+    wire.leave();
+    result?;
+    read.join().unwrap()?;
+    mock.join().unwrap()?;
+    drop(harness);
+    assert_trace(&cfg.workspace, 1, 0, 1, 1, 0)?;
+    clean_fixture(&cfg.workspace, &["activity"])
+}
+
+#[test]
 fn reversed_replies_route_to_the_correct_calls() -> Result<()> {
     scenario(&["reverse"], |exe, cfg, w| {
         let stop = AtomicBool::new(false);
@@ -997,12 +1275,62 @@ fn calls_after_context_boundary_start_once_then_use_the_new_warm_thread() -> Res
 }
 
 #[test]
+fn completed_turn_waits_for_heartbeat_recovery_before_its_receipt() -> Result<()> {
+    let (exe, cfg) = fixture(&["activity"])?;
+    let gate = cfg.workspace.join("release-A");
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let wire = wire::local(listener.local_addr()?);
+    let mock = std::thread::spawn(move || -> Result<()> {
+        let mut started = false;
+        let mut missed = false;
+        let mut recovered = false;
+        let mut done = false;
+        loop {
+            let (stream, r) = receive(&listener, "/agent")?;
+            if r["op"] == "leave" {
+                respond(stream, json!({"ok":true}).to_string())?;
+                ensure!(done, "missing receipt");
+                return Ok(());
+            }
+            assert_eq!(r["id"], lease("A").call.id);
+            assert_eq!(r["lease"], lease("A").lease);
+            match r["op"].as_str().unwrap() {
+                "started" if !started => started = true,
+                "beat" if started && !missed => {
+                    missed = true;
+                    drop(stream);
+                    std::fs::write(&gate, "")?;
+                    continue;
+                }
+                "beat" if missed => recovered = true,
+                "beat" if !started => (),
+                "done" if recovered && !done => done = true,
+                _ => anyhow::bail!("unexpected report: {r}"),
+            }
+            respond(stream, json!({"ok":true}).to_string())?;
+        }
+    });
+    let stop = AtomicBool::new(false);
+    let mut harness = codex::Harness::default();
+    let (client, _) = harness.connect(&exe, &cfg.workspace, &stop)?;
+    let result =
+        run_call(&cfg, &wire, &client, "A", &stop).and_then(|_| wire.finish(&lease("A"), None));
+    wire.leave();
+    mock.join().unwrap()?;
+    result?;
+    drop(harness);
+    assert_trace(&cfg.workspace, 1, 0, 1, 1, 0)?;
+    clean_fixture(&cfg.workspace, &["activity"])
+}
+
+#[test]
 fn paused_calls_interrupt_once_and_continue_same_thread() -> Result<()> {
     let (exe, cfg) = fixture(&["pause"])?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let wire = wire::local(listener.local_addr()?);
     let mock = std::thread::spawn(move || -> Result<()> {
         let mut phase = 0;
+        let mut disconnected = false;
         loop {
             let (socket, r) = receive(&listener, "/agent")?;
             let op = r["op"].as_str().unwrap();
@@ -1019,7 +1347,14 @@ fn paused_calls_interrupt_once_and_continue_same_thread() -> Result<()> {
                     assert_eq!(r["turn"], "turn-A");
                     phase = 1;
                 }
+                ("beat", 1) if !disconnected => {
+                    // A lost response must not swallow a pause on the next beat.
+                    disconnected = true;
+                    drop(socket);
+                    continue;
+                }
                 ("beat", 1) => {
+                    assert_eq!(r["lease"], lease("A").lease);
                     body["pause"] = json!(true);
                     phase = 2;
                 }
@@ -1152,6 +1487,8 @@ fn linux_service_calls_use_the_configured_server_and_leave_on_sigterm() -> Resul
     let mut acknowledged = false;
     let mut done = false;
     let mut ready = false;
+    let mut host_received = false;
+    let mut waiting = false;
     loop {
         let (s, p) = packet("/agent")?;
         assert_eq!(p["agent"], "LinuxFixture");
@@ -1161,9 +1498,34 @@ fn linux_service_calls_use_the_configured_server_and_leave_on_sigterm() -> Resul
             "hello" => {
                 assert_eq!(p["machine"].as_str().unwrap().len(), 64);
                 assert_eq!(p["version"], env!("CARGO_PKG_VERSION"));
+                assert_eq!(p["hostVersion"], 1);
                 ready = p["ready"] == true;
                 response["executionVersion"] = json!(1);
                 response["protocol"] = json!("object-v1");
+            }
+            "take" if !host_received => {
+                // No user turn has started. The first sample may precede
+                // the asynchronous account lookup.
+                if !waiting {
+                    response["hostSample"] = json!(true);
+                    waiting = true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            "host-send" => {
+                assert!(waiting && !sent);
+                waiting = false;
+                let frame: rewire_core::host::Frame = serde_json::from_value(p["frame"].clone())?;
+                assert_eq!(frame.os, rewire_core::host::System::Linux);
+                assert!(frame.memory.unwrap().1 > 0);
+                assert!(!p.to_string().contains("fixture@example.test"));
+                assert!(!p.to_string().contains("workspace-private"));
+                if frame.quota.state != rewire_core::host::Source::Loading {
+                    assert_eq!(frame.quota.remaining, Some(68));
+                    assert_eq!(frame.quota.reset, Some(2099999999));
+                    assert_eq!(frame.quota.tag.unwrap().len(), 8);
+                    host_received = true;
+                }
             }
             "take" if !sent => {
                 assert!(ready);
@@ -1194,6 +1556,13 @@ fn linux_service_calls_use_the_configured_server_and_leave_on_sigterm() -> Resul
     }
     assert!(agent.0.wait()?.success());
     assert!(ws.join("AGENTS.md").is_file());
+    assert!(host_received);
+    assert_eq!(
+        fs::read_to_string(ws.join("trace"))?
+            .matches("account/rateLimits/read")
+            .count(),
+        1
+    );
     assert_eq!(
         fs::read_to_string(ws.join("trace"))?
             .matches("turn/start")

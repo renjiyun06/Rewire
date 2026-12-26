@@ -109,7 +109,7 @@ def assets():
         "getting-started.txt": CLIENT / "使用说明.txt",
         "Ubuntu.txt": HERE / "ubuntu/README",
     }
-    for shot in PAGE.glob("header-*.png"):
+    for shot in (*PAGE.glob("header-*.png"), *PAGE.glob("host-*.png")):
         fixed[shot.name] = shot
     return fixed
 

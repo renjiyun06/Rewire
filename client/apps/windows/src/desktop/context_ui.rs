@@ -12,7 +12,6 @@ pub(super) fn available(s: &Desktop) -> bool {
     s.session_ready()
         && !s.pending
         && !s.control.as_ref().is_some_and(|c| c.busy)
-        && !s.settings
         && s.departure.is_none()
         && s.can_start_context
         && s.stored

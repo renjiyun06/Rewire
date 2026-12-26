@@ -5,6 +5,33 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+
+// A negative application reply (especially Revoked), invalid JSON, or an
+// HTTP rejection must never be mistaken for a missed heartbeat.
+pub(crate) fn transport_lost(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::*;
+    match error.downcast_ref::<ureq::Error>() {
+        Some(ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed) => true,
+        Some(ureq::Error::Io(e)) => matches!(
+            e.kind(),
+            TimedOut
+                | ConnectionRefused
+                | ConnectionReset
+                | ConnectionAborted
+                | HostUnreachable
+                | NetworkUnreachable
+                | NetworkDown
+                | NotConnected
+                | BrokenPipe
+                | UnexpectedEof
+                | Interrupted
+                | WouldBlock
+        ),
+        _ => false,
+    }
+}
+
 #[derive(Clone)]
 pub struct Wire {
     pub name: String,
@@ -85,9 +112,39 @@ pub struct Session {
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Group {
     pub agent: String,
+    #[serde(default, rename = "agentVersion")]
+    pub agent_version: Option<String>,
     pub local: bool,
     pub ready: bool,
+    #[serde(default, rename = "createBinding")]
+    pub create_binding: Option<String>,
     pub sessions: Vec<Session>,
+}
+// Keep the selected registration through the dialog, including directory refreshes.
+// The original local request is independent of whether its executor is ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateTarget {
+    pub owner: String,
+    pub remote_binding: Option<String>,
+}
+impl Group {
+    pub fn create_target(&self) -> Option<CreateTarget> {
+        let main = self.sessions.iter().find(|s| s.main && !s.id.is_empty())?;
+        let remote_binding = if self.local {
+            None
+        } else {
+            Some(
+                self.create_binding
+                    .as_ref()
+                    .filter(|b| self.ready && !b.is_empty())?
+                    .clone(),
+            )
+        };
+        Some(CreateTarget {
+            owner: main.id.clone(),
+            remote_binding,
+        })
+    }
 }
 pub fn locate<'a>(groups: &'a [Group], id: &str) -> Option<(&'a Group, &'a Session)> {
     groups
@@ -135,6 +192,8 @@ impl Usage {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct View {
+    #[serde(default, rename = "activityStream")]
+    pub activity_stream: Option<String>,
     #[serde(default, rename = "contextUsage")]
     pub usage: Option<Usage>,
     #[serde(default, rename = "localThreadId")]
@@ -160,8 +219,8 @@ pub enum Target<'a> {
     // Legacy key-only open remains available to older consumers.
     #[allow(dead_code)]
     CreateLocal(&'a str),
-    NewLocal {
-        owner: &'a str,
+    NewSession {
+        target: &'a CreateTarget,
         name: &'a str,
         icon: &'a str,
     },
@@ -417,7 +476,7 @@ impl Wire {
             .proxy(None)
             .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(3)))
-            .timeout_global(Some(Duration::from_secs(8)))
+            .timeout_global(Some(REQUEST_TIMEOUT))
             .build()
             .new_agent();
         Self {
@@ -427,14 +486,14 @@ impl Wire {
             http,
         }
     }
-    fn post(&self, path: &str, data: Value) -> Result<Value> {
+    fn post(&self, path: &str, data: Value, timeout: Duration) -> Result<Value> {
         let block = path == "/agent" && data["op"] == "voice-block";
         let submit = path == "/agent" && data["op"] == "browse" && data["message"].is_object();
         let mut req = self
             .http
             .post(format!("{}{path}", self.base))
             .header("Content-Type", "application/json");
-        // Leave long polling, leases and health checks on their short deadline.
+        // A heartbeat near its deadline may have less than eight seconds left.
         // A block is at most 768 KiB raw. Ordinary files still travel inline.
         if block || (submit && data["message"]["parts"].is_array()) {
             let seconds = if block { 60 } else { 120 };
@@ -442,6 +501,8 @@ impl Wire {
                 .config()
                 .timeout_global(Some(Duration::from_secs(seconds)))
                 .build();
+        } else if timeout < REQUEST_TIMEOUT {
+            req = req.config().timeout_global(Some(timeout)).build();
         }
         let mut response = req
             .send(serde_json::to_vec(&data)?.as_slice())
@@ -493,6 +554,7 @@ impl Wire {
             "/mcp",
             json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
             "params":{"name":"rewire_eval","arguments":{"code":"1 + 1"}}}),
+            REQUEST_TIMEOUT,
         )?;
         ensure!(
             reply["result"]["isError"] == false && reply["result"]["content"][0]["text"] == "2",
@@ -500,11 +562,14 @@ impl Wire {
         );
         Ok(())
     }
-    fn op(&self, op: &str, mut data: Value) -> Result<Value> {
+    pub(crate) fn op(&self, op: &str, data: Value) -> Result<Value> {
+        self.op_with_timeout(op, data, REQUEST_TIMEOUT)
+    }
+    fn op_with_timeout(&self, op: &str, mut data: Value, timeout: Duration) -> Result<Value> {
         data["op"] = json!(op);
         data["agent"] = json!(self.name);
         data["instance"] = json!(self.instance);
-        let r = self.post("/agent", data)?;
+        let r = self.post("/agent", data, timeout)?;
         if r["ok"] != true {
             if matches!(op, "beat" | "started" | "done" | "fail" | "paused" | "held") {
                 return Err(Revoked.into());
@@ -520,6 +585,10 @@ impl Wire {
                     "stale-context" => "会话已变化，请核对最新消息后再开启",
                     "no-context" => "当前会话已经是新上下文",
                     "storage" if op == "new-context" => "无法保存上下文分隔，请检查服务端存储",
+                    "host-offline" => "主机离线",
+                    "stale-host" => "主机未及时响应，正在重试",
+                    "host-legacy" => "这台主机的代理暂不支持状态查看，需 0.23.0 或更高版本",
+                    "invalid-op" if op == "host-watch" => "服务端尚未启用主机状态",
                     "invalid-op" if op == "voice-block" =>
                         "发送长录音需要 Rewire 服务端 v0.20.0 或更高版本",
                     "invalid-op" if op == "new-context" =>
@@ -528,7 +597,7 @@ impl Wire {
                     "queue-full" => "等待的调用过多，请稍后发送",
                     "stale-control" => "会话暂停状态已变化，请刷新后重试",
                     "invalid-name" => "会话名限 1–64 个字母、数字、下划线或短横线",
-                    "session-exists" => "本机已存在同名会话，请核对后打开或换个名称。",
+                    "session-exists" => "目标主机已存在同名会话，请核对后打开或换个名称。",
                     "invalid-op" if op == "create-session" =>
                         "新建会话需要 0.15.0 或更高版本的服务端。",
                     "invalid-op" | "upgrade-required" =>
@@ -550,7 +619,7 @@ impl Wire {
     pub fn register(&self, machine: &str, models: Option<&[Model]>) -> Result<()> {
         let response = self.op(
             "hello",
-            json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,"executionVersion":1,"sessionControl":1,"models":models.unwrap_or_default()}),
+            json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,"executionVersion":1,"sessionControl":1,"activityVersion":1,"hostVersion":1,"models":models.unwrap_or_default()}),
         )?;
         if response["protocol"] != PROTOCOL || response["executionVersion"] != 1 {
             self.leave();
@@ -562,7 +631,13 @@ impl Wire {
         let _ = self.op("leave", json!({}));
     }
     pub fn take(&self) -> Result<Option<Lease>> {
+        self.take_with_host(|| {})
+    }
+    pub(crate) fn take_with_host(&self, report: impl FnOnce()) -> Result<Option<Lease>> {
         let r = self.op("take", json!({}))?;
+        if r["hostSample"] == true {
+            report();
+        }
         if r["call"].is_null() {
             return Ok(None);
         }
@@ -581,10 +656,19 @@ impl Wire {
     pub fn finish(&self, l: &Lease, usage: Option<Usage>) -> Result<()> {
         self.report(l, "done", Usage::packet(usage))
     }
-    pub fn checkpoint(&self, l: &Lease, op: &str, mut data: Value) -> Result<bool> {
+    pub fn checkpoint(&self, l: &Lease, op: &str, data: Value) -> Result<bool> {
+        Ok(self.lease_op(l, op, data, REQUEST_TIMEOUT)?["pause"] == true)
+    }
+    pub(crate) fn lease_op(
+        &self,
+        l: &Lease,
+        op: &str,
+        mut data: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
         data["id"] = json!(l.call.id);
         data["lease"] = json!(l.lease);
-        Ok(self.op(op, data)?["pause"] == true)
+        self.op_with_timeout(op, data, timeout)
     }
     pub fn report(&self, l: &Lease, op: &str, data: Value) -> Result<()> {
         self.checkpoint(l, op, data).map(|_| ())
@@ -710,12 +794,16 @@ impl Wire {
         match target {
             Target::LocalMain => (),
             Target::CreateLocal(key) => data["create"] = json!(key),
-            Target::NewLocal { owner, name, icon } => {
+            Target::NewSession { target, name, icon } => {
                 ensure!(
-                    revision.is_empty() && !owner.is_empty(),
-                    "新建会话缺少本机信息"
+                    revision.is_empty() && !target.owner.is_empty(),
+                    "新建会话缺少目标主机信息"
                 );
-                data = json!({"owner":owner,"name":name,"icon":icon});
+                data = json!({"owner":target.owner,"name":name,"icon":icon});
+                if let Some(binding) = target.remote_binding.as_ref() {
+                    ensure!(!binding.is_empty(), "请重新选择目标主机");
+                    data["binding"] = json!(binding);
+                }
             }
             Target::Session(id) => data["id"] = json!(id),
         }
@@ -734,7 +822,7 @@ impl Wire {
             }
         }
         let page: Page = serde_json::from_value(self.op(
-            if matches!(target, Target::NewLocal { .. }) {
+            if matches!(target, Target::NewSession { .. }) {
                 "create-session"
             } else {
                 "browse"
@@ -754,11 +842,11 @@ impl Wire {
                             !session.main && session.key.as_deref().unwrap_or(&session.name) == key
                         }
                 }
-                Target::NewLocal { owner, name, icon } => {
-                    group.local
-                        && group.sessions.iter().any(|s| s.main && s.id == owner)
+                Target::NewSession { target, name, icon } => {
+                    group.create_target().as_ref() == Some(target)
+                        && (group.local || view.local_thread_id.is_none())
                         && !session.main
-                        && session.id != owner
+                        && session.id != target.owner
                         && session.name == name
                         && session.icon == icon
                         && session.appearance_version.is_some()

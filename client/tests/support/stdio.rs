@@ -26,9 +26,14 @@ fn reply(s: &str, result: &str) {
 }
 fn wait(path: &str) {
     let start = Instant::now();
+    let limit = if std::path::Path::new("heartbeat").is_file() {
+        22
+    } else {
+        8
+    };
     while !std::path::Path::new(path).exists() {
         assert!(
-            start.elapsed() < Duration::from_secs(8),
+            start.elapsed() < Duration::from_secs(limit),
             "timeout waiting for {path}"
         );
         std::thread::sleep(Duration::from_millis(10));
@@ -120,6 +125,19 @@ fn main() {
             assert!(!msg.contains("REWIRE_AGENTS_EDIT") && !msg.contains("Never save or quit"));
         }
         match method {
+            "account/read" => {
+                assert!(msg.contains("\"refreshToken\":false"));
+                reply(
+                    &msg,
+                    r#"{"account":{"type":"chatgpt","email":"fixture@example.test"}}"#,
+                );
+            }
+            "account/rateLimits/read" => {
+                reply(
+                    &msg,
+                    r#"{"accountId":"workspace-private","rateLimits":{"limitId":"codex","primary":{"windowDurationMins":10080,"usedPercent":32,"resetsAt":2099999999}}}"#,
+                );
+            }
             "model/list" => {
                 reply(
                     &msg,
@@ -261,6 +279,12 @@ fn main() {
                     r#"{"method":"item/completed","params":{"threadId":"thread-A","turnId":"turn-A","item":{"type":"agentMessage","id":"progress","phase":"commentary","text":"正在执行"}}}"#,
                 ] {
                     out(&ev.replace("turn-A", &format!("turn-{turn}")))
+                }
+                if mode("activity") {
+                    reply(&msg, &ack);
+                    wait("release-A");
+                    end(key, turn, "completed");
+                    continue;
                 }
                 if turns == 1 {
                     out(

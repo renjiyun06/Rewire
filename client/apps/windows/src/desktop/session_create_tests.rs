@@ -14,6 +14,86 @@ fn change(rt: &mut Runtime<Desktop>, name: &str) {
 }
 
 #[test]
+fn remote_creation_uses_the_clicked_host_after_sort_and_preserves_the_local_draft() {
+    let (mut s, rx) = fixture();
+    s.receive(update(Some("a"), true));
+    s.draft = TextEdit::new("留在本机");
+    s.groups[0].sessions[0].name = "会话 03".into();
+    s.groups[1].sessions[0].name = "会话 02".into();
+    s.groups[0].agent = "同名电脑".into();
+    s.groups[1].agent = "同名电脑".into();
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.25));
+    settle(&mut rt);
+    let host = bounds(&rt, "host-b");
+    let plus = bounds(&rt, "new-b");
+    assert!(host[0] + host[2] <= plus[0] + 1.);
+    press(&mut rt, "new-b");
+    assert!(rt.state.host.is_none());
+    assert_eq!(rt.state.appearance.as_ref().unwrap().name.text, "会话 03");
+    rt.update(|s, _| s.groups.reverse());
+    settle(&mut rt);
+    key(&mut rt, Key::Enter);
+    assert!(
+        matches!(rx.try_recv(), Ok(Action::CreateSession {target, name, icon})
+        if target.owner == "b" && target.remote_binding.as_deref() == Some("remote-b")
+            && name == "会话 03" && icon == "chat")
+    );
+    assert!(rx.try_recv().is_err());
+    let mut result = update(Some("b"), true);
+    if let Event::Chat(page, _, _) = &mut result {
+        let mut created = page.groups[1].sessions[0].clone();
+        created.id = "remote-new".into();
+        created.main = false;
+        created.name = "会话 03".into();
+        page.groups[1].sessions.push(created);
+        page.view.as_mut().unwrap().id = "remote-new".into();
+    }
+    rt.update(|s, _| s.receive(result));
+    assert_eq!(rt.state.selected, "remote-new");
+    assert_eq!(rt.state.drafts["a"].edit.text, "留在本机");
+    assert!(rt.state.appearance.is_none());
+}
+
+#[test]
+fn remote_dialog_resolves_existing_names_only_on_that_computer_and_rejects_reconnect() {
+    let (mut s, rx) = fixture();
+    s.receive(update(Some("a"), true));
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+    settle(&mut rt);
+    press(&mut rt, "new-b");
+    change(&mut rt, "开发");
+    bounds(&rt, "create-match");
+    press(&mut rt, "create");
+    assert!(matches!(rx.try_recv(),Ok(Action::Open(id)) if id == "b"));
+    rt.update(|s, _| s.receive(update(Some("b"), true)));
+    settle(&mut rt);
+    press(&mut rt, "new-b");
+    rt.update(|s, _| s.groups[1].create_binding = Some("replacement".into()));
+    settle(&mut rt);
+    bounds(&rt, "create-note");
+    key(&mut rt, Key::Enter);
+    assert!(rx.try_recv().is_err());
+    key(&mut rt, Key::Escape);
+    for (ready, binding) in [
+        (false, Some("old".into())),
+        (true, None),
+        (true, Some(String::new())),
+    ] {
+        rt.update(|s, _| {
+            s.groups[1].ready = ready;
+            s.groups[1].create_binding = binding;
+        });
+        settle(&mut rt);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("new-b"))
+        );
+        bounds(&rt, "new");
+    }
+}
+
+#[test]
 fn create_dialog_leaves_sidebar_in_place_and_cancels_without_touching_drafts() {
     for scale in [1., 1.25, 1.5, 2.] {
         let (mut s, rx) = fixture();
@@ -75,7 +155,7 @@ fn create_dialog_enter_uses_available_number_and_never_sends_a_message() {
     press(&mut rt, "new");
     key(&mut rt, Key::Enter);
     assert!(
-        matches!(rx.try_recv(),Ok(Action::CreateLocal{owner,name,icon}) if owner=="a" && name=="会话 03" && icon=="chat")
+        matches!(rx.try_recv(),Ok(Action::CreateSession{target,name,icon}) if target.remote_binding.is_none() && target.owner=="a" && name=="会话 03" && icon=="chat")
     );
     key(&mut rt, Key::Enter);
     key(&mut rt, Key::Escape);
@@ -102,7 +182,7 @@ fn create_dialog_shared_library_folds_and_keeps_choice_after_failed_request() {
     bounds(&rt, "appearance-icon-compass");
     press(&mut rt, "create");
     assert!(
-        matches!(rx.try_recv(),Ok(Action::CreateLocal{owner,name,icon}) if owner=="a"&&name=="研发 · 评审"&&icon=="compass")
+        matches!(rx.try_recv(),Ok(Action::CreateSession{target,name,icon}) if target.remote_binding.is_none() && target.owner=="a"&&name=="研发 · 评审"&&icon=="compass")
     );
     rt.update(|s, _| {
         s.receive(Event::SyncError("失败测试".into(), true));
@@ -115,7 +195,7 @@ fn create_dialog_shared_library_folds_and_keeps_choice_after_failed_request() {
         "研发 · 评审"
     );
     press(&mut rt, "create");
-    assert!(matches!(rx.try_recv(),Ok(Action::CreateLocal{icon,..}) if icon=="compass"));
+    assert!(matches!(rx.try_recv(),Ok(Action::CreateSession{icon,..}) if icon=="compass"));
 }
 #[test]
 fn create_dialog_matches_only_local_name_or_original_key_and_never_overwrites() {
@@ -204,7 +284,7 @@ fn create_dialog_upload_uses_one_request_and_rejects_ambiguous_or_stale_target()
     settle(&mut rt);
     press(&mut rt, "create");
     assert!(
-        matches!(rx.try_recv(),Ok(Action::CreateLocal{owner,name,icon}) if owner=="a" && name=="自选图片" && icon.starts_with("rgba36:") && icon.len()==6919)
+        matches!(rx.try_recv(),Ok(Action::CreateSession{target,name,icon}) if target.remote_binding.is_none() && target.owner=="a" && name=="自选图片" && icon.starts_with("rgba36:") && icon.len()==6919)
     );
     assert!(rx.try_recv().is_err());
 }
