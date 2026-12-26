@@ -1,14 +1,62 @@
-# Rewire
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="client/assets/rewire-dark.png">
+    <img src="client/assets/rewire.png" width="76" alt="">
+  </picture>
+  <br>
+  Rewire
+</h1>
 
-Rewire 将 Pharo 里的消息调用交给执行节点上的会话处理。服务端保存对象和调用上下文，Windows 桌面代理和 Ubuntu 无界面代理在各自的电脑上执行任务。网页、桌面和 Smalltalk 程序可以使用同一批会话。
+<p align="center">
+  <strong>让网页、桌面和 Smalltalk 程序共享会话</strong><br>
+  Pharo 在服务端保留对象和调用上下文，把任务交给 Windows 或 Ubuntu 节点上的代理执行。
+</p>
 
-[Windows 说明](Windows.md) · [Ubuntu 说明](client/packaging/ubuntu/README) · [服务端源码](server/tonel/) · [MIT 许可证](LICENSE)
+<p align="center">
+  <a href="workbench/clean/"><img alt="Pharo 14" src="https://img.shields.io/badge/Pharo-14-067491?style=flat-square"></a>
+  <a href="Windows.md"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0969da?style=flat-square"></a>
+  <a href="client/packaging/ubuntu/README"><img alt="Ubuntu amd64" src="https://img.shields.io/badge/Ubuntu-amd64-c25121?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/License-MIT-18795d?style=flat-square"></a>
+</p>
+
+<p align="center">
+  <a href="#从公开镜像开始"><strong>快速开始</strong></a> ·
+  <a href="#版本与兼容性">版本要求</a> ·
+  <a href="#在-ubuntu-上打包">打包与归档</a> ·
+  <a href="server/tonel/">服务端源码</a>
+</p>
+
+<p align="center">
+  <img src="client/packaging/release/header-cancel-paused.png" width="720" alt="Windows 桌面左侧列出办公室电脑和笔记本，右侧显示笔记本上已暂停的开发会话及两条调用">
+  <br>
+  <em>在已暂停的会话中点「取消本次」，下一条仍会留在队列里。</em>
+</p>
+
+## 一次调用怎么走
+
+在网页或桌面上，你给会话发一条消息，收到文字答复。在 Smalltalk 里，程序可以向同一个会话传入对象，拿回布尔值、字典，甚至原对象本身。
+
+例如，校对程序把草稿对象 `draft` 交给会话 `reviewer`，请它判断草稿能否发布。
+
+```smalltalk
+checkChange: draft with: reviewer
+    "请判断草稿能否发布，返回 true 或 false。"
+    ^ reviewer shouldPublish: draft
+```
+
+`shouldPublish:` 是这个业务程序自定义的消息。即使会话没有实现它，Rewire 也能接住调用，在 Pharo 镜像里保留消息、实参和调用栈。节点代理领取调用编号后，执行器按编号读取上下文。会话交回 `true` 或 `false`，原程序就能继续运行。
+
+请在独立的业务进程中等待同步调用的结果。在界面进程和 `rewire_eval` 中提问时，使用 `askAsync:`。详见[调用流程](Windows.md#一次调用怎么走)和[方法与返回值](Windows.md#方法和返回值)。
 
 ## 从公开镜像开始
 
-`workbench/clean/` 提供一套没有用户会话和节点记录的 Pharo 14 镜像与变更记录。它由 Pharo 14 构建 825（`223e5fb58c`）加载 Rewire 的四个包和网页资源生成。配套的 `.sources` 和版本文件在 `workbench/`。虚拟机单独安装，本版在 Linux x86-64 上使用的 Pharo VM 版本为 `v12.0.8-beta+0.58b42c9`。
+> [!WARNING]
+> **只在受信任的开发网络中部署。** MCP 求值可以改变整个共享镜像，不要把求值端口直接暴露到公网。
+> 默认地址 `192.168.1.11` 是局域网示例。部署前请核对 `RwMcpServer class >> bindingAddress`、客户端地址和网络访问规则。独立部署时使用自己的网关密钥与证书，无需信任仓库里的示例 CA。
 
-第一次使用时，在项目根目录下准备工作副本。已有运行镜像时跳过这一步。切勿用公开镜像覆盖运行中的文件。
+### 1. 准备工作副本
+
+[公开镜像](workbench/clean/) 不含用户会话和节点记录。首次使用时，在项目根目录执行以下命令。**已有运行镜像时跳过这一步，切勿覆盖运行中的文件。**
 
 ```sh
 if [ ! -e workbench/Rewire.image ] && [ ! -e workbench/Rewire.changes ]; then
@@ -16,87 +64,149 @@ if [ ! -e workbench/Rewire.image ] && [ ! -e workbench/Rewire.changes ]; then
 fi
 ```
 
-将兼容的虚拟机放在 `vm/` 下，确认 `vm/pharo` 可执行。可以先用以下命令检查镜像。测试会复制出独立的临时镜像，仅在本机回环地址进行测试，不调用真实代理或模型。
+### 2. 安装虚拟机并检查镜像
+
+单独安装兼容的 Pharo VM，将它放在 `vm/` 下，确认 `vm/pharo` 可执行。下面的测试只在临时镜像副本上运行，使用本机回环地址，不会调用真实代理或模型。
 
 ```sh
 python3 -B server/test-image-storage.py . --test-snapshot
 ```
 
-**仅在受信任的开发网络中部署。** MCP 求值可以改变整个镜像。默认配置使用示例局域网地址 `192.168.1.11`，部署前请核对 `RwMcpServer class >> bindingAddress`、客户端地址和本机网络访问规则。不要把求值端口直接暴露到公网。服务启动方式见 [rewire.service](workbench/rewire.service)。独立部署请使用自己的网关密钥和证书，无需信任仓库里的示例 CA。
+<details>
+<summary>公开镜像与虚拟机的版本</summary>
 
-公开镜像内置的 Windows 代理为 0.21.5。当前代理源码版本为 0.23.5，局域网页下载的版本与校验值见 `agent/lan.json`。在本机验收归档后，可从 `releases/0.23.5/index.html` 查看安装包和校验清单。发布包不随 Git 分发。
+- **镜像**由 Pharo 14 构建 825（`223e5fb58c`）加载 [Rewire 的四个包](server/tonel/)和网页资源生成。
+- **配套文件**包括 [`workbench/clean/`](workbench/clean/) 中的 `Rewire.image`、`Rewire.changes`，以及 [`workbench/`](workbench/) 中的 `.sources` 和 `pharo.version`。
+- **虚拟机**在 Linux x86-64 上使用的版本为 `v12.0.8-beta+0.58b42c9`。
 
-Windows 桌面从 0.23.1 起，点左侧主机名可进入独立的灰阶主机状态页。点「返回会话」回到原会话，也可直接选其他会话。主机状态数据需要两端代理均为 0.23.0 或更高版本，远程活动条需要两端均为 0.22.3 或更高版本。两项功能都需要服务端加载对应的中继方法。旧镜像可在项目根目录对应的运行环境中用 Pharo 执行 `server/install-remote-activity.st` 加载这组方法。脚本不保存镜像。运行 `python3 -B server/test-remote-activity.py` 可在独立镜像中用回环地址验证单机状态、并发查看、活动转发、暂停恢复及旧版兼容。
+</details>
 
-从 0.23.2 起，Windows 和 Ubuntu 代理在心跳超时或连接中断时显示「正在重连」，保留原任务，使用同一租约重试心跳。单次请求最多等 8 秒，重试前依次等 1 秒、2 秒，此后每次等 4 秒。从上次确认租约起总共最多等 40 秒，包含请求和间隔。恢复后继续原轮次，不重新提交任务。收到暂停或撤销指令后立即处理。失联期间远程暂停可能有延迟，到达时限仍未恢复时代理会请求中断该轮。
+### 3. 启动服务并接入节点
 
-从 0.23.3 起，Windows 侧栏中已就绪的远程主机名旁也有「＋」。点它可在该主机新建会话。已有镜像可执行 `server/install-remote-create.st` 加载所需的中继方法，脚本不保存镜像。目标代理无需为此升级。上面的回环测试也会验证跨主机新建、重名、重连和并发提交。
+按 [`rewire.service`](workbench/rewire.service) 的配置启动服务。Pharo 加载 `workbench/Rewire.image` 并执行 `Rewire start`。然后按运行任务的电脑选择代理。
 
-从 0.23.4 起，Windows 侧栏的主机名和「＋」共用整行高亮。主机状态页右上角显示所选主机当前上报的代理版本。已有镜像可执行新版 `server/install-remote-create.st` 加载该字段，无需升级被查看的代理。资源区保留图表，隐藏采样时长与刷新间隔。
+| 节点 | 使用方式 | 说明 |
+| --- | --- | --- |
+| Windows x64 | 桌面窗口与托盘，可切换本机和远程会话 | [Windows 代理指南](Windows.md) |
+| Ubuntu amd64 | 无界面运行，由用户服务管理 | [Ubuntu 节点指南](client/packaging/ubuntu/README) |
 
-从 0.23.5 起，在 Windows 桌面活动条或「调用队列」的当前调用旁点「取消本次」即可中断这一条。排队顺序和暂停状态保持不变，已完成的操作不会撤销。查看端需要升级，已支持暂停的执行端可以继续使用。已有镜像可依次执行新版 `server/install-remote-activity.st` 和 `server/install-remote-create.st`，加载取消操作与桌面能力标记。两个脚本都不保存镜像。回环测试覆盖过期点击、结果先返回、暂停后取消和程序调用。
+## 版本与兼容性
+
+| 版本来源 | 版本与核对方式 |
+| --- | --- |
+| 公开镜像内置的 Windows 代理 | **0.21.5**，随 [`workbench/clean/`](workbench/clean/) 分发 |
+| 当前代理源码 | **0.23.5**，见 [`client/VERSION`](client/VERSION) |
+| 局域网页提供的 Windows 代理 | 由运行中的镜像提供，版本和 SHA-256 记录在 [`agent/lan.json`](agent/lan.json) |
+
+安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.23.5/index.html` 即可查看两端的安装包和校验清单。
+
+### 桌面功能
+
+| 功能与预览 | 操作 | 代理版本要求 |
+| --- | --- | --- |
+| [取消本次](client/packaging/release/header-cancel-running.png) | 在活动条或「调用队列」中取消当前调用。保留排队顺序和暂停状态，已完成的操作不会撤销。 | Windows 查看端 ≥ 0.23.5，执行端支持暂停即可 |
+| [主机版本](client/packaging/release/host-windows.png) | 在状态页右上角查看主机上报的代理版本。主机名与「＋」整行高亮，资源图表隐藏采样时长和刷新间隔。 | Windows 查看端 ≥ 0.23.4，目标代理无需为此升级 |
+| [远程新建会话](client/packaging/release/host-hover-add.png) | 点侧栏中已就绪的远程主机旁的「＋」，在该主机上新建会话。 | Windows 查看端 ≥ 0.23.3，目标代理无需升级 |
+| [主机状态](client/packaging/release/host-linux.png) | 点主机名查看独立的灰阶状态页。点「返回会话」回到原会话，也可以直接切换会话。 | 独立页面从 0.23.1 起提供，状态数据要求两端 ≥ 0.23.0 |
+| 远程活动条 | 在 Windows 桌面查看其他节点上当前调用的进度。 | 两端 ≥ 0.22.3 |
+
+<details>
+<summary><strong>旧镜像升级</strong> · 加载桌面功能并验证兼容性</summary>
+
+上述功能还需要服务端加载相应的中继方法。在项目对应的 Pharo 运行环境中按顺序执行新版脚本。
+
+1. [`server/install-remote-activity.st`](server/install-remote-activity.st) 加载主机状态、远程活动条和取消当前调用的操作。
+2. [`server/install-remote-create.st`](server/install-remote-create.st) 加载远程新建会话、主机版本和桌面端显示取消按钮所需的能力标记。
+
+「取消本次」需要两个脚本。两者都不会保存镜像。可在项目根目录运行回环测试。
+
+```sh
+python3 -B server/test-remote-activity.py
+```
+
+测试使用独立镜像，覆盖单机状态、并发查看、活动转发、暂停与继续、旧版兼容、跨主机新建、重名、重连和并发提交。取消测试还覆盖过期点击、结果先返回、暂停后取消和程序调用。
+
+</details>
+
+<details>
+<summary><strong>断线重连</strong> · Windows 和 Ubuntu 代理从 0.23.2 起支持</summary>
+
+心跳超时或连接中断时，代理显示「正在重连」，保留当前任务并使用同一租约重试。恢复后继续原轮次，不重复提交。
+
+- 单次请求最多等待 8 秒。重试前依次等待 1 秒、2 秒，此后每次等待 4 秒。
+- 从上次确认租约起，包含请求和等待在内，最多重试 40 秒。超时仍未恢复时，代理请求中断当前轮次。
+- 失联期间远程暂停可能延迟。收到暂停或撤销指令后，代理会立即处理。
+
+</details>
 
 ## 在 Ubuntu 上打包
 
-在 Ubuntu 24.04 amd64 上运行。打包时 Windows 电脑可以关机。推荐使用带测试的命令，构建两端的包并检查 Linux 代理、共享核心、本地协议和归档流程。
+在 **Ubuntu 24.04 amd64** 上运行一条命令，即可构建 Windows 和 Ubuntu 两个包。首次构建需要联网，Windows 电脑可以关机。
 
 ```sh
 cd ~/Rewire
 ./client/package.sh --test
 ```
 
-只需构建时可执行 `./client/package.sh`。成功后，最后一行给出 `client/out/<时间戳>/` 的实际路径。每次生成一对包和一份 `SHA256SUMS`，不覆盖先前的构建。
+推荐使用 `--test`，它还会检查 Linux 代理、共享核心、本地协议和归档流程。只需构建时运行 `./client/package.sh`。最后一行会打印本次产物目录 `client/out/<时间戳>/`，每次构建都保留之前的结果。
 
 | 产物 | 用途 |
 | --- | --- |
-| `Rewire-Agent-v<版本>-Windows-x64.exe` | 带窗口和托盘的 Windows x64 代理，使用 MinGW-w64 交叉编译。 |
-| `rewire-agent_<版本>_amd64.deb` | Ubuntu 无界面节点，使用 musl 静态链接。 |
-| `SHA256SUMS` | 在产物目录运行 `sha256sum -c SHA256SUMS` 核对两个文件。 |
+| `Rewire-Agent-v<版本>-Windows-x64.exe` | Windows x64 桌面代理，使用 MinGW-w64 交叉编译 |
+| `rewire-agent_<版本>_amd64.deb` | Ubuntu 无界面代理，使用 musl 静态链接 |
+| `SHA256SUMS` | 在产物目录运行 `sha256sum -c SHA256SUMS` 校验两个包 |
 
-首次构建需要联网。主机需有 Bash、Python 3.11 或更新版本、rustup、C 编译工具、binutils、curl、rsync、tar、dpkg-deb 和 flock。脚本在 `client/out/cache/ubuntu-amd64/` 内准备 Rust 1.100.1、两个目标的标准库、Rune 和 MinGW-w64，不用 sudo，也不改变用户默认工具链。MinGW 软件包和校验值记录在 `client/packaging/mingw-noble-amd64.sha256`。缓存可复用，空闲时清除后下次会重新下载。迁移项目时可以跳过 `client/out/`，请另外保留 `releases/`。
+<details>
+<summary>构建依赖、工具链缓存与迁移</summary>
+
+主机需要 Bash、Python 3.11 或更高版本、rustup、C 编译工具、binutils、curl、rsync、tar、dpkg-deb 和 flock。
+
+[打包脚本](client/package.sh)在 `client/out/cache/ubuntu-amd64/` 中准备 Rust 1.100.1、两个目标的标准库、Rune 和 MinGW-w64。无需 sudo，也不会改变用户默认工具链。MinGW 软件包及其校验值见 [`mingw-noble-amd64.sha256`](client/packaging/mingw-noble-amd64.sha256)。
+
+缓存可以复用。空闲时清除缓存，下次构建会重新下载。迁移项目时可以跳过 `client/out/`，请另外保留 `releases/`。
+
+</details>
 
 ## 验收与归档
 
-1. 升版时同步修改 `client/VERSION`、`client/Cargo.toml`、`client/Cargo.lock` 中三个 Rewire 包的版本，以及 `client/使用说明.txt` 的标题。运行 `./client/package.sh --test`。
-2. Windows 上先等任务完成并保存草稿，再运行这一批的 EXE。核对版本、旧版退出、节点重新上线和对话，按改动检查托盘、录音等功能。程序直接从文件所在位置运行。Ubuntu 打包时会解包执行 `--version`，不会安装 DEB 或启动节点。
-3. 确认后，在项目根目录将同一批产物归档。把下面的 `<时间戳>` 换成实际目录名。归档不会重新编译，已有同名版本时会停止。
+升版时，在 [`client/VERSION`](client/VERSION) 和 [`client/Cargo.toml`](client/Cargo.toml) 中更新版本号，同步修改 [`client/Cargo.lock`](client/Cargo.lock) 中三个 Rewire 包的版本和 [`client/使用说明.txt`](client/使用说明.txt) 的标题。运行 `./client/package.sh --test` 后，验收同一批产物。
+
+- 在 **Windows** 上，先等任务完成并保存草稿，再运行新版 EXE。确认版本正确、旧版退出、节点重新上线且对话正常。按改动检查托盘、录音等功能。EXE 直接从文件所在位置运行。
+- 在 **Ubuntu** 上，打包脚本会自动解包执行 `--version`，不会安装 DEB 或启动节点。
+
+验收通过后，在项目根目录执行以下命令，将 `<时间戳>` 换成构建输出的实际目录名。归档不会重新编译，已有同名版本时会停止。
 
 ```sh
 ./client/package.sh --archive 'client/out/<时间戳>'
 ./client/package.sh --check
 ```
 
-`--archive` 核验文件名、哈希、版本和格式，再将两个原包、清单、使用说明、默认约定和本地下载页一起写入 `releases/<版本>/`。`--check` 按当前源码、说明和模板核对本版归档。历史版本可在各自目录中运行 `sha256sum -c SHA256SUMS`。归档后的文件应保持不变。
+- `--archive` 核验文件名、哈希、版本和格式，再将两个原包、清单、使用说明、默认约定和本地下载页写入 `releases/<版本>/`。
+- `--check` 按当前源码、说明和模板核对本版归档。归档后请保持文件不变。历史版本可在各自目录中运行 `sha256sum -c SHA256SUMS`。
 
-**网页下载单独更新。** 局域网页面提供的是运行中镜像里的 Windows 包。打包和归档都不会更改网页下载、替换正在运行的代理或保存镜像。部署下载包时，同步更新 `agent/lan.json` 的 `download.version` 和 `download.sha256`，再检查 HTTP 和 HTTPS 下载。
+### 更新局域网页下载
+
+> [!IMPORTANT]
+> 打包和归档不会更新网页下载、替换正在运行的代理或保存镜像。局域网页下载的是运行中镜像内的 Windows 包。
+
+部署下载包时，同步更新 [`agent/lan.json`](agent/lan.json) 的 `download.version` 和 `download.sha256`，再分别检查 HTTP 和 HTTPS 下载。
 
 ```sh
 python3 -B agent/test_lan.py LanTests.test_download
 python3 -B agent/test_pwa.py server/nginx/public/rewire-ca.pem ChatPwaTests.test_download
 ```
 
-## 目录
-
-| 路径 | 用途 |
-| --- | --- |
-| `client/` | 两端代理与共享核心。`package.sh` 是 Ubuntu 主入口，`package.ps1` 保留 Windows 本机构建方式。 |
-| `client/packaging/` | 工具准备、格式校验、归档和下载页模板。`windows/` 和 `ubuntu/` 分别存放对应平台的打包材料。 |
-| `agent/`、`agent.ps1` | 局域网测试与 Windows 辅助脚本。 |
-| `design/`、`prototypes/` | 共享样式、图标和预览生成工具。 |
-| `server/` | 网页素材、测试、部署模板、资源生成和历史升级脚本。 |
-| `releases/` | 按版本保存验收过的包及其说明。 |
-| `workbench/` | `clean/` 下的公开镜像、配套源码和服务配置。运行镜像与私有变更记录仅保留在本机。 |
-| `vm/`、`nginx/` | 运行中的虚拟机和网页入口。`server/nginx/` 另存部署材料和公开证书。 |
-
 ## 共享镜像
 
-`server/tonel/` 是与公开镜像对应的类源码。发布更新时，在新 Pharo 镜像中装入审阅过的类、网页静态资源和已校验的代理包。不要将运行中的 `workbench/Rewire.image`、`workbench/Rewire.changes`、访问密钥或会话导出复制到公开目录。
+Pharo 代码在镜像中维护。运行中的修改立即生效，只有明确授权保存后才写入磁盘。**回退镜像会同时回退会话和业务对象。** 请保留配套的 `Rewire.changes`、`Pharo*.sources`、`pharo.version` 和 `rewire.service`。
 
-服务从 `workbench/Rewire.image` 执行 `Rewire start`。Pharo 代码在镜像内维护，只有明确授权保存后才写入磁盘。镜像含会话和业务对象，回退时会同时回退这些数据。保留与镜像配套的 `Rewire.changes`、`Pharo*.sources`、`pharo.version` 和 `rewire.service`。代理打包只读取 `client/` 和 `design/`，不带入镜像、会话或网关私钥。
+公开镜像对应的类源码位于 [`server/tonel/`](server/tonel/)。发布更新时，在新的 Pharo 镜像中加载审阅过的类、网页静态资源和已校验的代理包。不要将运行中的 `workbench/Rewire.image`、`workbench/Rewire.changes`、访问密钥或会话导出复制到公开目录。
+
+代理打包只读取 `client/` 和 `design/`，不会带入镜像、会话或网关私钥。
 
 ## 网页资源核对
 
-需要核对网页或运行依赖 Tonel 的测试时，先在对应的 Pharo 镜像中求值以下代码。
+核对网页或运行依赖 Tonel 的测试前，先在对应的 Pharo 镜像中求值。
 
 ```smalltalk
 | server |
@@ -104,7 +214,9 @@ server := FileLocator home resolve / 'Rewire' / 'server'.
 (Smalltalk compiler evaluate: (server / 'export-web-inputs.st') contents) value: server
 ```
 
-导出工具只写出 `RwHomePage` 和 `RwSession` 两份临时文本。它会拒绝覆盖内容不同的文件，请先核对并移走上次的临时导出。临时文件放在 `server/src/`。然后在项目根目录运行以下检查。
+[导出工具](server/export-web-inputs.st)只将 `RwHomePage` 和 `RwSession` 两份临时文本写入 `server/src/`。如果已有文件内容不同，工具会拒绝覆盖。请先核对并移走旧文件，再重新导出。
+
+导出成功后，在项目根目录运行检查。
 
 ```sh
 python3 -B server/sync-session-web.py --check
@@ -112,8 +224,21 @@ node server/test-web-sw.cjs
 node design/check.mjs
 ```
 
-修改页面后，`sync-session-web.py` 生成的类文本只用于检查和准备更新。写回镜像、保存镜像、发布下载包是独立操作。历史升级脚本依赖当时的版本和输入，不能用来直接重建当前服务。
+修改页面后，`sync-session-web.py` 生成的类文本只用于检查和准备更新。写回镜像、保存镜像、发布下载包是三个独立操作。历史升级脚本依赖当时的版本和输入，不能直接用来重建当前服务。
+
+## 目录
+
+| 路径 | 用途 |
+| --- | --- |
+| [`client/`](client/) | 两端代理与共享核心。Ubuntu 上使用 [`package.sh`](client/package.sh)，Windows 本机构建使用 [`package.ps1`](client/package.ps1) |
+| [`client/packaging/`](client/packaging/) | 工具准备、格式校验、归档和下载页模板。平台打包材料分别放在 [`windows/`](client/packaging/windows/) 和 [`ubuntu/`](client/packaging/ubuntu/) |
+| [`server/`](server/) | [服务端类源码](server/tonel/)、网页素材、测试、部署模板、资源生成和历史升级脚本 |
+| [`workbench/`](workbench/) | [`clean/`](workbench/clean/) 下的公开镜像、配套源码和服务配置。运行镜像与私有变更记录仅保留在本机 |
+| [`agent/`](agent/) · [`agent.ps1`](agent.ps1) | 局域网测试和 Windows 辅助脚本 |
+| [`design/`](design/) · [`prototypes/`](prototypes/) | 共享样式、图标和预览生成工具 |
+| `releases/` | 本机按版本归档的安装包和说明 |
+| `vm/` · `nginx/` | 本机虚拟机和网页入口。[`server/nginx/`](server/nginx/) 存放部署材料和公开证书 |
 
 ## 许可
 
-Rewire 自有代码使用 [MIT 许可证](LICENSE)。随附的第三方组件沿用各自的许可证，详见 [Pharo 的许可和版权声明](workbench/PHARO-LICENSE.txt) 与 [Marked 的许可声明](server/vendor/marked-16.4.2/LICENSE.md)。
+Rewire 自有代码使用 [MIT 许可证](LICENSE)。第三方组件沿用各自的许可证，详见 [Pharo 许可与版权声明](workbench/PHARO-LICENSE.txt)和 [Marked 许可声明](server/vendor/marked-16.4.2/LICENSE.md)。
