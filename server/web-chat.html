@@ -6,10 +6,14 @@
   <nav id="caption" aria-label="应用菜单">
     <button type="button" id="picker-open" aria-label="切换会话" data-tip="切换会话" aria-controls="picker" aria-expanded="false"><svg aria-hidden="true"><use href="#rw-collapse-sidebar"/></svg><span>切换会话</span></button>
     <div id="phone-caption" hidden>
-      <h1><button type="button" id="phone-session" aria-haspopup="dialog" aria-controls="phone-sheet" disabled>
-        <span class="phone-label"><span id="phone-name">对话</span><svg aria-hidden="true"><use href="#rw-chevron-down"/></svg></span>
-        <span class="phone-sub"><span id="phone-agent"></span></span>
-      </button></h1>
+      <h1>
+        <button type="button" id="phone-session" aria-haspopup="dialog" aria-controls="phone-sheet" disabled>
+          <span id="phone-name">对话</span><svg aria-hidden="true"><use href="#rw-chevron-down"/></svg>
+        </button>
+        <button type="button" id="phone-host-open" aria-haspopup="dialog" aria-controls="host-dialog" disabled>
+          <span id="phone-agent"></span>
+        </button>
+      </h1>
       <button type="button" id="phone-more" aria-haspopup="dialog" aria-controls="phone-sheet">更多</button>
     </div>
     <details id="session-tools">
@@ -93,7 +97,17 @@
       </div>
       <div class="compose">
         <div id="room-warning" role="alert" hidden></div>
-        <div id="phone-processing" role="status" hidden>处理中<svg class="spinner" aria-hidden="true"><use href="#rw-spinner"/></svg></div>
+        <div id="phone-processing" hidden>
+          <div id="phone-steps" tabindex="0" role="region" aria-label="本次调用的活动" hidden></div>
+          <div id="phone-progress">
+            <button type="button" id="phone-progress-toggle" aria-controls="phone-steps" aria-expanded="false">
+              <span id="phone-headline" role="status" aria-atomic="true"></span>
+              <span id="phone-elapsed" hidden></span>
+              <svg class="spinner" aria-hidden="true"><use href="#rw-spinner"/></svg>
+            </button>
+            <button type="button" id="phone-latest" hidden>回到最新</button>
+          </div>
+        </div>
         <button type="button" id="activity" aria-controls="call-queue" hidden>
           <svg class="spinner" aria-hidden="true"><use href="#rw-spinner"/></svg><span id="activity-text"></span><span id="activity-time"></span>
         </button>
@@ -139,10 +153,35 @@
     </div>
     <div class="sheet-body">
       <div id="phone-info">
-        <div class="sheet-identity"><strong id="sheet-name"></strong><span id="sheet-agent"></span></div>
+        <div class="sheet-identity">
+          <strong id="sheet-name"></strong>
+          <button type="button" id="sheet-host-open" aria-haspopup="dialog" aria-controls="host-dialog">
+            <span id="sheet-agent"></span><svg aria-hidden="true"><use href="#rw-chevron-right"/></svg>
+          </button>
+        </div>
       </div>
       <div id="phone-actions" hidden>
         <p>键盘回车换行，点发送按钮发送消息。</p>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="host-dialog" aria-labelledby="host-title">
+    <div class="sheet-head">
+      <h2 id="host-title" tabindex="-1" autofocus>主机状态</h2>
+      <button type="button" id="host-close" aria-label="关闭主机状态"><svg aria-hidden="true"><use href="#rw-close"/></svg></button>
+    </div>
+    <div class="sheet-body" id="host-body">
+      <div class="host-identity">
+        <strong id="host-name"></strong>
+        <span id="host-state" role="status"></span>
+        <span id="host-version"></span>
+      </div>
+      <p id="host-note"></p>
+      <div id="host-resources" hidden>
+        <h3>整机资源</h3>
+        <div id="host-charts"></div>
+        <div id="host-disks"></div>
+        <div id="host-quota"></div>
       </div>
     </div>
   </dialog>

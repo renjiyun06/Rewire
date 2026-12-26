@@ -286,6 +286,7 @@ function rememberDraft(edited=false){
   return draft;
 }
 function setChoice(value){
+  progress?.clear();
   media?.leave();rememberDraft();
   mobile?.close();dismiss();closePanel();
   if(appearance.open)appearance.close();
@@ -338,6 +339,7 @@ function keepBottom(change){
 function expandQueue(open){
   open=!!(open&&view?.control);
   keepBottom(()=>{
+    if(open)progress?.collapse();
     queue.hidden=!open;
     if(!handset)activity.setAttribute("aria-expanded",String(open));
     showCalls.setAttribute("aria-expanded",String(open));
@@ -382,18 +384,35 @@ function elapsed(at){
 function phase(call,paused){
   return {pausing:"正在暂停",suspended:paused?"等待继续":"等待接续",connecting:"正在启动",finishing:"正在收尾",queued:"排队中"}[call.state]||"正在处理";
 }
-function callItem(call,caption){
+function cancelButton(call){
+  if(!handset||!canWrite||!call?.canCancel||!view.control.online||!target?.group.ready)return null;
+  const session=id,binding=view.binding,controlVersion=view.control.version,callId=call.id;
+  const pending=posting==="cancel";
+  const button=label("button",pending?"正在取消…":"取消本次","phone-cancel");
+  button.type="button";button.disabled=!!posting;
+  button.title="仅取消本次调用，已完成的操作不会撤销";
+  button.addEventListener("click",()=>{
+    const c=view?.control;
+    if(!canWrite||posting||!target?.group.ready||id!==session||view?.binding!==binding||
+        !c?.online||c.version!==controlVersion||!c.currentCall?.canCancel||c.currentCall.id!==callId)return;
+    sync({op:"cancel-call",binding,controlVersion,callId});
+  });
+  return button;
+}
+function callItem(call,caption,current=false){
   const item=label("article","","call-entry"),time=label("span",elapsed(call.at),"call-age");
   time.dataset.at=String(call.at);
   time.title=new Date(call.at*1000).toLocaleString("zh-CN",{hour12:false});
   const detail=label("p",call.source+" · "+(call.async?"异步":"同步")+" · 已过 ");
   detail.append(time);
+  const cancel=current&&cancelButton(call);
+  if(cancel)item.append(cancel);
   item.append(label("strong",caption+"　"+call.summary),detail,label("p",call.selector+"  "+call.id,"call-id"));
   return item;
 }
 function drawQueue(){
   if(queue.hidden||!view?.control)return;
-  const c=view.control,stamp=JSON.stringify([id,c]);
+  const c=view.control,stamp=JSON.stringify([id,c,view.binding,canWrite,posting,target?.group.ready]);
   if(stamp===lastQueue){
     for(const time of queueRows.querySelectorAll(".call-age"))time.textContent=elapsed(+time.dataset.at);
     return;
@@ -403,7 +422,7 @@ function drawQueue(){
   if(handset&&!current&&!c.waitingCalls.length){
     rows.append(label("p","没有正在处理或排队的调用。","call-empty"));
   }else{
-    rows.append(current?callItem(current,phase(current,c.paused)):label("p","暂无当前调用","call-empty"));
+    rows.append(current?callItem(current,phase(current,c.paused),true):label("p","暂无当前调用","call-empty"));
     if(!c.waitingCalls.length)rows.append(label("p","没有排队的调用","call-empty"));
     c.waitingCalls.forEach((call,i)=>rows.append(callItem(call,"排队 "+(i+1))));
   }
@@ -412,7 +431,7 @@ function drawQueue(){
 function sessionControls(){
   const c=view?.control;
   strip.hidden=showCalls.disabled=queueMenu.disabled=!c;
-  if(!c){activity.hidden=true;expandQueue(false);closePanel();return}
+  if(!c){progress?.clear();activity.hidden=true;expandQueue(false);closePanel();return}
   const call=c.currentCall,state=call?.state,waiting=c.waitingCalls.length,pausing=state==="pausing";
   let text=state==="finishing"?"收尾中":state==="suspended"?"待续":state==="queued"?"排队中":call?"处理中":waiting||c.busy?"排队中":"空闲";
   let color=c.busy?"active":"idle";
@@ -425,8 +444,7 @@ function sessionControls(){
   presence.title=text;
   el("call-count").textContent=String(waiting);
   if(handset){
-    // Like a remote session in the agent, keep call details in the queue.
-    activity.hidden=color==="offline"||c.paused||!["running","opening","connecting"].includes(state);
+    progress.update();
     el("call-count").hidden=!waiting;
   }else if(call&&color==="active"){
     activity.hidden=false;
@@ -641,7 +659,7 @@ function updateControls(){
   send.disabled=!active||posting||(!view?.control&&!!view?.pending)||empty||input.value.length>8000;
   note.textContent=canWrite===false?"此设备仅可查看":posting==="new-context"?"正在开启新上下文…":posting==="appearance"?"正在保存名称和图标…":posting==="control"?"正在更新…":posting==="configure"?"正在保存模型设置…":posting==="create"?"正在创建会话…":posting?"":!view?(id?"等待会话连接":"选定会话后即可发送"):!active?"重新上线后可发送":
     !handset&&queued?(view.control.waitingCalls.length?"排队 "+view.control.waitingCalls.length+" 条":"发送后排队"):
-    input.value.length>7500?input.value.length+" / 8000":"";
+    input.value.length>7500?input.value.length+" / 8000":handset&&view.control?.paused?"会话已暂停":"";
   warn.textContent=issue||(view?.stored===false?"记录暂未写入磁盘，重启服务后可能丢失。":"");
   warn.hidden=!warn.textContent;
   if(!warn.hidden)warn.prepend(actionIcon("warn","warning-icon"));
@@ -813,7 +831,10 @@ function render(turns,force){
     const mine=bubble("你",t.question,"mine",t.at,t.parts,media?.bind);
     media?.retry(mine,t,index>boundary);
     rows.append(mine);
-    if(["completed","failed","cancelled"].includes(t.state)){
+    if(handset&&t.state==="cancelled"){
+      const time=mine.querySelector("time")||mine.appendChild(label("span","","cancel-info"));
+      time.append(label("span","已取消","cancelled"));
+    }else if(["completed","failed","cancelled"].includes(t.state)){
       rows.append(bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt));
     }
     if(t.contextAfter===true)rows.append(label("div","新上下文从这里开始","context-after"));
@@ -837,14 +858,14 @@ function label(tag,text,cls){
   return part;
 }
 // Match the desktop picker. Labels can repeat. Only the session id selects a target.
+function hostId(group){return group?.sessions.find(item=>item.main)?.id}
 function agentTag(group){
   if(group.local&&!phone)return "本机";
   const others=groups.filter(g=>g!==group&&g.agent===group.agent);
   if(!others.length)return "";
-  const key=g=>g.sessions.find(s=>s.main).id;
-  const id=key(group);
+  const id=hostId(group);
   let n=4;
-  while(n<id.length&&others.some(g=>(phone||!g.local)&&key(g).endsWith(id.slice(-n))))n++;
+  while(n<id.length&&others.some(g=>(phone||!g.local)&&hostId(g).endsWith(id.slice(-n))))n++;
   return id.slice(-n);
 }
 function agentTitle(group){
@@ -866,9 +887,16 @@ function drawPicker(){
     block.setAttribute("aria-label","代理 "+name);
     by.className="node-label"+(group.ready?"":" wait");
     by.dataset.tip="代理 "+name;
-    by.append(label("span",group.agent,"node-name"));
-    if(tag)by.append(label("small",tag));
-    const owner=group.sessions.find(item=>item.main)?.id;
+    const owner=hostId(group),link=handset&&owner?document.createElement("button"):by;
+    if(link!==by){
+      link.type="button";link.className="host-link";link.dataset.host=owner;
+      link.setAttribute("aria-label","查看主机状态 · "+name);
+      link.setAttribute("aria-haspopup","dialog");link.setAttribute("aria-controls","host-dialog");
+      by.append(link);
+    }
+    link.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
+    if(tag)link.append(label("small",tag));
+    if(link!==by)link.append(actionIcon("chevron-right"));
     if(canWrite&&group.ready&&group.createBinding&&owner){
       const add=document.createElement("button");
       add.type="button";add.className="create-session";add.dataset.owner=owner;
@@ -879,7 +907,6 @@ function drawPicker(){
       by.append(add);
     }
 
-    by.prepend(actionIcon(group.local&&!phone?"monitor":"laptop"));
     block.append(by);
     for(const item of group.sessions){
       const button=document.createElement("button");
@@ -901,7 +928,7 @@ function drawPicker(){
   }
   picker.replaceChildren(frag);picker.scrollTop=top;
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.session?row.dataset.session===focused.session:
-    focused?.owner&&row.dataset.owner===focused.owner);
+    focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
   if(focusPicker&&groups.length)focusList();
 }
@@ -946,6 +973,7 @@ function toggle(open){
   mobile?.close();closeMenu();closePanel();
   const full=fullPicker();
   room.classList.toggle("choosing",open&&full);
+  progress?.update();
   if(open&&!full)room.classList.remove("collapsed");
   const visible=full?open:!room.classList.contains("collapsed");
   opener.setAttribute("aria-expanded",String(visible));
@@ -972,12 +1000,13 @@ function closePicker(){
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
-  if(appearance.open||dialog.open||e.key!=="Escape")return;
+  if(appearance.open||dialog.open||el("host-dialog").open||e.key!=="Escape")return;
   if(mobile?.isOpen()){e.preventDefault();mobile.close();return}
   if(menus.some(item=>item.open))closeMenu();
   else if(!usagePanel.hidden||!modelPanel.hidden)closePanel(true);
   else if(room.classList.contains("choosing"))closePicker();
   else if(!queue.hidden)collapseQueue();
+  else progress?.collapse();
 });
 function outside(e){
   if(mobile?.isOpen())return;
@@ -1035,6 +1064,8 @@ function choose(key,close=true){
   sync();
 }
 picker.addEventListener("click",e=>{
+  const host=e.target.closest("button[data-host]");
+  if(host){hostPage.show(host.dataset.host);return}
   const add=e.target.closest("button[data-owner]");
   if(add){openCreate(add.dataset.owner);return}
   const button=e.target.closest("button[data-session]");
@@ -1147,9 +1178,9 @@ async function sync(packet,owner,parts){
   const ac=new AbortController();
   let timeout;
   const changing=packet?.op==="new-context";
-  const controlling=packet?.op==="pause"||packet?.op==="resume";
+  const controlling=packet?.op==="pause"||packet?.op==="resume",cancelling=packet?.op==="cancel-call";
   const styling=packet?.op==="appearance",configuring=packet?.op==="configure";
-  if(packet){posting=creating?"create":configuring?"configure":styling?"appearance":changing?"new-context":controlling?"control":true;issue="";controls()}
+  if(packet){posting=creating?"create":configuring?"configure":styling?"appearance":changing?"new-context":controlling?"control":cancelling?"cancel":true;issue="";controls()}
   try{
     if(parts){
       try{await media.upload(packet,parts,()=>seq===cycle&&id===key)}
@@ -1182,6 +1213,10 @@ async function sync(packet,owner,parts){
       }
       if(styling){
         issue=({"stale-appearance":"名称或图标已在其他地方更改，请核对后再试。","invalid-appearance":"请核对会话名称和图标。",reconnected:"会话连接已更新，请重新打开设置。"})[data.reason]||"名称和图标未保存，请核对会话状态。";
+        view=null;return;
+      }
+      if(cancelling){
+        issue=({"stale-call":"这次调用已结束，其他调用未受影响。","stale-control":"会话状态已变化，请核对当前调用。","upgrade-required":"请先更新执行电脑上的 Rewire。",reconnected:"会话已重新连接，请核对当前调用。"})[data.reason]||"未能取消，请核对会话状态。";
         view=null;return;
       }
       if(controlling){
@@ -1220,6 +1255,8 @@ async function sync(packet,owner,parts){
       if(data.view?.id!==key||data.view.binding!==packet.binding||entry?.name!==packet.name
         ||entry.icon!==packet.icon||entry.appearanceVersion!==packet.appearanceVersion+1)throw Error();
     }
+    if(cancelling&&(data.view?.id!==key||data.view.binding!==packet.binding||!data.view.control||
+        data.view.control.currentCall?.id===packet.callId&&data.view.control.currentCall.canCancel))throw Error();
     if(controlling&&(data.view?.id!==key||data.view.binding!==packet.binding||data.view.control?.paused!==(packet.op==="pause")||data.view.control.version===packet.controlVersion))throw Error();
     if(changing&&(!data.view?.stored||!data.view.binding||data.view.binding===packet.binding
         ||!data.view.revision||data.view.revision===packet.revision||data.view.turns?.at(-1)?.contextAfter!==true))throw Error();
@@ -1235,6 +1272,7 @@ async function sync(packet,owner,parts){
     if(configuring)issue="设置保存结果暂未确认，请核对当前模型。";
     else if(styling)issue="保存结果暂未确认，请核对名称和图标。";
     else if(changing)issue="开启结果暂未确认，请查看会话末尾的分隔提示。";
+    else if(cancelling)issue="取消结果暂未确认，请核对当前调用。";
     else if(controlling)issue="操作结果暂未确认，请核对会话状态。";
     else if(packet)issue="发送结果暂未确认，正在核对记录。";
     view=null;
@@ -1245,8 +1283,8 @@ async function sync(packet,owner,parts){
     clearTimeout(timeout);
     if(seq===cycle){
       posting=false;controls();
-      if(packet&&!controlling&&!styling&&!configuring&&!appearance.open&&view&&target?.group.ready&&!matchMedia("(pointer: coarse)").matches)input.focus({preventScroll:true});
-      if(!document.hidden)poll=setTimeout(()=>sync(),view?.pending||packet?1100:3000);
+      if(packet&&!controlling&&!cancelling&&!styling&&!configuring&&!appearance.open&&view&&target?.group.ready&&!matchMedia("(pointer: coarse)").matches)input.focus({preventScroll:true});
+      if(!document.hidden)poll=setTimeout(()=>sync(),view?.pending||packet||(handset&&view?.control?.currentCall)?1100:3000);
     }
   }
 }
@@ -1273,10 +1311,11 @@ input.addEventListener("keydown",e=>{
 });
 send.addEventListener("click",submit);
 function resume(){
-  if(document.hidden){clearTimeout(poll);return}
+  if(document.hidden){clearTimeout(poll);progress?.clear();return}
   if(!posting)sync();
 }
 document.addEventListener("visibilitychange",resume);
+window.addEventListener("pagehide",()=>progress?.clear());
 window.addEventListener("pageshow",event=>{if(event.persisted)resume()});
 window.addEventListener("online",resume);
 if(location.hash&&["#session","#glossary","#updates","#top"].includes(location.hash))
@@ -1291,7 +1330,7 @@ function setupPhone(){
   root.classList.add("handset");
   bar.hidden=false;
   caption.setAttribute("aria-label","当前会话");
-  bar.querySelector(".phone-sub").prepend(state);
+  info.querySelector(".sheet-identity").append(state);
   info.append(strip);
   actions.prepend(togglePause,menuAppearance,el("install"));
   el("menu-download").remove();
@@ -1300,8 +1339,9 @@ function setupPhone(){
   quickUsage.addEventListener("click",()=>openPanel(usage,usagePanel));
   input.setAttribute("enterkeyhint","enter");
   send.removeAttribute("aria-keyshortcuts");
-  send.addEventListener("pointerdown",e=>{
-    if(document.activeElement===input||document.activeElement===media?.box)e.preventDefault();
+  // Preserve the draft selection without cancelling WebKit's synthesized tap.
+  for(const surface of [send,activity])surface.addEventListener("mousedown",e=>{
+    if(e.target.closest("button")&&(document.activeElement===input||document.activeElement===media?.box))e.preventDefault();
   });
 
   // A shortcut opens the requested panel directly. Save/cancel returns to chat.
@@ -1360,6 +1400,7 @@ function setupPhone(){
     el("phone-agent").textContent=device;
     el("sheet-name").textContent=title.textContent;
     el("sheet-agent").textContent=device;
+    hostPage.update();
     togglePause.hidden=!c||!canWrite;
     config.hidden=!c;
     if(!c)return;
@@ -1396,6 +1437,7 @@ function setupPhone(){
       nameField.scrollIntoView({block:"nearest",inline:"nearest"});
     }
     size();
+    progress.fit();
     list.scrollTop=atEnd?list.scrollHeight:old;
   }
   let frame;
@@ -1410,7 +1452,11 @@ function setupPhone(){
   return {update,close,panelChanged,showInfo:()=>show(info),isOpen:()=>sheet.open};
 }
 /* @PHONE_MEDIA@ */
+/* @PHONE_ACTIVITY@ */
+/* @PHONE_HOST@ */
+const progress=handset?createPhoneActivity():null;
 const media=handset?createPhoneMedia():null;
+const hostPage=handset?createPhoneHost():null;
 const mobile=handset?setupPhone():null;
 setChoice(readChoice());
 autoChoose=!id;

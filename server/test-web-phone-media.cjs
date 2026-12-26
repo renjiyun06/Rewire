@@ -75,7 +75,8 @@ function simulate(){
   }
   // Inject samples into the Web Audio callback for deterministic pause and
   // resampling checks. Audio playback itself uses the real HTMLAudioElement.
-  if(!navigator.mediaDevices)Object.defineProperty(navigator,"mediaDevices",{value:{}});
+  // Keep the mock alive on WebKit even if it replaces its MediaDevices wrapper.
+  Object.defineProperty(navigator,"mediaDevices",{value:{},configurable:true});
   navigator.mediaDevices.getUserMedia=async()=>{
     if(window.denied)throw new DOMException("Denied","NotAllowedError");
     streams++;

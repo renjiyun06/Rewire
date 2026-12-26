@@ -118,7 +118,7 @@ python3 -B server/test-image-storage.py . --test-snapshot
 1. [`server/install-remote-activity.st`](server/install-remote-activity.st) 加载主机状态、远程活动条和取消当前调用的操作。
 2. [`server/install-remote-create.st`](server/install-remote-create.st) 加载远程新建会话、主机版本和桌面端显示取消按钮所需的能力标记。
 
-「取消本次」需要两个脚本。两者都不会保存镜像。可在项目根目录运行回环测试。
+要在手机网页查看[主机状态](server/web-https.md#手机查看主机状态)、查看[远程活动](server/web-https.md#手机活动条)和取消本次调用，请在已加载以上两个脚本的镜像中执行 [`server/install-web-activity.st`](server/install-web-activity.st)，然后刷新页面。手机的活动条只显示远端摘要。以上脚本都不会保存镜像。可在项目根目录运行回环测试。
 
 ```sh
 python3 -B server/test-remote-activity.py

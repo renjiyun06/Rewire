@@ -74,7 +74,7 @@ for(const busy of [true,true,false]){
 }
 const list=window.document.createElement("div");
 const welcome=window.document.createElement("div");
-const render=window.eval("(list,bubble,el,media=null)=>{"+script.slice(end,script.indexOf("function size()",end))+
+const render=window.eval("(list,bubble,el,media=null,handset=false)=>{"+script.slice(end,script.indexOf("function size()",end))+
   script.slice(script.indexOf("function label(tag,text,cls)"),script.indexOf("// Match the desktop picker."))+";return render;}")(list,bubble,()=>welcome);
 for(const state of ["queued","connecting","opening","running","suspended","pausing","finishing"]){
   render([{state,parts:[{kind:"voice",millis:3000}],at:1798105124,answer:""}],true);

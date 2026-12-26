@@ -121,9 +121,11 @@ result = (result[:pos] + '<symbol id="mark" viewBox="0 0 128 128">'
 for selector, ext in (("chatLayout","html"), ("chatScript","js"), ("chatStyles","css")):
     text = (root/("web-chat." + ext)).read_text(encoding="utf-8").rstrip()
     if ext == "js":
-        phone = (root/"web-phone-media.js").read_text(encoding="utf-8").rstrip()
-        assert text.count("/* @PHONE_MEDIA@ */") == 1 and "</script" not in phone.lower()
-        text = text.replace("/* @PHONE_MEDIA@ */", phone)
+        for name in ("media", "activity", "host"):
+            phone = (root/f"web-phone-{name}.js").read_text(encoding="utf-8").rstrip()
+            marker = f"/* @PHONE_{name.upper()}@ */"
+            assert text.count(marker) == 1 and "</script" not in phone.lower()
+            text = text.replace(marker, phone)
         vendor = root / "vendor/marked-16.4.2"
         license_text = (vendor / "LICENSE.md").read_text(encoding="utf-8")
         parser = (vendor / "marked.umd.js").read_text(encoding="utf-8").split("//# sourceMappingURL=")[0]

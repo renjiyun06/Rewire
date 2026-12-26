@@ -8,6 +8,18 @@
 2. 仅在设备允许且确认信任该证书时操作。安装根证书会影响设备的信任设置。iPhone 在 Safari 下载后，安装描述文件并按 [Apple 的证书说明](https://support.apple.com/zh-cn/102390) 开启该证书的完全信任。Android 在系统设置里搜索「安装证书」，按设备提示导入 CA 证书。不同设备的菜单可能不同，参阅 [Google 的证书管理说明](https://support.google.com/pixelphone/answer/2844832?hl=zh-Hans)。
 3. 打开上面的 HTTPS 地址。如果仍显示证书警告，停止操作并检查地址、手机时间与信任设置。点「更多 → 添加到主屏幕」。[iPhone](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios) 从 Safari 分享菜单添加，[Android](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=zh-Hans) 可用 Chrome 提示或菜单安装。独立窗口会隐藏此入口。
 
+## 手机查看主机状态
+
+点顶栏、会话列表或会话详情里的主机名，可查看系统、代理版本、CPU 和内存曲线、磁盘用量及 Codex 周额度。Linux 主机还会显示交换区。点右上角的「×」返回原处。点会话名仍打开会话详情，列表里主机旁的「＋」仍用于新建会话。
+
+主机需运行 0.23.0 或更高版本的代理。有写入权限的页面通过 `web-host` 按主机的主会话编号读取数据。面板在前台打开时约每两秒刷新一次，关闭或切到后台即停止请求。主机状态只包含代理上报的资源摘要和额度信息，账号仅显示八位标记。只读设备无法读取这些数据。运行 `node server/test-web-phone-host.cjs` 可用模拟数据检查手机布局与交互。
+
+## 手机活动条
+
+手机上的每个会话都按远端会话显示。点输入框上方的活动条查看步骤和用时，连续完成的同类操作可以点开逐条查看。向上翻看后，点「回到最新」恢复跟随。点输入框上沿的短横条查看调用队列。执行节点支持暂停时，可在活动条或队列中点「取消本次」。已完成的操作会保留，排队顺序和会话暂停状态不变。
+
+有写入权限的页面通过 `web-activity` 按需读取当前调用的摘要，进度说明统一显示为「更新进度」。手机无法读取本机线程记录。只读页面或不支持活动转发的执行节点保留基本状态提示。
+
 ## 手机语音与附件
 
 在有写入权限的手机上，点输入框左下角的「＋」选择文件，点发送键左侧的麦克风录音。右上角「更多」菜单里的「暂停会话」和「继续会话」控制会话。录音条里的暂停键只控制录音。
@@ -16,7 +28,7 @@
 
 手机通过原有的 `/node/sessions` 和 `chat-controls-v1` 提交。只有带 `X-Rewire-Upload: block-v1` 的 `web-block` 可使用 530000 字符的 JSON 上限，其他请求保持 65536。每块最多 384 KiB 原始数据。上传按当前连接、上下文、来源设备、会话和请求编号区分，服务端核对位置、类型、总长和偏移。仅在 `web-send` 核验整条消息后入队。未提交的块可用 `web-discard` 丢弃，闲置 5 分钟后清理。回放与下载使用 `web-media` 分块读取，转录重试使用 `web-retry`。这些请求需要网页写入权限。服务端只在当前会话查找附件。
 
-编辑 `web-phone-media.js`、`web-chat.js`、`web-chat.html` 或 `web-chat.css` 后执行 `python server/sync-session-web.py` 更新 Tonel 源码。用 `node server/test-web-phone-media.cjs` 和 `node server/test-web-phone.cjs` 运行隔离浏览器测试。用 `server/test-web-media.st` 检查服务端混排、分块和权限。测试不调用实际转录服务。
+编辑手机活动、语音附件或聊天页面后，按[网页资源核对](../README.md#网页资源核对)准备输入，再运行 `python3 -B server/sync-session-web.py`。核对 `server/src/Rewire-Home/RwHomePage.class.st` 中的三个聊天方法并同步到对应的 `server/tonel/` 类。用 `node server/test-web-phone-activity.cjs`、`node server/test-web-phone-media.cjs` 和 `node server/test-web-phone.cjs` 运行隔离浏览器测试。用 `server/test-web-media.st` 检查服务端混排、分块和权限。测试不调用实际转录服务。
 
 ## 开发期网页权限
 

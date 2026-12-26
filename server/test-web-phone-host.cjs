@@ -1,0 +1,168 @@
+// Offline mobile regressions. Resources and quota are generated, never fetched from a real agent.
+const {fixture,html}=require("./test-web-phone.cjs");
+const pw=require("playwright-core"),path=require("node:path"),assert=require("node:assert/strict");
+
+function hostFixture(){
+  const normal=window.fetch,gb=1024**3;
+  const demo=window.demo={reads:[],mode:"online",version:"v1",name:"工作站"};
+  window.fetch=async(url,init)=>{
+    const op=init.body&&JSON.parse(init.body);
+    if(op?.op!=="web-host"){
+      const res=await normal(url,init),data=await res.json();
+      for(const g of data.groups)g.agent=demo.name;
+      data.groups[0].createBinding=demo.version;
+      return {...res,json:async()=>data};
+    }
+    const id=init.headers["X-Rewire-Session"],linux=id==="node_"+"a".repeat(56),mode=demo.mode;
+    demo.reads.push({id,op,url,method:init.method,view:init.headers["X-Rewire-View"]});
+    if(mode==="late")await new Promise(resolve=>{
+      // Complete after abort to make sure identity is checked after the response too.
+      demo.release=resolve;init.signal.addEventListener("abort",()=>demo.aborted=true);
+    });
+    if(mode==="legacy"||mode==="offline")
+      return {ok:false,json:async()=>({id,ok:false,reason:"host-"+mode,agentVersion:"0.22.2"})};
+    const history=Array.from({length:31},(_,i)=>[Math.round(24+7*Math.sin(i)+i%5),50+Math.floor(i/5)]);
+    history[9]=[null,51];history[30]=[24,56];
+    const frame={os:linux?"linux":"windows",history,memory:[18*gb,32*gb],swap:[1.5*gb,8*gb],
+      volumes:[["system",[186*gb,500*gb]],["work",[480*gb,1024*gb]]],
+      quota:{state:"chatgpt",tag:"AC42E358",remaining:68,updated:1799999999,reset:1800999999}};
+    if(!linux){
+      frame.history=[[null,45]];frame.memory=null;
+      frame.volumes=Array.from({length:10},()=>["data",[2,8]]);
+      frame.quota={state:"loggedout",tag:null,remaining:null,updated:null,reset:null};
+    }
+    if(mode==="stale"){
+      frame.swap=[0,0];frame.quota.state="stale";frame.quota.remaining=0;frame.quota.reset=null;
+    }
+    return {ok:true,json:async()=>({ok:true,id,agentVersion:"0.23.5",frame})};
+  };
+}
+
+async function run(browser,engine,width,height){
+  const context=await browser.newContext({viewport:{width,height},screen:{width,height},isMobile:true,hasTouch:true,
+    userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1) AppleWebKit/605.1.15 Mobile/15E148",serviceWorkers:"block"});
+  try{
+    const page=await context.newPage(),errors=[];
+    page.setDefaultTimeout(4500);
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.route("**/*",r=>r.request().isNavigationRequest()?r.fulfill({
+      contentType:"text/html",headers:{"Content-Security-Policy":process.env.REWIRE_CSP||""},body:html
+    }):r.abort());
+    await page.addInitScript("("+fixture.toString()+")();("+hostFixture.toString()+")()");
+    await page.goto("https://rewire.invalid/");
+    const $=s=>page.locator(s),tap=s=>$(s).tap(),visible=s=>$(s).isVisible();
+    const proof=async name=>{
+      if(process.env.REWIRE_HOST_PROOF)await page.screenshot({path:path.join(process.env.REWIRE_HOST_PROOF,engine+"-"+width+"-"+name+".png")});
+    };
+    const check=async()=>{
+      const issues=await page.evaluate(()=>{
+        const issues=[];
+        for(const el of document.querySelectorAll("#host-dialog,#host-dialog *,#caption button,.host-link,.create-session")){
+          if(!el.getClientRects().length||el instanceof SVGElement)continue;
+          const box=el.getBoundingClientRect();
+          if(box.left< -1||box.right>innerWidth+1||el.scrollWidth>el.clientWidth+2)issues.push(el.id||el.className);
+        }
+        const rect=id=>document.getElementById(id).getBoundingClientRect();
+        if(rect("host-dialog").top< -1||rect("host-dialog").bottom>innerHeight+1||rect("host-close").height<44)issues.push("dialog");
+        return issues;
+      });
+      assert.deepEqual(issues,[]);assert.deepEqual(errors,[]);
+    };
+    await $("#phone-name .session-symbol").waitFor();
+    await $("#question").fill("保留当前草稿");
+    await $("#history").evaluate(node=>node.scrollTop=250);
+    assert.equal(await page.evaluate(()=>demo.reads.length),0);
+    await tap("#phone-agent");await $("#host-resources").waitFor();
+    await check();await proof("host");
+    assert.equal(await $("#host-name").textContent(),"工作站");
+    assert.equal(await $("#host-version").textContent(),"Linux · 代理 v0.23.5");
+    assert.equal(await $("#host-state").textContent(),"在线");
+    assert.equal(await $("#host-charts svg").count(),2);
+    assert.equal(await $("#host-charts svg").first().locator("circle").count(),2);
+    assert.match(await $("#host-charts").textContent(),/CPU24%内存56%18 \/ 32 GB/);
+    assert.match(await $("#host-disks").textContent(),/交换区1.5 \/ 8 GB19%系统盘186 \/ 500 GB37%工作区磁盘0.5 \/ 1 TB47%/);
+    assert.match(await $("#host-quota").textContent(),/Codex 周额度.*AC42E358.*剩余 68%.*重置.*更新/);
+    assert.deepEqual(await page.evaluate(()=>demo.reads[0]),{id:"node_"+"a".repeat(56),op:{op:"web-host"},
+      url:"/node/sessions",method:"POST",view:"chat-controls-v1"});
+    if(width===390){
+      await page.evaluate(()=>demo.mode="stale");
+      await page.waitForFunction(()=>document.querySelector("#host-quota").textContent.includes("刷新失败"));
+      assert.match(await $("#host-quota").textContent(),/剩余 0%.*重置时间未提供/);
+      assert.match(await $("#host-disks").textContent(),/交换区未启用/);
+      const visibility=hidden=>page.evaluate(hidden=>{
+        Object.defineProperty(document,"hidden",{configurable:true,value:hidden});
+        document.dispatchEvent(new Event("visibilitychange"));
+        return demo.reads.length;
+      },hidden);
+      const count=await visibility(true);
+      assert.ok(!await visible("#host-resources"));
+      await page.waitForTimeout(2150);
+      assert.equal(await page.evaluate(()=>demo.reads.length),count);
+      await visibility(false);
+      await $("#host-resources").waitFor();
+      assert.equal(await page.evaluate(()=>demo.reads.length),count+1);
+    }
+    await tap("#host-close");
+    assert.equal(await $("#history").evaluate(node=>node.scrollTop),250);
+    assert.equal(await $("#question").inputValue(),"保留当前草稿");
+    assert.ok(!await visible("#phone-sheet")&&!await visible("#host-dialog"));
+    await tap("#phone-name");await tap("#sheet-host-open");
+    assert.ok(await visible("#host-dialog"));
+    await page.keyboard.press("Escape");
+    assert.ok(await visible("#phone-sheet")&&!await visible("#host-dialog"));
+    await tap("#sheet-close");
+    await page.evaluate(()=>{sample.extra=true;demo.mode="late";dispatchEvent(new Event("online"))});
+    await tap("#picker-open");
+    const links=$(".host-link");
+    assert.equal(await links.count(),2);
+    assert.equal(await $(".create-session").count(),2);await proof("picker");
+    await links.first().tap();
+    await page.waitForFunction(()=>!!demo.release);
+    await tap("#host-close");
+    assert.equal(await page.evaluate(()=>demo.aborted),true);
+    await page.evaluate(()=>demo.mode="online");
+    await links.last().tap();await $("#host-resources").waitFor();
+    await page.evaluate(()=>demo.release());await check();await proof("windows");
+    assert.match(await $("#host-name").textContent(),/工作站 · dddd/);
+    assert.equal(await $("#host-version").textContent(),"Windows · 代理 v0.23.5");
+    assert.match(await $("#host-disks").textContent(),/系统盘暂不可用.*数据盘 10/);
+    assert.doesNotMatch(await $("#host-disks").textContent(),/交换区/);
+    assert.match(await $("#host-quota").textContent(),/尚未登录/);
+    assert.doesNotMatch(await $("#host-body").innerText(),/本机|AC42E358|Linux/);
+    await tap("#host-close");assert.ok(await visible("#session-list"));
+    await tap("#picker-close");assert.equal(await $("#question").inputValue(),"保留当前草稿");
+    await tap("#picker-open");
+    await $(".session-item").nth(1).tap();
+    await page.waitForFunction(()=>document.getElementById("phone-name").textContent==="会话 02");
+    await tap("#phone-host-open");await $("#host-resources").waitFor();
+    assert.equal(await page.evaluate(()=>demo.reads.at(-1).id),"node_"+"a".repeat(56));
+    await tap("#host-close");assert.equal(await $("#phone-name").innerText(),"会话 02");
+    await page.evaluate(()=>{demo.name="很长的主机名".repeat(8);demo.mode="legacy";dispatchEvent(new Event("online"))});
+    await tap("#phone-host-open");await check();
+    assert.match(await $("#host-note").innerText(),/0.23.0/);
+    assert.equal(await $("#host-version").innerText(),"代理 v0.22.2");
+    await page.evaluate(()=>{demo.version="v2";demo.mode="offline";dispatchEvent(new Event("online"))});
+    await page.waitForFunction(()=>document.getElementById("host-state").textContent==="离线");
+    assert.ok(!await visible("#host-resources"));
+    await page.evaluate(()=>{demo.version="v3";demo.mode="online";dispatchEvent(new Event("online"))});
+    await $("#host-resources").waitFor();await check();
+    await page.evaluate(()=>{sample.access="read";dispatchEvent(new Event("online"))});
+    await $("#host-resources").waitFor({state:"hidden"});
+    assert.doesNotMatch(await $("#host-body").textContent(),/AC42E358|0\.23\.5/);
+    await tap("#host-close");
+    const count=await page.evaluate(()=>demo.reads.length);
+    await tap("#phone-agent");assert.match(await $("#host-note").innerText(),/权限/);
+    await tap("#host-close");
+    assert.equal(await page.evaluate(()=>demo.reads.length),count);
+    assert.equal(await page.evaluate(()=>requests.length),0);
+    assert.deepEqual(errors,[]);console.log("PASS phone host",engine,width,height);
+  }finally{await context.close()}
+}
+(async()=>{
+  for(const engine of process.argv.length>2?process.argv.slice(2):["chromium","webkit"]){
+    const browser=await pw[engine].launch();
+    try{
+      for(const [w,h] of [[390,844],[320,568],[844,390]])await run(browser,engine,w,h);
+    }finally{await browser.close()}
+  }
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -216,6 +216,7 @@ async function run(browser,engine,width,height,phone){
     };
     if(!phone){
       assert.ok(await visible("session-tools")&&await visible("room-title")&&await visible("model"));
+      assert.ok(await visible("presence"));
       await loc("question").fill("  桌面消息  \n");await loc("question").press("Enter");
       assert.equal(await page.evaluate(()=>requests[0].text),"  桌面消息  \n");
       await manage();
@@ -223,6 +224,17 @@ async function run(browser,engine,width,height,phone){
     }
     assert.ok(!await visible("room-title")&&!await visible("session-tools")&&!await visible("model"));
     await check("header");
+    const caption=await loc("caption").innerText();
+    assert.doesNotMatch(caption,/处理中/);
+    assert.ok(!await visible("presence"));
+    assert.ok(await loc("caption").evaluate(bar=>{
+      const box=s=>bar.querySelector(s).getBoundingClientRect(),mid=r=>r.top+r.height/2;
+      const bounds=bar.getBoundingClientRect(),name=box("#phone-name"),agent=box("#phone-agent");
+      const arrow=box("#phone-session>svg"),host=box("#phone-host-open"),more=box("#phone-more");
+      return bounds.height===48&&box("#phone-session").height>=44&&host.height>=44&&name.width>agent.width&&agent.width>40&&
+        [box("#picker-open"),name,agent,arrow,more].every(r=>Math.abs(mid(r)-mid(bounds))<=1)&&
+        name.right<=arrow.left&&arrow.right<=host.left&&host.right<=more.left;
+    }),"long session and agent names share one line without obscuring the controls");
     assert.ok(await visible("phone-fast")&&await visible("phone-effort"));
     assert.equal(await loc("phone-model-name").textContent(),"6.3 Astra");
     assert.equal(await loc("phone-percent").textContent(),"21.0%");
@@ -272,8 +284,9 @@ async function run(browser,engine,width,height,phone){
         box("phone-model-name").width>45;
     }),"model, usage, queue handle and voice/send alignment");
     assert.ok(await visible("phone-processing")&&!await visible("activity")&&await visible("show-calls"));
-    assert.equal(await loc("phone-processing").innerText(),"处理中");
-    assert.equal(await loc("phone-processing").getAttribute("role"),"status");
+    assert.equal(await loc("phone-processing").innerText(),"正在处理…");
+    assert.equal(await loc("phone-headline").getAttribute("role"),"status");
+    assert.ok(await loc("phone-progress-toggle").isDisabled()&&!await visible("phone-elapsed"));
     assert.equal(await loc("call-queue").locator('[role="tab"]').count(),0);
     const drag=async(key,dy)=>{
       const r=await loc(key).boundingBox(),x=r.x+r.width/2,y=r.y+r.height/2;
@@ -294,7 +307,12 @@ async function run(browser,engine,width,height,phone){
     await click("models");await click("sheet-back");await click("cancel-options");
     assert.ok(!await visible("phone-sheet"));
     await click("phone-session");await check("sheet");
+    assert.ok(await visible("presence"));
+    assert.equal(await loc("presence").innerText(),"处理中");
+    assert.equal(await loc("sheet-name").textContent(),await loc("phone-name").textContent());
+    assert.equal(await loc("sheet-agent").textContent(),await loc("phone-agent").textContent());
     assert.ok(await visible("effort")&&await visible("fast")&&await visible("model-title"));
+    assert.ok(await loc("model").evaluate(b=>b.scrollHeight<=b.clientHeight+1),"session details show both model rows");
     assert.equal(await loc("percent").textContent(),"21.0%");
     await click("usage");await check("usage");await click("sheet-back");
     await click("model");await check("editor");await click("models");
@@ -315,9 +333,12 @@ async function run(browser,engine,width,height,phone){
     await click("appearance-close");
     await toggleSession("暂停会话");
     assert.match(await loc("presence").textContent(),/已暂停 · 待续/);
+    assert.equal(await loc("caption").innerText(),caption);
+    assert.equal(await loc("send-note").innerText(),"会话已暂停");
     assert.ok(!await visible("phone-processing"));
     await click("show-calls");assert.ok(await visible("call-queue"));await check("queue");await click("hide-calls");
     await toggleSession("继续会话");
+    assert.equal(await loc("send-note").innerText(),"");
     assert.ok(await visible("phone-processing"));
     await click("phone-more");await check("actions");
     assert.deepEqual(await loc("phone-actions").locator("button,a").evaluateAll(rows=>rows.map(item=>item.id)),["toggle-pause","menu-appearance","install"]);
@@ -367,6 +388,7 @@ async function run(browser,engine,width,height,phone){
       sample.usage={used:98800,window:100000};window.dispatchEvent(new Event("online"));
     });
     assert.ok(!await visible("phone-processing")&&!await visible("call-queue")&&await visible("show-calls"));
+    assert.equal(await loc("caption").innerText(),caption);
     await click("show-calls");
     assert.equal(await loc("queue-rows").textContent(),"没有正在处理或排队的调用。");
     assert.ok(!await visible("call-count"));

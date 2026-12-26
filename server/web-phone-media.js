@@ -464,7 +464,7 @@ function createPhoneMedia(){
       remove.type="button";
       remove.setAttribute("aria-label","移除"+(p.kind==="voice"?"语音":p.name));
       remove.append(actionIcon("close"));
-      remove.addEventListener("pointerdown",e=>e.preventDefault());
+      remove.addEventListener("mousedown",e=>e.preventDefault());
       remove.addEventListener("click",e=>{e.stopPropagation();if(!rec&&!input.disabled)erase(p.uid)});
       chip.append(remove);
     }

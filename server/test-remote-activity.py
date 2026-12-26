@@ -44,6 +44,23 @@ def run(port):
         assert not r["isError"], r
         return r["content"][0]["text"]
 
+    def phone(body=None, host=2, status=200, session=None):
+        conn = HTTPConnection("127.0.0.1", port, timeout=5, source_address=(f"127.0.0.{host}", 0))
+        try:
+            headers = {"X-Rewire": "node-sessions", "X-Rewire-View": "chat-controls-v1",
+                       "X-Rewire-Session": session or sid, "Content-Type": "application/json",
+                       "Origin": f"http://127.0.0.1:{port}", "Sec-Fetch-Site": "same-origin"}
+            conn.request("POST" if body else "GET", "/node/sessions",
+                         json.dumps(body) if body else None, headers)
+            response = conn.getresponse()
+            raw = response.read()
+            assert response.status == status, (response.status, raw[:100])
+            if status != 403:
+                assert response.getheader("Cache-Control") == "no-store"
+                return json.loads(raw)
+        finally:
+            conn.close()
+
     def register(host, legacy=False, ready=True, machine=None, version="0.23.0"):
         credentials = dict(agent="SameName", instance=secrets.token_hex(16))
 
@@ -83,9 +100,30 @@ def run(port):
             time.sleep(.01)
         raise AssertionError("unexpected host subscription count")
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    def web_pending(n):
+        for _ in range(100):
+            count = evaluate("((Rewire relay instVarNamed: 'online') values sum: [:r | (r at: #webHostWaits ifAbsent: [#()]) size])")
+            if count == str(n):
+                return
+            time.sleep(.01)
+        raise AssertionError("unexpected web host subscriptions")
+
+    web_host = dict(op="web-host")
+    assert evaluate("Rewire relay executionPeers: #('127.0.0.2') webChat: 'devices'") == "true"
+    phone(web_host, host=8, status=403, session=main)
+    assert phone(web_host, status=409)["reason"] == "host-offline"  # secondary session
+    assert phone(dict(web_host, id=main), session=main, status=409)["reason"] == "invalid-request"
+    assert phone(web_host, session=legacy_id, status=409) == dict(
+        ok=False, reason="host-legacy", id=legacy_id, agentVersion="0.22.2")
+    assert "agentVersion" not in group(phone(), main)
+    assert evaluate("Rewire relay executionPeers: #() webChat: 'lan'") == "true"
+    with ThreadPoolExecutor(max_workers=5) as pool:
         readers = [pool.submit(w, "host-watch", id=main) for w in [owner,first,second]]
+        phones = [pool.submit(phone, web_host, ip, session=main) for ip in [2, 8]]
         pending(3)
+        web_pending(2)
+        owner("host-send", frame=host)  # no request issued yet
+        web_pending(2)
         assert not first("host-watch", id=main)["ok"]
         directive = owner("take")
         assert directive == {"ok": True, "hostSample": True, "call": None}
@@ -99,24 +137,53 @@ def run(port):
             assert not owner("host-send", frame=bad)["ok"]
         assert owner("host-send", frame=host)["ok"]
         assert all(f.result()==dict(ok=True,id=main,frame=host) for f in readers)
+        assert all(f.result()==dict(ok=True,id=main,agentVersion="0.23.0",frame=host) for f in phones)
+        web_pending(0)
         pending(0)
         # No replay or expiry leak. Ignore unsolicited and delayed data.
         owner("host-send",frame=host)
+        timed = pool.submit(phone, web_host, session=main, status=409)
         assert first("host-watch",id=main)["reason"]=="stale-host"
+        assert timed.result()["reason"] == "stale-host"
+        web_pending(0)
         pending(0)
-        setup = register(6, ready=False)
+        setup_machine = secrets.token_hex(32)
+        setup = register(6, ready=False, machine=setup_machine)
         setup_id = setup("browse")["view"]["id"]
         setup_group = group(first("browse"), setup_id)
         assert setup_group["agentVersion"] == "0.23.0" and "createBinding" not in setup_group
         waiting = pool.submit(first, "host-watch", id=setup_id)
+        mobile = pool.submit(phone, web_host, session=setup_id)
         pending(1)
+        web_pending(1)
         assert setup("take") == {"ok": True, "hostSample": True, "call": None}
         unavailable = dict(host, quota=dict(state="unavailable", tag=None,
                                             remaining=None, reset=None, updated=None))
         assert setup("host-send", frame=unavailable)["ok"]
         assert waiting.result()["frame"] == unavailable
+        assert mobile.result()["frame"] == unavailable
+        revoked = pool.submit(phone, web_host, host=8, session=setup_id, status=409)
+        web_pending(1)
+        assert setup("take")["hostSample"]
+        assert evaluate("Rewire relay executionPeers: #('127.0.0.2') webChat: 'devices'") == "true"
+        assert setup("host-send", frame=host)["ok"]
+        assert revoked.result() == dict(ok=False, reason="restricted")
+        previous = pool.submit(phone, web_host, session=setup_id, status=409)
+        web_pending(1)
+        assert setup("take")["hostSample"]
         assert setup("leave")["ok"]
+        assert phone(web_host, session=setup_id, status=409)["reason"] == "host-offline"
         assert first("host-watch", id=setup_id)["reason"] == "host-offline"
+        assert evaluate("Rewire relay executionPeers: #() webChat: 'lan'") == "true"
+        replacement = register(6, machine=setup_machine, version="0.23.5")
+        current = pool.submit(phone, web_host, session=setup_id)
+        web_pending(1)
+        assert replacement("take")["hostSample"]
+        assert replacement("host-send", frame=host)["ok"]
+        assert current.result()["agentVersion"] == "0.23.5"
+        assert previous.result()["reason"] == "stale-host"
+        assert replacement("leave")["ok"]
+    print("PASS phone host targets, privacy, shared reads, not-ready, expiry and access changes")
     print("PASS host charts, local/remote and concurrent viewers, privacy, legacy, no replay")
 
     def view(who=first):
@@ -150,6 +217,17 @@ def run(port):
     assert "localThreadId" not in selected and view(owner)["localThreadId"] == thread
     assert "activityAfter" not in owner("beat", **key)
     watch = dict(id=sid, binding=selected["binding"], call=key["id"], stream=stream, after=0)
+    # The browser shares the producer's IP but cannot read a local thread.
+    assert evaluate("Rewire relay executionPeers: #('127.0.0.2') webChat: 'devices'") == "true"
+    browser = phone()["view"]
+    assert browser["activityStream"] == stream and "localThreadId" not in browser
+    assert browser["control"]["currentCall"]["canCancel"] and key["lease"] not in json.dumps(browser)
+    restricted = phone(host=8)["view"]
+    assert "activityStream" not in restricted and "canCancel" not in restricted["control"]["currentCall"]
+    read = dict(op="web-activity", **{k: v for k, v in watch.items() if k != "id"})
+    phone(read, host=8, status=403)
+    for bad in [dict(id=main), dict(call="wrong"), dict(binding="old"), dict(stream="old"), dict(after=-1)]:
+        assert not phone({**read, **bad}, status=409)["ok"]
     assert not owner("activity-watch", **watch)["ok"]
     for field in ("id", "binding", "call", "stream", "after"):
         assert not first("activity-watch", **dict(watch, **{field: "wrong"}))["ok"]
@@ -166,6 +244,16 @@ def run(port):
         raise AssertionError("missing watcher demand")
 
     with ThreadPoolExecutor(max_workers=3) as pool:
+        web = pool.submit(phone, read)
+        demand()
+        assert phone()["view"]["activityStream"] == stream  # reader does not hold relay lock
+        assert owner("activity-send", **key, frame=frame)["ok"]
+        assert web.result() == dict(ok=True, stream=stream, frame=frame)
+        assert "activityAfter" not in owner("beat", **key)
+        assert evaluate("((Rewire relay instVarNamed: 'jobs') first includesKey: #webActivityWaits)") == "false"
+        assert evaluate("Rewire relay executionPeers: #() webChat: 'lan'") == "true"
+        web = pool.submit(phone, dict(read, after=1), 8)
+        demand(1)
         one = pool.submit(first, "activity-watch", **watch)
         demand()
         assert not first("activity-watch", **watch)["ok"]
@@ -176,6 +264,7 @@ def run(port):
             assert not owner("activity-send", **key, frame=bad)["ok"]
         assert owner("activity-send", **key, frame=frame)["ok"]
         assert one.result() == dict(ok=True, stream=stream, frame=frame)
+        assert web.result()["frame"] == frame
         assert "activityAfter" not in owner("beat", **key)
         one = pool.submit(first, "activity-watch", **dict(watch, after=1))
         demand(1)
@@ -190,8 +279,9 @@ def run(port):
         print("PASS loopback lease/binding isolation, multiple viewers, summaries only, no history")
         assert not first("activity-watch", **watch)["ok"]  # timeout, no cached replay
         assert "activityAfter" not in owner("beat", **key)
-        one = pool.submit(first, "activity-watch", **watch)
+        web = pool.submit(phone, read, 8, 409)
         demand()
+        one = pool.submit(first, "activity-watch", **watch)
         assert first("pause", id=sid, binding=selected["binding"],
                      controlVersion=selected["control"]["version"])["ok"]
         assert owner("beat", **key)["pause"]
@@ -206,6 +296,10 @@ def run(port):
         assert "activityAfter" not in owner("beat", **key)
         assert not owner("activity-send", **prior, frame=frame)["ok"]
         assert not one.result()["ok"]
+        assert web.result()["reason"] == "stale-activity"
+        assert phone(read, status=409)["reason"] == "stale-activity"
+        assert phone()["view"]["activityStream"] == view()["activityStream"]
+        print("PASS phone on producer IP and LAN, read-only limits, shared demand and stale streams")
         assert not first("activity-watch", **watch)["ok"]
         assert evaluate(f"(Rewire call: '{key['id']}') return: 'done'") == "true"
         assert not owner("activity-send", **key, frame=frame)["ok"]
@@ -220,6 +314,7 @@ def run(port):
         assert old("started", **token, thread=secrets.token_hex(16), turn="legacy")["ok"]
         assert "activityStream" not in view()
         assert old("beat", **token) == {"ok": True}
+        assert "activityStream" not in phone()["view"]
         assert evaluate(f"(Rewire call: '{token['id']}') return: 'normal'") == "true"
         assert old("done", **token)["ok"]
         print("PASS old executor and viewer fallback")
@@ -264,6 +359,26 @@ def run(port):
     assert first("cancel-call", **cancel)["reason"] == "stale-call"
     assert owner("done", **key)["ok"] and view()["turns"][-1]["answer"] == "result wins"
     print("PASS current call only, stale clicks, next call and result winning the race")
+
+    submit()
+    key, turn = start()
+    submit()
+    cancel = cancel_args(phone()["view"])
+    del cancel["id"]
+    cancel["op"] = "cancel-call"
+    for bad in [dict(id=main), dict(binding="old"), dict(controlVersion="old"), dict(callId="other")]:
+        assert not phone({**cancel, **bad}, status=409)["ok"]
+    assert owner("beat", **key)["ok"]
+    stopped = phone(cancel, host=8)["view"]
+    assert stopped["turns"][-2]["state"] == "cancelled" and "activityStream" not in stopped
+    assert "canCancel" not in stopped["control"]["currentCall"]
+    assert not owner("beat", **key)["ok"]
+    assert not owner("fail", **key, text="interrupted")["ok"]
+    key, turn = start()
+    assert phone(cancel, status=409)["reason"] == "stale-call"
+    assert evaluate(f"(Rewire call: '{key['id']}') return: 'kept'") == "true"
+    assert owner("done", **key)["ok"]
+    print("PASS phone cancellation ignores stale controls, duplicate clicks and the successor")
 
     submit()
     key, turn = start()
@@ -373,6 +488,7 @@ def main():
             port = sock.getsockname()[1]
         install = (home / "server" / "install-remote-activity.st").read_text()
         creation = (home / "server" / "install-remote-create.st").read_text()
+        phone_ui = (home / "server" / "install-web-activity.st").read_text()
         init = f"""
         (Smalltalk imageDirectory parent basename = 'sandbox' and: [
             RwMcpServer status = 'Rewire MCP stopped' ]) ifFalse: [self error: 'Sandbox only'].
@@ -382,6 +498,10 @@ def main():
         Rewire classPool at: #Client put: RwRelay new.
         [ {install} ] value.
         [ {creation} ] value.
+        [ {phone_ui} ] value.
+        [ {phone_ui} ] value ifNotEmpty: [ self error: 'Non-idempotent activity install' ].
+        (RwHomePage html includesSubstring: 'id="phone-progress-toggle"')
+            ifFalse: [ self error: 'Missing phone progress' ].
         Rewire start"""
         proc = subprocess.Popen([str(ROOT / "vm/pharo"), "--headless", str(work / "Rewire.image"),
                                  "eval", "--keepAlive", init], cwd=work,
