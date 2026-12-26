@@ -418,6 +418,37 @@ RwRelay >> desktopContext: data record: caller [
 ]
 
 { #category : 'session control' }
+RwRelay >> desktopCancel: data record: caller [
+    "The relay lock covers both this check and the result path. A stale click
+    must never affect the next call or change the session's pause state."
+    | id session record binding queue job call |
+    (data keys asSet = #('agent' 'instance' 'op' 'id' 'binding' 'controlVersion' 'callId') asSet)
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    id := data at: 'id'.
+    session := self publishedSessionAt: id.
+    session ifNil: [ ^ self reject: 'invalid-session' ].
+    record := self recordForSessionId: id.
+    (record notNil and: [ record at: #ready ]) ifFalse: [ ^ self reject: 'not-ready' ].
+    binding := session contextBinding: (record at: #binding), '/', id.
+    (data at: 'binding') = binding ifFalse: [ ^ self reject: 'reconnected' ].
+    (data at: 'controlVersion') = session controlVersion ifFalse: [ ^ self reject: 'stale-control' ].
+    queue := self jobsFor: session.
+    queue ifEmpty: [ ^ self reject: 'stale-call' ].
+    job := queue first.
+    call := job at: #call.
+    ((self hasStarted: job) and: [ call id = (data at: 'callId') and: [ call isDone not ] ])
+        ifFalse: [ ^ self reject: 'stale-call' ].
+    (self canPause: session record: record) ifFalse: [ ^ self reject: 'upgrade-required' ].
+    "A continuation still carries the previous turn ID until started. Record
+    which stop receipt can close this lease before the call becomes terminal."
+    (job includesKey: #interrupt) ifTrue: [
+        job at: #cancelStop put: (call state == #connecting ifTrue: [ 'held' ] ifFalse: [ 'paused' ]) ].
+    call cancel.
+    "browse expires the cancelled call and returns the full, updated history."
+    ^ self browse: { 'id' -> id } asDictionary record: caller
+]
+
+{ #category : 'session control' }
 RwRelay >> desktopControl: data record: caller [
     | packet page |
     (data keys asSet = #('agent' 'instance' 'op' 'id' 'binding' 'controlVersion') asSet)
@@ -754,7 +785,7 @@ RwRelay >> permitsSettings: settings on: record [
 RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     "Recheck ownership on each poll. An outstanding take must not survive an exit or upgrade."
     | current result |
-    (#('browse' 'configure' 'new-context' 'pause' 'resume' 'appearance' 'create-session' 'voice-block') includes: op) ifTrue: [ self expire ].
+    (#('browse' 'configure' 'new-context' 'pause' 'resume' 'cancel-call' 'appearance' 'create-session' 'voice-block') includes: op) ifTrue: [ self expire ].
     current := online detect: [ :entry | (entry at: #instance) = instance ]
         ifNone: [ ^ self reject: 'register' ].
     ((current at: #peer) = peer and: [ (current at: #name) = agent ])
@@ -770,6 +801,7 @@ RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     op = 'appearance' ifTrue: [ ^ self desktopAppearance: data record: current ].
     op = 'create-session' ifTrue: [ ^ self desktopCreate: data record: current ].
     op = 'new-context' ifTrue: [ ^ self desktopContext: data record: current ].
+    op = 'cancel-call' ifTrue: [ ^ self desktopCancel: data record: current ].
     (#('pause' 'resume') includes: op) ifTrue: [ ^ self desktopControl: data record: current ].
     op = 'configure' ifTrue: [ ^ self configure: data record: current ].
     op = 'sessions' ifTrue: [ ^ self desktopPage: data record: current ].
@@ -1386,7 +1418,14 @@ RwRelay >> update: data agent: nodeId op: op [
     (call isDone and: [ (job includesKey: #returned) not or: [job includesKey: #expired] ]) ifTrue: [
         "Reject heartbeats so the worker stops. Do not let a follow-up run
         on its thread until shutdown is acknowledged or the lease expires."
-        (#('done' 'fail') includes: op) ifTrue: [ jobs remove: job ].
+        "A pause directive may have reached the worker before cancellation.
+        Accept its stop receipt without creating a continuation."
+        ((#('done' 'fail') includes: op) or: [
+            (job at: #cancelStop ifAbsent: [ nil ]) = op and: [
+                op = 'held' or: [ call turnId notNil and: [
+                    (data at: 'thread' ifAbsent: [ nil ]) = call session threadId and: [
+                    (data at: 'turn' ifAbsent: [ nil ]) = call turnId ] ] ] ] ])
+                ifTrue: [ jobs remove: job ].
         ^ { 'ok' -> false } asDictionary ].
     job at: #heartbeat put: Time millisecondClockValue.
     ((#('beat' 'done') includes: op) and: [data includesKey: 'contextUsage']) ifTrue: [
@@ -1746,6 +1785,11 @@ RwRelay >> withExecution: page [
     self addCreateBindingsTo: page includeAgentVersions: true.
     view := page at: 'view' ifAbsent: [ nil ].
     view ifNil: [ ^ page ].
+    view at: 'control' ifPresent: [ :control |
+        (control at: 'currentCall') ifNotNil: [ :current |
+            ((control at: 'online') and: [ (control at: 'supported') and: [
+                (current at: 'state') ~= 'finishing' and: [ self respondsTo: #desktopCancel:record: ] ] ])
+                ifTrue: [ current at: 'canCancel' put: true ] ] ].
     session := self publishedSessionAt: (view at: 'id').
     session ifNil: [ ^ page ].
     profile := session executionProfile.

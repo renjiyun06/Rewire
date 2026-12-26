@@ -154,6 +154,14 @@ fn host_reference() {
     render_reference("host-hover-add", (940., 535.), "1.5", false, false);
 }
 
+#[test]
+#[ignore = "render current-call cancellation with synthetic messages"]
+fn cancel_reference() {
+    for name in ["cancel-running", "cancel-paused", "cancel-done"] {
+        render_reference(name, (940., 680.), "1.25", false, false);
+    }
+}
+
 fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, settings: bool) {
     let (mut s, _rx) = fixture();
     s.cfg.name = "办公室".into();
@@ -291,6 +299,9 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     }
     if name.starts_with("activity-") {
         activity_tests::example(&mut s, name);
+    }
+    if name.starts_with("cancel-") {
+        cancel_tests::example(&mut s, name);
     }
     s.sidebar_collapsed = collapsed;
     s.settings = settings;

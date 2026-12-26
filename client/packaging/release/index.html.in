@@ -53,6 +53,8 @@ footer{display:flex;align-items:center;justify-content:space-between;gap:12px;fl
 <div class="get"><a download="@DEB@" href="@DEB@">@ICON@下载 DEB</a><span class="meta">@DEB_SIZE@</span></div>
 <p class="meta"><a href="Ubuntu.txt">Ubuntu 使用说明</a> SHA-256</p><code>@DEB_SHA@</code></article>
 </div>
+<section><h2>取消本次</h2><p>在活动条右端或「调用队列」里，单击「取消本次」即可停止当前调用。会话会继续处理下一条，已暂停的会话保持暂停。已经完成的操作不会撤销。</p>
+<p class="meta"><a href="header-cancel-running.png">活动条</a> <a href="header-cancel-paused.png">暂停后的队列</a> <a href="header-cancel-done.png">原消息的取消标记</a></p></section>
 <section><h2>主机状态</h2><p>点左侧主机名，查看这台电脑的代理版本、资源趋势和 Codex 周额度。点同一行的「＋」可在这台电脑上新建会话。点「返回会话」回到原会话，也可直接点左侧会话。以下预览使用示例数据。</p></section>
 <section><h2>桌面预览</h2><p class="meta"><a href="host-linux.png">Linux 主机</a> <a href="host-windows.png">Windows 主机</a> <a href="host-hover-name.png">悬停主机名</a> <a href="host-hover-add.png">悬停加号</a> <a href="header-normal.png">常规窗口</a> <a href="header-pausing.png">等待确认</a> <a href="header-paused.png">已暂停</a> <a href="header-hover.png">悬停提示</a> <a href="header-narrow.png">窄窗口</a> <a href="header-queue.png">侧栏收起</a></p></section>
 <section><h2>更新 Windows</h2><p>等本机任务完成并保存草稿后，双击新版 EXE。旧版会退出，新版从所在位置运行，请保留该文件。</p></section>

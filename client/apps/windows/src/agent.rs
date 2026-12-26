@@ -46,6 +46,12 @@ pub enum Action {
         version: String,
         pause: bool,
     },
+    Cancel {
+        id: String,
+        binding: String,
+        version: String,
+        call_id: String,
+    },
     NewContext {
         id: String,
         binding: String,
@@ -323,7 +329,33 @@ impl Control {
             let mut change = None;
             let mut context = None;
             let mut toggle = None;
+            let mut cancel = None;
             let (create, message, explicit) = match action {
+                Action::Cancel {
+                    id,
+                    binding: expected,
+                    version,
+                    call_id,
+                } => {
+                    if id.is_empty()
+                        || id != selected
+                        || binding != expected
+                        || !control.as_ref().is_some_and(|c| {
+                            c.version == version
+                                && c.cancellable().is_some_and(|call| call.id == call_id)
+                        })
+                    {
+                        notify(Event::SyncError(
+                            "本次调用已变化，请核对最新状态".into(),
+                            true,
+                        ));
+                        revision.clear();
+                        self.request(Action::Refresh);
+                        continue;
+                    }
+                    cancel = Some((expected, version, call_id));
+                    (None, None, true)
+                }
                 Action::Pause {
                     id,
                     binding,
@@ -428,12 +460,17 @@ impl Control {
                 None => Target::Session(&selected),
             };
             let known = if explicit { "" } else { &revision };
-            let browsing =
-                appearance.is_none() && toggle.is_none() && change.is_none() && context.is_none();
+            let browsing = appearance.is_none()
+                && toggle.is_none()
+                && cancel.is_none()
+                && change.is_none()
+                && context.is_none();
             let result = if let Some((binding, version, name, icon)) = appearance {
                 wire.set_appearance(&selected, &binding, version, &name, &icon)
             } else if let Some((binding, version, pause)) = toggle {
                 wire.set_paused(&selected, &binding, &version, pause)
+            } else if let Some((binding, version, call_id)) = &cancel {
+                wire.cancel_call(&selected, binding, version, call_id)
             } else if let Some((binding, expected)) = context {
                 wire.new_context(&selected, &binding, &expected)
             } else {
@@ -540,6 +577,11 @@ impl Control {
                     }
                 }
                 Err(e) => {
+                    if cancel.is_some() {
+                        // Refresh after an uncertain outcome, never repeat the cancellation.
+                        revision.clear();
+                        self.request(Action::Refresh);
+                    }
                     let msg = e.to_string();
                     if explicit || last_error != msg {
                         last_error = msg.clone();

@@ -1,4 +1,4 @@
-//! Read-only views of the local transcript and the selected session’s server queue.
+//! The read-only local transcript and the selected session’s server queue.
 use super::*;
 use crate::transcript::{Entry, Kind, Snapshot};
 use rune::{Drag, Key, KeyEvent, Phase};

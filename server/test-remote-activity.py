@@ -224,6 +224,96 @@ def run(port):
         assert old("done", **token)["ok"]
         print("PASS old executor and viewer fallback")
 
+    # Cancellation targets the observed current call, never the next queued call.
+    sid = owner("browse", create="cancel")["view"]["id"]
+    thread = secrets.token_hex(16)
+
+    def control_args(v):
+        return dict(id=sid, binding=v["binding"], controlVersion=v["control"]["version"])
+
+    def cancel_args(v):
+        current = v["control"]["currentCall"]
+        assert current["canCancel"]
+        return dict(control_args(v), callId=current["id"])
+
+    submit()
+    assert not view()["control"]["currentCall"]
+    key, turn = start()
+    submit()
+    selected = view()
+    cancel = cancel_args(selected)
+    queued = selected["control"]["waitingCalls"][0]
+    assert "canCancel" not in queued and key["id"] == cancel["callId"]
+    assert first("cancel-call", **control_args(selected))["reason"] == "invalid-request"
+    for field, bad in (("binding", "old"), ("controlVersion", "old"), ("callId", queued["id"]),
+                       ("id", main), ("extra", True)):
+        assert not first("cancel-call", **dict(cancel, **{field: bad}))["ok"]
+    assert owner("beat", **key)["ok"]
+    stopped = first("cancel-call", **cancel)["view"]
+    assert stopped["turns"][-2]["state"] == "cancelled", stopped["turns"]
+    assert stopped["turns"][-1]["id"] == queued["id"] and not stopped["control"]["paused"]
+    assert stopped["control"]["currentCall"]["state"] == "finishing"
+    assert "canCancel" not in stopped["control"]["currentCall"]
+    assert not owner("beat", **key)["ok"]
+    assert not owner("fail", **key, text="interrupted")["ok"]
+    key, turn = start()
+    assert key["id"] == queued["id"]
+    assert first("cancel-call", **cancel)["reason"] == "stale-call"
+    cancel = cancel_args(view())
+    assert evaluate(f"(Rewire call: '{key['id']}') return: 'result wins'") == "true"
+    assert first("cancel-call", **cancel)["reason"] == "stale-call"
+    assert owner("done", **key)["ok"] and view()["turns"][-1]["answer"] == "result wins"
+    print("PASS current call only, stale clicks, next call and result winning the race")
+
+    submit()
+    key, turn = start()
+    submit()
+    assert first("pause", **control_args(view()))["ok"] and owner("beat", **key)["pause"]
+    assert owner("paused", **key, thread=thread, turn=turn)["ok"]
+    paused = view()
+    assert paused["control"]["currentCall"]["state"] == "suspended"
+    stopped = owner("cancel-call", **cancel_args(paused))["view"]
+    assert stopped["control"]["paused"] and stopped["control"]["currentCall"] is None
+    assert stopped["turns"][-2]["state"] == "cancelled"
+    assert first("resume", **control_args(stopped))["ok"]
+    key, turn = start()
+    assert key["id"] == stopped["control"]["waitingCalls"][0]["id"]
+    assert evaluate(f"(Rewire call: '{key['id']}') return: 'next'") == "true"
+    assert owner("done", **key)["ok"]
+    print("PASS cancelling a suspended call keeps pause and the rest of the queue")
+
+    assert evaluate(f"(Rewire sessionAt: '{sid}') askAsync: 'program'. true") == "true"
+    key, turn = start()
+    assert first("pause", **control_args(view()))["ok"] and owner("beat", **key)["pause"]
+    assert first("cancel-call", **cancel_args(view()))["ok"]
+    assert not owner("paused", **key, thread=thread, turn="wrong")["ok"]
+    assert view()["control"]["busy"]
+    assert not owner("paused", **key, thread=thread, turn=turn)["ok"]
+    assert not view()["control"]["busy"] and view()["control"]["paused"]
+    outcome = evaluate(f"| c | c := (Rewire sessionAt: '{sid}') lastCall. "
+                       "{ c id. c state. [ c value ] on: Error do: [:e | e messageText] }")
+    assert key["id"] in outcome and "#cancelled" in outcome and "Cancelled" in outcome, outcome
+    assert first("resume", **control_args(view()))["ok"]
+    print("PASS program receives cancellation and a late pause receipt releases the worker")
+
+    # At the start of a continuation the call still holds the previous turn ID.
+    submit()
+    key, turn = start()
+    assert first("pause", **control_args(view()))["ok"] and owner("beat", **key)["pause"]
+    assert owner("paused", **key, thread=thread, turn=turn)["ok"]
+    assert first("resume", **control_args(view()))["ok"]
+    lease = owner("take")
+    assert lease["resume"] and lease["call"]["id"] == key["id"]
+    key = dict(id=key["id"], lease=lease["lease"])
+    assert first("pause", **control_args(view()))["ok"] and owner("beat", **key)["pause"]
+    assert first("cancel-call", **cancel_args(view()))["ok"]
+    assert not owner("paused", **key, thread=thread, turn=turn)["ok"]
+    assert view()["control"]["busy"]
+    assert not owner("held", **key)["ok"]
+    assert not view()["control"]["busy"] and view()["control"]["paused"]
+    assert first("resume", **control_args(view()))["ok"]
+    print("PASS cancellation before a resumed turn starts ignores the previous turn ID")
+
     # Registration and selection are independent, even for identically named hosts.
     machine = secrets.token_hex(32)
     remote = register(7, machine=machine, version="0.23.3")

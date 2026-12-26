@@ -2,7 +2,69 @@
 use super::*;
 use crate::wire::{CallInfo, SessionControl};
 
-fn row_for(call: &CallInfo, title: String, now: u64) -> El {
+pub(super) fn cancel_button(s: &Desktop, call_id: &str, key: &'static str) -> Option<El> {
+    let control = s.control.as_ref()?;
+    let call = control.cancellable().filter(|call| call.id == call_id)?;
+    let binding = s.binding.clone()?;
+    let pending = s.cancelling.as_deref() == Some(call_id);
+    let caption = if pending {
+        "正在取消…"
+    } else {
+        "取消本次"
+    };
+    let mut button = button_frame(key, caption, false)
+        .size(92., CONTROL_SMALL)
+        .gap(SPACE_XS);
+    if !pending {
+        button = button.child(el().size(9., 9.).radius(2.).fill(c(INK)));
+    }
+    let button = button.child(label(
+        caption,
+        TYPE_NOTE,
+        WEIGHT_CONTROL,
+        if pending { SUB } else { INK },
+    ));
+    if pending {
+        return Some(button.aria_disabled(true));
+    }
+    if !s.session_ready() || s.usage_open || s.context.is_some() {
+        return Some(button.disabled(true));
+    }
+    let id = s.selected.clone();
+    let version = control.version.clone();
+    let call_id = call.id.clone();
+    Some(
+        button
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .hover(c(TINT))
+            .help("仅取消本次调用，已完成的操作不会撤销")
+            .on_press(move |s: &mut Desktop, _: &mut Tx| {
+                if !s.session_ready()
+                    || s.usage_open
+                    || s.context.is_some()
+                    || s.selected != id
+                    || s.binding.as_ref() != Some(&binding)
+                    || !s.control.as_ref().is_some_and(|c| {
+                        c.version == version
+                            && c.cancellable().is_some_and(|current| current.id == call_id)
+                    })
+                {
+                    return;
+                }
+                s.working = true;
+                s.cancelling = Some(call_id.clone());
+                s.ctl.request(Action::Cancel {
+                    id: id.clone(),
+                    binding: binding.clone(),
+                    version: version.clone(),
+                    call_id: call_id.clone(),
+                });
+            }),
+    )
+}
+
+fn row_for(call: &CallInfo, title: String, now: u64, cancel: Option<El>) -> El {
     let age = now.saturating_sub(call.at);
     let elapsed = if age < 60 {
         format!("{age} 秒")
@@ -15,22 +77,27 @@ fn row_for(call: &CallInfo, title: String, now: u64) -> El {
         "同步"
     };
     let detail = format!("{} · {kind} · 已过 {elapsed}", call.source);
+    let mut heading = row().w_full().items_center().gap(SPACE_SM).child(
+        label(
+            format!("{title}   {}", call.summary),
+            TYPE_UI,
+            WEIGHT_GROUP,
+            INK,
+        )
+        .min_w(0.)
+        .grow(1.)
+        .wrap()
+        .selectable(true),
+    );
+    if let Some(button) = cancel {
+        heading = heading.child(button);
+    }
     col()
         .w_full()
         .key(format!("call-{}", call.id))
         .gap(SPACE_XS)
         .py(SPACE_SM)
-        .child(
-            label(
-                format!("{title}   {}", call.summary),
-                TYPE_UI,
-                WEIGHT_GROUP,
-                INK,
-            )
-            .w_full()
-            .wrap()
-            .selectable(true),
-        )
+        .child(heading)
         .child(label(detail, TYPE_NOTE, WEIGHT_NOTE, SUB).w_full().wrap())
         .child(
             label(
@@ -194,7 +261,12 @@ pub(super) fn contents(s: &Desktop) -> El {
             "finishing" => "正在收尾",
             _ => "正在处理",
         };
-        entries = entries.child(row_for(current, phase.into(), now));
+        entries = entries.child(row_for(
+            current,
+            phase.into(),
+            now,
+            cancel_button(s, &current.id, "queue-cancel"),
+        ));
     } else {
         entries = entries.child(label("暂无当前调用", TYPE_UI, WEIGHT_UI, SUB).py(SPACE_SM));
     }
@@ -204,7 +276,7 @@ pub(super) fn contents(s: &Desktop) -> El {
     for (i, call) in control.waiting_calls.iter().enumerate() {
         entries = entries
             .child(line())
-            .child(row_for(call, format!("排队 {}", i + 1), now));
+            .child(row_for(call, format!("排队 {}", i + 1), now, None));
     }
     col()
         .key(format!("queue-{}", s.selected))

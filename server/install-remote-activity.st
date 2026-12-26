@@ -1,10 +1,11 @@
-"Install the desktop activity and host status extensions, without changing registrations,
+"Install desktop activity, current-call cancellation and host status, without changing registrations,
 saving the image, restarting the relay, or updating the embedded download."
 | path wanted methods |
 path := Smalltalk imageDirectory parent / 'server' / 'tonel' / 'Rewire-Relay' / 'RwRelay.class.st'.
 wanted := #(validHostFrame: hostRequested: requestHost:viewer: waitForHost: forwardHost:producer:
     validActivityFrame: activityJobFor:viewer: validActivityRead:viewer:
     requestActivity:viewer: waitForActivity:request: forwardActivity:producer:
+    desktopCancel:record: update:agent:op:
     process:agent:instance:op:peer: handle:from: workerDirective: takeFor: browse:record: register:agent:from:).
 methods := (TonelParser parseString: path contents) select: [ :d |
     d isMethodDefinition and: [ d className = 'RwRelay' and: [ wanted includes: d selector ] ] ].

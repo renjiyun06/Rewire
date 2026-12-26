@@ -447,7 +447,13 @@ fn message_times_follow_each_body_across_midnight_and_stay_outside_the_bubble() 
             s.turns[0].answered_at = MessageTime::default();
         });
         settle(&mut rt);
-        assert!(rect(&rt, "reply-0").is_some() && rect(&rt, "reply-0-time").is_none());
+        assert!(rect(&rt, "reply-0").is_none() && rect(&rt, "reply-0-time").is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("ask-0-time")
+                    && e.text.as_deref() == Some("2026-12-31 23:59 · 已取消"))
+        );
     }
 }
 

@@ -453,34 +453,48 @@ pub(super) fn bar(s: &Desktop, height: f32) -> Option<El> {
     }
     // Older agents and the first pending read have no summary yet.
     let (group, _) = locate(&s.groups, &s.selected)?;
-    if !group.ready || group.local || !s.in_chat() {
+    if !group.ready || !s.in_chat() {
         return None;
     }
-    let turn = s.turns.iter().rev().find(|t| {
-        t.answer.is_empty() && matches!(t.state.as_str(), "connecting" | "running" | "opening")
-    })?;
-    if !current(s, &turn.id) {
-        return None;
-    }
-    let name = if turn.state == "running" {
+    // Program calls need no chat row. Show the control even before the first activity.
+    let (id, running) = if let Some(call) = s.control.as_ref().and_then(|c| c.cancellable()) {
+        if !matches!(call.state.as_str(), "connecting" | "running") {
+            return None;
+        }
+        (&call.id, call.state == "running")
+    } else {
+        if group.local {
+            return None;
+        }
+        let turn = s.turns.iter().rev().find(|t| {
+            t.answer.is_empty() && matches!(t.state.as_str(), "connecting" | "running" | "opening")
+        })?;
+        if !current(s, &turn.id) {
+            return None;
+        }
+        (&turn.id, turn.state == "running")
+    };
+    let name = if running {
         PROCESSING
     } else {
         "正在等待执行…"
     };
-    Some(
-        row()
-            .key("activity-pending")
-            .w_full()
-            .h(ROW)
-            .items_center()
-            .gap(SPACE_SM)
-            .px(SPACE_SM)
-            .radius(RADIUS_FIELD)
-            .fill(c(SIDEBAR))
-            .child(label(name, TYPE_UI, WEIGHT_UI, INK))
-            .child(space())
-            .child(spinner(CONTROL_ICON, COLOR_ACTIVE).key("activity-spinner")),
-    )
+    let mut bar = row()
+        .key("activity-pending")
+        .w_full()
+        .h(ROW)
+        .items_center()
+        .gap(SPACE_SM)
+        .px(SPACE_SM)
+        .radius(RADIUS_FIELD)
+        .fill(c(SIDEBAR))
+        .child(label(name, TYPE_UI, WEIGHT_UI, INK))
+        .child(space())
+        .child(spinner(CONTROL_ICON, COLOR_ACTIVE).key("activity-spinner"));
+    if let Some(cancel) = queue_ui::cancel_button(s, id, "activity-cancel") {
+        bar = bar.child(cancel);
+    }
+    Some(bar)
 }
 // A single clipped line moves exactly one row. Its siblings (including
 // the clock) stay mounted, and an update to the same step keeps its key.
@@ -611,6 +625,9 @@ fn details_bar(s: &Desktop, t: &Timeline, rows_limit: usize) -> El {
             .child(trailing);
     } else {
         strip = strip.child(toggle.child(trailing));
+    }
+    if let Some(cancel) = queue_ui::cancel_button(s, &t.call, "activity-cancel") {
+        strip = strip.child(cancel);
     }
     container.child(strip)
 }

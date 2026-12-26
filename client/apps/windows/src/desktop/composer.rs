@@ -923,10 +923,20 @@ fn mixed_text(s: &Desktop, i: usize, parts: &[Part]) -> El {
 
 pub(super) fn incoming(s: &Desktop, i: usize, t: &Turn) -> El {
     let key = format!("ask-{i}");
-    if t.parts.is_empty() {
+    if t.parts.is_empty() && t.state != "cancelled" {
         return incoming_message(key, &t.question, &t.at);
     }
-    let bubble = user_bubble(mixed_text(s, i, &t.parts));
+    let bubble = user_bubble(if t.parts.is_empty() {
+        message_text(&t.question)
+    } else {
+        mixed_text(s, i, &t.parts)
+    });
+    if t.state == "cancelled" {
+        let stamp =
+            t.at.label()
+                .map_or_else(|| "已取消".into(), |at| format!("{at} · 已取消"));
+        return stamped_message(key, bubble, Some(&stamp), true);
+    }
     if t.phase != "retry" {
         return dated_message(key, bubble, &t.at, true);
     }

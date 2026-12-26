@@ -1082,6 +1082,50 @@ fn run_call(
 }
 
 #[test]
+fn cancel_uses_the_observed_target_and_requires_a_matching_snapshot() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let viewer = wire::Wire::at("Viewer", &listener.local_addr()?.to_string());
+    let mock = std::thread::spawn(move || -> Result<()> {
+        let reply = json!({"ok":true,
+            "groups":[{"agent":"Executor","local":false,"ready":true,
+                "sessions":[{"id":"s","name":"test","main":true,"pending":true}]}],
+            "view":{"id":"s","binding":"b","revision":"2","stored":true,"pending":true,
+                "turns":[{"id":"a","question":"test","answer":"已取消","state":"cancelled"}],
+                "control":{"online":true,"paused":false,"busy":true,"supported":true,
+                    "version":"v","waitingCalls":[],"currentCall":{"id":"a",
+                        "state":"finishing","source":"test","selector":"replyTo:",
+                        "summary":"test","at":1,"async":false}}}});
+        for case in 0..6 {
+            let (socket, r) = receive(&listener, "/agent")?;
+            assert_eq!(
+                r,
+                json!({"agent":"Viewer","instance":r["instance"],"op":"cancel-call",
+                "id":"s","binding":"b","controlVersion":"v","callId":"a"})
+            );
+            let mut body = reply.clone();
+            match case {
+                0 => {}
+                1 => body["view"]["binding"] = json!("other"),
+                2 => body["view"]["turns"][0]["state"] = json!("completed"),
+                3 => body["view"]["control"]["currentCall"]["state"] = json!("running"),
+                4 => body["view"]["turns"] = Value::Null,
+                _ => body = json!({"ok":false,"reason":"stale-call"}),
+            }
+            respond(socket, body.to_string())?;
+        }
+        Ok(())
+    });
+    assert!(viewer.cancel_call("s", "b", "v", "").is_err());
+    let page = viewer.cancel_call("s", "b", "v", "a")?;
+    let control = page.view.unwrap().control.unwrap();
+    assert!(!control.current_call.unwrap().can_cancel);
+    for _ in 1..6 {
+        assert!(viewer.cancel_call("s", "b", "v", "a").is_err());
+    }
+    mock.join().unwrap()
+}
+
+#[test]
 fn remote_activity_is_on_demand_and_a_stalled_upload_cannot_stop_a_turn() -> Result<()> {
     let (exe, cfg) = fixture(&["activity"])?;
     let dir = cfg.workspace.clone();

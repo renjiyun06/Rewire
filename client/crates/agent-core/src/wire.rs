@@ -154,6 +154,8 @@ pub fn locate<'a>(groups: &'a [Group], id: &str) -> Option<(&'a Group, &'a Sessi
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct CallInfo {
     pub id: String,
+    #[serde(default, rename = "canCancel")]
+    pub can_cancel: bool,
     pub source: String,
     pub state: String,
     pub summary: String,
@@ -172,6 +174,22 @@ pub struct SessionControl {
     pub version: String,
     pub current_call: Option<CallInfo>,
     pub waiting_calls: Vec<CallInfo>,
+}
+
+impl SessionControl {
+    pub fn cancellable(&self) -> Option<&CallInfo> {
+        self.current_call.as_ref().filter(|call| {
+            self.online
+                && self.busy
+                && self.supported
+                && call.can_cancel
+                && !call.id.is_empty()
+                && matches!(
+                    call.state.as_str(),
+                    "connecting" | "running" | "pausing" | "suspended"
+                )
+        })
+    }
 }
 
 // Only counts from a single event, never cumulative billing totals.
@@ -596,6 +614,8 @@ impl Wire {
                     "busy" => "会话还有调用未结束",
                     "queue-full" => "等待的调用过多，请稍后发送",
                     "stale-control" => "会话暂停状态已变化，请刷新后重试",
+                    "stale-call" => "本次调用已结束或已切换，请核对最新状态",
+                    "invalid-op" if op == "cancel-call" => "服务端尚未启用取消本次调用",
                     "invalid-name" => "会话名限 1–64 个字母、数字、下划线或短横线",
                     "session-exists" => "目标主机已存在同名会话，请核对后打开或换个名称。",
                     "invalid-op" if op == "create-session" =>
@@ -693,6 +713,41 @@ impl Wire {
                     .as_ref()
                     .is_some_and(|c| c.paused == pause && c.version != version),
             "请核对会话当前状态"
+        );
+        Ok(page)
+    }
+    pub fn cancel_call(
+        &self,
+        id: &str,
+        binding: &str,
+        version: &str,
+        call_id: &str,
+    ) -> Result<Page> {
+        ensure!(
+            !id.is_empty() && !binding.is_empty() && !version.is_empty() && !call_id.is_empty(),
+            "请重新核对当前调用"
+        );
+        let page: Page = serde_json::from_value(self.op(
+            "cancel-call",
+            json!({"id":id, "binding":binding, "controlVersion":version, "callId":call_id}),
+        )?)?;
+        let view = page.view.as_ref().context("未找到会话")?;
+        // A program call has no chat row. A worker can still be shutting down.
+        ensure!(
+            view.id == id
+                && view.binding == binding
+                && locate(&page.groups, id).is_some()
+                && view.turns.as_ref().is_some_and(|turns| turns
+                    .iter()
+                    .all(|t| t.id != call_id || t.state == "cancelled"))
+                && view.control.as_ref().is_some_and(|c| {
+                    c.version == version
+                        && c.current_call
+                            .as_ref()
+                            .is_none_or(|call| call.id != call_id || call.state == "finishing")
+                        && c.waiting_calls.iter().all(|call| call.id != call_id)
+                }),
+            "请核对本次调用的最新状态"
         );
         Ok(page)
     }

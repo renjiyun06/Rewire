@@ -143,6 +143,7 @@ struct Desktop {
     usage_open: bool,
     host: Option<host_ui::Page>,
     pausing: bool,
+    cancelling: Option<String>,
     appearance: Option<session_editor::Editor>,
     turns: Vec<Turn>,
     activity: activity_ui::Panel,
@@ -191,6 +192,7 @@ impl Desktop {
             usage_open: false,
             host: None,
             pausing: false,
+            cancelling: None,
             appearance: None,
             turns: Vec::new(),
             activity: activity_ui::Panel::default(),
@@ -376,6 +378,7 @@ impl Desktop {
         if !self.working {
             self.sending = None;
             self.pausing = false;
+            self.cancelling = None;
         }
         context_ui::dismiss_if_stale(self);
     }
@@ -865,7 +868,11 @@ fn composer_tools(s: &Desktop, ready: bool) -> El {
 
 // The primary chat and the underlying conversation share message styling.
 fn dated_message(key: String, body: El, at: &MessageTime, mine: bool) -> El {
-    let Some(stamp) = at.label() else {
+    stamped_message(key, body, at.label(), mine)
+}
+
+fn stamped_message(key: String, body: El, stamp: Option<&str>, mine: bool) -> El {
+    let Some(stamp) = stamp else {
         return body.key(key);
     };
     let mut line = row().w_full();
@@ -928,7 +935,7 @@ fn chat(s: &Desktop, scale: f32, height: f32) -> El {
             .w_full()
             .gap(CHAT_PAIR_GAP)
             .child(composer::incoming(s, i, turn));
-        if !turn.answer.is_empty() {
+        if !turn.answer.is_empty() && turn.state != "cancelled" {
             let key = format!("reply-{i}");
             let reply = if turn.state == "completed" {
                 assistant_message(key, &turn.answer, &turn.answered_at)
@@ -2502,6 +2509,10 @@ mod tests {
     mod activity_tests {
         use super::*;
         include!("desktop/activity_tests.rs");
+    }
+    mod cancel_tests {
+        use super::*;
+        include!("desktop/cancel_tests.rs");
     }
     mod host_tests {
         use super::*;
