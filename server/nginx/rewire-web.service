@@ -1,0 +1,23 @@
+[Unit]
+Description=Rewire LAN chat HTTPS (project-local Nginx)
+After=rewire.service
+PartOf=rewire.service
+ConditionPathExists=%h/Rewire/nginx/tls/server.pem
+ConditionPathExists=%h/Rewire/nginx/tls/relay.key
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Rewire/nginx
+ExecStartPre=/bin/sh %h/Rewire/nginx/prepare.sh
+ExecStartPre=%h/Rewire/nginx/sbin/nginx -p %h/Rewire/nginx/ -c nginx.conf -t -q
+ExecStart=%h/Rewire/nginx/sbin/nginx -p %h/Rewire/nginx/ -c nginx.conf
+ExecReload=%h/Rewire/nginx/sbin/nginx -p %h/Rewire/nginx/ -c nginx.conf -t -q
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGQUIT
+KillMode=mixed
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077

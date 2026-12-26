@@ -1,0 +1,144 @@
+// Use the exact markup and code that Pharo serves. No access to an agent or model.
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const {JSDOM}=require("jsdom");
+const source=fs.readFileSync(path.join(__dirname,"src/Rewire-Home/RwHomePage.class.st"),"utf8").replaceAll("\r\n","\n");
+const embedded=name=>source.split("RwHomePage class >> "+name+" [\n    ^ '")[1].split("'\n]\n\n{ #category")[0].replaceAll("''","'");
+const fixture=async narrow=>{
+  const dom=new JSDOM(embedded("chatLayout"),{url:"https://example.invalid/",runScripts:"outside-only",pretendToBeVisual:true});
+  const w=dom.window,d=w.document,$=id=>d.getElementById(id);
+  const post=[],errors=[];
+  w.addEventListener("error",e=>errors.push(e.error));
+  w.matchMedia=query=>({matches:narrow&&query.includes("739px"),addEventListener(){}});
+  if(narrow)Object.defineProperty(w.navigator,"userAgent",{value:"iPhone Mobile"});
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false};
+  const entry=(token,name)=>({id:"node_"+token.repeat(56),name,icon:"chat",main:token==="a",online:true,appearanceVersion:0});
+  const sessions=[entry("a","会话 01"),entry("b","会话 02")];
+  const group={agent:"工作电脑",ready:true,local:true,sessions,createBinding:"current"};
+  const current={model:"gpt-6.3-astra",effort:"high",fast:false};
+  const execution={current,serial:2,options:[{id:current.model,efforts:["high","low"],fast:false},{id:"gpt-6.2-sol",efforts:["high","xhigh"],fast:true}]};
+  const call={at:Math.floor(Date.now()/1000)-70,state:"running",source:"网页对话",summary:"一条请求",id:"first",selector:"replyTo:"};
+  const control={version:"v1",supported:true,online:true,paused:false,busy:true,currentCall:call,waitingCalls:[{...call,id:"second"}]};
+  let writable=true,hold=null;
+  const turns=new Map();
+  w.fetch=async(url,init)=>{
+    assert.equal(url,"/node/sessions");assert.equal(init.headers["X-Rewire-View"],"chat-controls-v1");
+    const id=init.headers["X-Rewire-Session"];
+    const packet=init.body&&JSON.parse(init.body);
+    if(packet){
+      post.push(packet);
+      assert.equal(packet.binding,"binding/"+id);
+      if(packet.request){
+        assert.deepEqual(Object.keys(packet).sort(),["binding","request","text"]);
+        turns.set(id,[{id:packet.request,request:packet.request,state:"completed",
+          question:packet.text,answer:"收到",at:call.at,answeredAt:call.at+1}]);
+      }
+      if(packet.op==="configure"){
+        assert.equal(packet.serial,execution.serial++);
+        execution.current=packet.settings;
+      }else if(["pause","resume"].includes(packet.op)){
+        control.paused=packet.op==="pause";control.version+="x";call.state=control.paused?"suspended":"running";
+      }
+    }
+    const view=id?{id,execution,control,binding:"binding/"+id,revision:"v",stored:true,turns:turns.get(id)||[],canStartContext:true,
+      contextUsage:{used:24499,window:258400}}:null;
+    const data=structuredClone({groups:[group],view});
+    if(hold){const latch=hold;hold=null;await latch}
+    return {ok:true,headers:{get:key=>key==="X-Rewire-Access"?(writable?"write":"read"):"lan"},json:async()=>data};
+  };
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const refresh=async()=>{w.dispatchEvent(new w.Event("online"));await tick()};
+  const key=(target,k)=>target.dispatchEvent(new w.KeyboardEvent("keydown",{key:k,bubbles:true,cancelable:true}));
+  const click=id=>$(id).click();
+  function checkGlyph(selector,key){
+    const node=d.querySelector(selector+" svg use");
+    assert.equal(node?.getAttribute("href"),"#rw-"+key,selector);
+    assert.ok($("rw-"+key)?.querySelector("path"),key);
+    assert.equal(node.parentElement.getAttribute("aria-hidden"),"true");
+  }
+  try{
+    w.eval(embedded("chatScript"));await tick();
+    assert.deepEqual(errors,[]);
+    assert.equal($("room-title").textContent,"会话 01");
+    assert.equal($("room-sub").textContent.includes("本机"),!narrow);
+    assert.equal($("presence").textContent,"处理中");
+    assert.equal($("percent").textContent,"9.5%");
+    assert.equal($("used-count").textContent,"24,499");
+    assert.equal($("model-title").textContent,"6.3 Astra");
+    const statusId=narrow?"phone-processing":"activity";
+    assert.equal($(statusId).hidden,false);
+    assert.equal($(narrow?"activity":"phone-processing").hidden,true);
+    click("show-calls");assert.equal($("call-count").textContent,"1");
+    assert.equal($("queue-rows").children.length,2);
+    assert.match($("queue-rows").textContent,/排队 1.*second/);
+    key($("show-calls"),"Escape");assert.equal($("call-queue").hidden,true);
+    click("toggle-pause");await tick();assert.equal($("presence").textContent,"已暂停 · 待续");
+    click("toggle-pause");await tick();assert.deepEqual(post.map(p=>p.op),["pause","resume"]);
+    $("question").value="留在会话一";$("question").dispatchEvent(new w.Event("input"));
+    click("usage");assert.equal($("new-context").disabled,true);
+    click("model");assert.equal($("usage-panel").hidden,true);assert.equal($("switch-fast").disabled,true);
+    checkGlyph("#models","model");checkGlyph("#efforts","effort");
+    checkGlyph("#switch-fast","fast");checkGlyph("#reset-options","reset");
+    checkGlyph("#"+statusId,"spinner");checkGlyph("#send","send");
+    checkGlyph("#appearance-upload","upload");checkGlyph("#picker-close","close");
+    click("models");checkGlyph("#back-options","chevron-left");checkGlyph("#option-0","check");
+    click("option-1");click("efforts");click("option-1");click("switch-fast");
+    click("save-options");await tick();
+    assert.deepEqual(post.at(-1).settings,{model:"gpt-6.2-sol",effort:"xhigh",fast:true});
+    assert.equal($("fast").textContent,"Fast 开");
+    click("model");click("reset-options");key($("model-panel"),"Escape");
+    assert.equal($("fast").textContent,"Fast 开");assert.equal(post.length,3);
+    click("model");execution.serial++;await refresh();
+    assert.equal($("model-panel").hidden,true);assert.equal(post.length,3);
+    control.busy=false;control.currentCall=null;control.waitingCalls=[];await refresh();
+    assert.equal($("presence").textContent,"空闲");
+    click("usage");click("new-context");assert.equal($("context-dialog").open,true);click("context-cancel");
+    $("session-tools").querySelector("summary").click();
+    key($("session-tools").querySelector("summary"),"ArrowRight");
+    assert.equal($("view-tools").open,true);
+    key($("view-tools").querySelector("summary"),"Escape");
+    assert.equal($("view-tools").open,false);
+    click("picker-open");
+    assert.equal($("session").classList.contains(narrow?"choosing":"collapsed"),true);
+    click("picker-open");
+    const input=$("question"),type=value=>{input.value=value;input.dispatchEvent(new w.Event("input"))};
+    input.setSelectionRange(1,3,"backward");
+    let done;hold=new Promise(r=>done=r);await refresh();
+    d.querySelectorAll(".session-item")[1].click();await tick();done();await tick();
+    assert.equal($("room-title").textContent,"会话 02");assert.equal($("question").value,"");
+    assert.equal(d.querySelector(".session-item .draft-flag").textContent,"草稿");
+    type(" 第二条\n🙂");
+    input.setSelectionRange(2,2);
+    d.querySelectorAll(".session-item")[0].click();await tick();assert.equal($("question").value,"留在会话一");
+    assert.deepEqual([input.selectionStart,input.selectionEnd,input.selectionDirection],[1,3,"backward"]);
+    d.querySelectorAll(".session-item")[1].click();await tick();
+    assert.equal(input.value," 第二条\n🙂");assert.equal(input.selectionStart,2);
+    hold=new Promise(r=>done=r);click("send");await tick();
+    type("");type(" 第二条\n🙂");
+    d.querySelectorAll(".session-item")[0].click();await tick();done();await tick();
+    assert.equal(input.value,"留在会话一");
+    d.querySelectorAll(".session-item")[1].click();await tick();
+    assert.equal(input.value," 第二条\n🙂");
+    click("send");await tick();assert.equal(input.value,"");
+    d.querySelectorAll(".session-item")[0].click();await tick();
+    assert.equal(input.value,"留在会话一");assert.equal(d.querySelector(".draft-flag"),null);
+    assert.equal(post.length,5);
+    assert.equal(post[3].text," 第二条\n🙂");assert.notEqual(post[3].request,post[4].request);
+    d.querySelector(".create-session").click();
+    assert.equal($("appearance-name").value,"会话 03");
+    assert.equal($("appearance-save").disabled,false);
+    group.createBinding="reconnected";await refresh();
+    assert.equal($("appearance-save").disabled,true);
+    click("appearance-cancel");
+    group.ready=false;await refresh();assert.equal(d.querySelector(".create-session"),null);
+    group.ready=true;await refresh();d.querySelector(".create-session").click();
+    writable=false;await refresh();
+    assert.equal($("appearance-save").disabled,true);assert.equal(d.querySelector(".create-session"),null);
+    click("appearance-close");
+    writable=false;await refresh();click("model");
+    assert.equal($("save-options"),null);assert.equal($("models").disabled,true);
+    assert.equal($("send").disabled,true);assert.equal($("toggle-pause").disabled,true);
+    assert.equal(post.length,5);assert.deepEqual(errors,[]);
+  }finally{w.close()}
+};
+(async()=>{await fixture(false);await fixture(true);console.log("PASS desktop and mobile chat controls, queue, menus, capability changes, draft isolation, late poll and read-only mode")})().catch(e=>{console.error(e);process.exitCode=1});

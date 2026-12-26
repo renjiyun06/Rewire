@@ -1,0 +1,19 @@
+<svg class="art" viewBox="0 0 600 350" aria-hidden="true">
+<defs>
+  <pattern id="dots" width="19" height="19" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="var(--rw-color-soft-icon)" opacity=".32"/></pattern>
+  <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".35" stop-color="white"/></linearGradient>
+  <mask id="fadeMask"><rect width="640" height="350" fill="black"/><rect width="640" height="350" fill="url(#fade)"/><path fill="black" d="M328 28L456 102V248L328 322L200 248V102Z"/></mask>
+  <g id="terminal"><circle r="9" fill="var(--rw-color-outline)" opacity=".85"/><circle r="5.4" fill="var(--rw-color-canvas)" stroke="var(--rw-color-quiet)" stroke-width="1.2"/><circle r="2.2" fill="var(--rw-color-primary)"/></g>
+</defs>
+<g class="wiring">
+<g mask="url(#fadeMask)">
+  <rect width="640" height="350" fill="url(#dots)"/>
+  <g fill="none" stroke="var(--rw-color-outline)" stroke-width="1.25">
+    <path d="M-4 243h95l72-40h58M104 120l65 36h85M52 11l109 59h84l72 39M0 179h207M24 337h88l81-45h76l77-43M328 357v-44M393 249l36 18h212M344 95l88-47h65l100-54M386 115l69-38h95l90-49M380 181l60-31h89l114-63M391 223l85-45h164M450 214h90l100 54M414 256l147 80h80"/>
+    <path stroke="var(--rw-color-soft-icon)" d="M120 262l68-37h66M223 110h-48l-68-37M372 163l75-40h55l60-33M420 204l51 28h50l67 37M328 29V-5"/>
+  </g>
+  <use href="#terminal" x="120" y="262"/><use href="#terminal" x="107" y="73"/><use href="#terminal" x="562" y="90"/><use href="#terminal" x="521" y="232"/>
+  <g fill="var(--rw-color-soft-icon)"><circle cx="91" cy="243" r="3"/><circle cx="455" cy="77" r="3"/><circle cx="169" cy="156" r="3"/><circle cx="435" cy="267" r="3"/><circle cx="269" cy="292" r="3"/><circle cx="529" cy="150" r="3"/><circle cx="540" cy="214" r="3"/></g>
+</g>
+<g stroke="var(--rw-color-soft-icon)" stroke-width="1" fill="none" stroke-dasharray="3 5"><path d="M328 28L456 102V248L328 322L200 248V102Z" /></g><use href="#mark" x="192" y="39" width="272" height="272" color="var(--rw-brand-ink)"/>
+</g></svg>

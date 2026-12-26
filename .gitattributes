@@ -1,0 +1,7 @@
+# Keep the bytes of both uploaded files and Pharo state exactly as saved.
+* -text
+*.image binary
+*.changes binary
+/workbench/*.sources binary
+*.png binary
+*.ico binary

@@ -1,0 +1,9 @@
+{
+    "host": "192.168.1.11",
+    "agent": "A",
+    "port": 47663,
+    "download": {
+        "version": "0.21.5",
+        "sha256": "fda0047e8991353cbde907c641cc01c547a1a21b95995a329fb2ccbd2f346106"
+    }
+}

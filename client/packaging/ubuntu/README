@@ -1,0 +1,29 @@
+Rewire Agent · Ubuntu amd64
+
+这个包提供无界面执行节点，面向 x86-64 Ubuntu。程序使用独立用户的工作目录和 Codex 登录状态。包内没有 Codex、账号资料、服务端镜像或 Windows 界面。安装包不会创建账号、启用服务或自动注册节点。
+
+运行前请先确认权限范围
+
+任务继承运行代理的系统用户权限。此版与 Windows 版共用 Codex 执行策略，需要免审批的完整访问。请使用没有管理权限的独立普通用户，不要以 root 或 Pharo 服务账号运行。工作目录不是沙箱。代理需要访问可修改共享镜像的 rewire_eval，仅用于可信环境。系统用户隔离无法限制镜像内的操作。
+
+同一服务端按来源 IPv4 和机器身份检查重复连接。每台设备只运行一个实例，克隆机器应有独立的 /etc/machine-id。请保留本机用户目录以延续登录和会话。启动前确认可从目标节点直接访问受信的 Rewire 服务端。服务地址使用 HTTP，请勿把服务暴露到公网。
+
+本机配置
+
+默认使用项目现有的服务端地址 192.168.1.11:47663。可在运行用户的 ~/.config/rewire-agent/environment 中按需设置以下变量，每行一个，无需 export。不要在里面填写登录凭据。
+
+REWIRE_ENDPOINT=192.168.1.11:47663
+REWIRE_NAME=ubuntu-node
+REWIRE_CODEX=/usr/local/bin/codex
+
+服务地址为 IPv4 加端口，同时用于代理通信和 MCP。更改地址会改变节点身份。默认名称由主机名和节点标识的前八位组成。REWIRE_CODEX 应为实际可执行文件的绝对路径。省略时会从 PATH 查找 codex。systemd 用户服务默认搜索 ~/.local/bin、/usr/local/bin、/usr/bin、/bin。若使用其他安装位置，请确认 codex 及其依赖均可在服务环境中执行。
+
+工作目录为 ~/.local/share/rewire-agent/workspace。首次运行只在文件不存在时放入默认 AGENTS.md。后续升级会尊重用户已有的内容以及主动删除。后台代理没有本机设置页面，约定由本机管理员手动维护。
+
+以后获准接入时
+
+先由运行代理的普通用户安装并登录 Codex。使用 rewire-agent --version 查看版本。使用 rewire-agent --check 检查当前进程的配置、可执行文件和登录状态。该命令不向 Rewire 注册节点，不测试实际模型请求或服务端连通性。直接从终端运行时要自行导出所需环境变量，systemd 的环境文件只在服务中加载。
+
+前台调试使用 rewire-agent run，Ctrl+C 退出。后台启动由同一用户执行 systemctl --user daemon-reload 和 systemctl --user start rewire-agent.service。两种方式只选一种。服务运行期间可以从现有 Windows 代理或网页选择这个节点的会话。用户服务是否在注销后继续运行取决于该机的用户管理策略。
+
+查看状态使用 systemctl --user status rewire-agent.service。日志使用 journalctl --user -u rewire-agent.service。升级或停用前先等任务结束，再执行 systemctl --user stop rewire-agent.service。停止时会中断未结束的轮次。软件包不会主动重启旧进程，也不会删除用户工作目录。

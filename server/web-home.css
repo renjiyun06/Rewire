@@ -1,0 +1,57 @@
+/* Shared controls. rewire.css supplies the same tokens as the desktop app. */
+:root{
+  color-scheme:light;
+  --ink:var(--rw-color-primary);--text:var(--rw-color-reading);--muted:var(--rw-color-secondary);--quiet:var(--rw-color-quiet);
+  --paper:var(--rw-color-canvas);--rail:var(--rw-color-rail);--soft:var(--rw-color-subtle);--line:var(--rw-color-line);
+  --edge:var(--rw-color-outline);--over:var(--rw-color-hover);--selected:var(--rw-color-selected);
+  --xs:var(--rw-space-xs);--sm:var(--rw-space-sm);--md:var(--rw-space-md);--lg:var(--rw-space-lg);--xl:var(--rw-space-xl);--xxl:var(--rw-space-xxl);
+  --row:var(--rw-radius-row);--field:var(--rw-radius-field);--panel:var(--rw-radius-soft);
+  --ui:var(--rw-type-ui);--note:var(--rw-type-note);--width:1064px;--gutter:var(--rw-space-xxl);
+  --bar:calc(var(--rw-control-normal) + 2 * var(--rw-space-md));
+  --rule:var(--rw-control-stroke) solid var(--line);
+  --elevation:0 4px 24px color-mix(in srgb,var(--rw-base-ink) 13%,transparent);
+  --veil:color-mix(in srgb,var(--rw-base-ink) 18%,transparent)
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:calc(var(--bar) + var(--lg));-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--text);font:var(--rw-weight-body) var(--rw-type-body)/var(--rw-leading-body) var(--rw-font-ui)}
+h1,h2,h3,p,dl,dd,ol,form,summary{margin:0}
+h1,h2,h3{color:var(--ink);font:var(--rw-weight-title) var(--rw-type-title)/var(--rw-leading-title) var(--rw-font-ui)}
+strong,b,dt{font-weight:var(--rw-weight-group);color:var(--ink)}
+code{font:var(--note)/var(--rw-leading-note) var(--rw-font-mono)}
+a,button,select,input,textarea{font:inherit;color:inherit}
+button,select,input,textarea{background:none;border:0;margin:0;padding:0}
+button,select,summary,a{cursor:pointer;-webkit-tap-highlight-color:transparent}
+a{color:var(--ink);text-decoration:none}
+button,#connect-help{
+  display:inline-flex;justify-content:center;align-items:center;gap:var(--sm);font-size:var(--ui);
+  font-weight:var(--rw-weight-control);line-height:var(--rw-leading-ui);border-radius:var(--field);white-space:nowrap
+}
+button:not(:disabled):hover,#connect-help:hover{background:var(--soft);color:var(--ink)}
+button:disabled{color:var(--rw-color-soft-icon);cursor:default}
+button:active:not(:disabled){background:var(--selected)}
+#context-confirm{background:var(--rw-color-action);color:var(--rw-color-inverse)}
+#context-confirm:hover{background:var(--rw-color-action-hover);color:var(--rw-color-inverse)}
+.icon-button{width:var(--rw-control-small);height:var(--rw-control-small);flex:none}
+a:focus-visible,button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible,[tabindex="0"]:focus-visible{
+  outline:var(--rw-control-ring) solid var(--rw-color-focus);outline-offset:2px
+}
+::selection{background:var(--rw-color-selection);color:var(--ink)}
+[hidden]{display:none!important}
+svg:not(.art,.wordmark,.brand-icon,[width="0"]){width:var(--rw-control-icon);height:var(--rw-control-icon);flex:none;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.wordmark path{fill:currentColor}
+.brand-icon{width:var(--rw-space-xxl);height:var(--rw-space-xxl)}
+.wordmark{width:var(--rw-brand-width);height:var(--rw-brand-height)}
+.room-icon{display:grid;place-items:center;flex:none;width:var(--rw-control-large);height:var(--rw-control-large);background:var(--soft);color:var(--ink);border-radius:var(--panel)}
+.room-icon svg:not(.art){width:var(--xl);height:var(--xl)}
+summary{list-style:none}
+summary::-webkit-details-marker{display:none}
+dialog{width:min(620px,calc(100% - 2 * var(--lg)));max-height:calc(100dvh - 2 * var(--xxl));padding:var(--xxl);color:var(--ink);background:var(--paper);border:none;border-radius:var(--panel);box-shadow:var(--elevation);overscroll-behavior:contain}
+dialog::backdrop{background:var(--veil)}
+#rw-tip{position:fixed;z-index:10;pointer-events:none;max-width:min(288px,calc(100vw - 12px));padding:5px 10px;border-radius:var(--field);background:var(--rw-color-tip);color:var(--rw-color-inverse);font:var(--rw-weight-note) var(--note)/var(--rw-leading-note) var(--rw-font-ui);box-shadow:var(--elevation);overflow-wrap:anywhere}
+.sr-only{display:block;position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#install-help{width:min(360px,calc(100% - 2 * var(--lg)));padding:var(--lg)}
+#install-help p{margin:var(--md) 0;color:var(--muted)}
+#install-help a{text-decoration:underline;text-underline-offset:3px}
+#install-help form{text-align:right}
+#install-help button{background:var(--ink);color:var(--paper);height:var(--rw-control-large);padding-inline:var(--lg)}

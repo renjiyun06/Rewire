@@ -1,0 +1,42 @@
+# The root also hosts the live VM, nginx keys, logs and release downloads.
+/*
+!/.gitignore
+!/.gitattributes
+!/LICENSE
+!/README.md
+!/Windows.md
+!/agent.ps1
+!/agent/
+!/client/
+!/design/
+!/prototypes/
+!/server/
+!/workbench/
+
+# Only the clean distribution image is public. Runtime snapshots stay local.
+/workbench/*
+!/workbench/clean/
+/workbench/clean/*
+!/workbench/clean/Rewire.image
+!/workbench/clean/Rewire.changes
+!/workbench/PHARO-LICENSE.txt
+!/workbench/Pharo*.sources
+!/workbench/pharo.version
+!/workbench/rewire.service
+
+# Generated snapshots of class text and local build products.
+/server/src/
+/client/out/
+/client/releases/
+target/
+node_modules/
+__pycache__/
+*.py[co]
+*.log
+.env
+.env.*
+*.key
+*.pfx
+*.p12
+*.pem
+!/server/nginx/public/rewire-ca.pem

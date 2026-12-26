@@ -1,0 +1,18 @@
+[Unit]
+Description=Rewire execution node
+ConditionUser=!root
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/rewire-agent run
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=-%h/.config/rewire-agent/environment
+UMask=0077
+NoNewPrivileges=yes
+KillMode=mixed
+TimeoutStopSec=30s
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

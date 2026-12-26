@@ -1,0 +1,281 @@
+//! Registration, leases and Codex lifetime are identical in both applications.
+//! The caller supplies local executable discovery and consumes status changes.
+use crate::{
+    codex,
+    config::Config,
+    execution::Model,
+    wire::{Revoked, Wire},
+};
+use anyhow::{Context, Result};
+use serde_json::json;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    Connecting,
+    Ready,
+    Busy,
+    Offline,
+    Setup,
+    Stopping,
+}
+pub enum Event {
+    Progress(Arc<crate::activity::Timeline>),
+    Status(State, String),
+    Problem(String),
+    Refresh,
+    Connection(Option<Wire>),
+    #[cfg(windows)]
+    Guide(crate::guide::Change),
+}
+pub type Notify = Arc<dyn Fn(Event) + Send + Sync>;
+// Serialize status changes only. No HTTP or process waits under this lock.
+#[derive(Default)]
+struct Activity {
+    ready: bool,
+    active: usize,
+}
+impl Activity {
+    fn publish(&self, notify: &Notify) {
+        if self.ready {
+            if self.active == 0 {
+                notify(Event::Status(State::Ready, "Codex 已就绪".into()))
+            } else {
+                notify(Event::Status(
+                    State::Busy,
+                    format!("{} 个会话正在执行", self.active),
+                ))
+            }
+        }
+    }
+}
+
+pub struct Worker {
+    stop: AtomicBool,
+    config: Mutex<Config>,
+}
+impl Worker {
+    pub fn new(cfg: Config) -> Self {
+        Self {
+            stop: false.into(),
+            config: Mutex::new(cfg),
+        }
+    }
+    pub fn config(&self) -> Config {
+        self.config.lock().unwrap().clone()
+    }
+    pub fn update(&self, cfg: Config) {
+        *self.config.lock().unwrap() = cfg;
+    }
+    pub fn closing(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+    pub fn request_stop(&self) -> bool {
+        !self.stop.swap(true, Ordering::AcqRel)
+    }
+    fn changed(&self, cfg: &Config) -> bool {
+        self.closing() || *self.config.lock().unwrap() != *cfg
+    }
+    pub fn run(
+        &self,
+        machine: &str,
+        endpoint: &str,
+        find_codex: &dyn Fn() -> Option<PathBuf>,
+        notify: &Notify,
+    ) {
+        let mut delay = 1;
+        let mut harness = codex::Harness::default();
+        while !self.closing() {
+            let cfg = self.config.lock().unwrap().clone();
+            let wire = Wire::at(&cfg.name, endpoint);
+            notify(Event::Status(State::Connecting, "正在连接".into()));
+            let result = self.connect(&cfg, &wire, machine).and_then(|()| {
+                notify(Event::Connection(Some(wire.clone())));
+                let result = self.poll(&cfg, machine, &wire, notify, &mut delay, || {
+                    let exe = find_codex().context("未找到 Codex，请在本机安装并登录。")?;
+                    codex::probe(&exe, &cfg.workspace, &self.stop)?;
+                    harness.connect(&exe, &cfg.workspace, &self.stop)
+                });
+                notify(Event::Connection(None));
+                wire.leave();
+                result
+            });
+            if self.changed(&cfg) {
+                continue;
+            }
+            if let Err(err) = result {
+                notify(Event::Status(
+                    State::Offline,
+                    format!("{err} · {delay} 秒后重连"),
+                ));
+                for _ in 0..delay * 5 {
+                    if self.changed(&cfg) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(200));
+                }
+                delay = (delay * 2).min(20);
+            }
+        }
+    }
+    fn connect(&self, cfg: &Config, wire: &Wire, machine: &str) -> Result<()> {
+        wire.check_evaluator()
+            .context("连接校验失败，请检查网络和服务端接入范围")?;
+        anyhow::ensure!(!self.changed(cfg), "本机配置已变化");
+        wire.register(machine, None)
+    }
+
+    // One long poll per registration. The relay admits at most one lease per
+    // session, so another successful take may execute immediately. Leaving the
+    // scope drains every worker before leave(), rename or reconnection.
+    pub fn poll(
+        &self,
+        cfg: &Config,
+        machine: &str,
+        wire: &Wire,
+        notify: &Notify,
+        delay: &mut u32,
+        mut probe: impl FnMut() -> Result<(codex::Client, Vec<Model>)>,
+    ) -> Result<()> {
+        let activity = Mutex::new(Activity::default());
+        let recheck = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let mut client: Option<codex::Client> = None;
+            let mut catalog = Vec::new();
+            let mut next_probe = Instant::now();
+            while !self.changed(cfg) {
+                if recheck.swap(false, Ordering::AcqRel)
+                    || client.as_ref().is_some_and(|client| !client.alive())
+                {
+                    client = None;
+                    next_probe = Instant::now();
+                }
+                if client.is_none() && Instant::now() >= next_probe {
+                    let result = probe();
+                    if self.changed(cfg) {
+                        break;
+                    }
+                    wire.register(machine, result.as_ref().ok().map(|(_, m)| m.as_slice()))?;
+                    let mut state = activity.lock().unwrap();
+                    state.ready = result.is_ok();
+                    match result {
+                        Ok((link, models)) => {
+                            catalog = models;
+                            client = Some(link);
+                            state.publish(notify);
+                        }
+                        Err(e) => notify(Event::Status(State::Setup, e.to_string())),
+                    }
+                    next_probe = Instant::now() + Duration::from_secs(30);
+                }
+                let next = wire.take().context("连接已断开")?;
+                *delay = 1;
+                let Some(lease) = next else { continue };
+                // The server may have exited during the long poll. This lease has
+                // not yet reached turn/start, so it is safe to attach to a fresh
+                // generation. Never retry a lease already sent to Codex.
+                if !self.closing() && client.as_ref().is_some_and(|c| !c.alive()) {
+                    match probe() {
+                        Ok((link, models)) => {
+                            catalog = models;
+                            client = Some(link);
+                            wire.register(machine, Some(&catalog))?;
+                        }
+                        Err(err) => {
+                            recheck.store(true, Ordering::Release);
+                            wire.report(&lease, "fail", json!({"text":err.to_string()}))?;
+                            continue;
+                        }
+                    }
+                }
+                let Some(link) = client.clone().filter(|_| !self.closing()) else {
+                    let _ =
+                        wire.report(&lease, "fail", json!({"text":"代理正在退出或执行器不可用"}));
+                    break;
+                };
+                if let Err(e) = lease.execution.validate(&catalog) {
+                    wire.report(&lease, "fail", json!({"text":e.to_string()}))?;
+                    continue;
+                }
+                let (activity, recheck) = (&activity, &recheck);
+                let task = lease.clone();
+                let worker = thread::Builder::new()
+                    .name("rewire-turn".into())
+                    .spawn_scoped(scope, move || {
+                        {
+                            let mut state = activity.lock().unwrap();
+                            state.active += 1;
+                            state.publish(notify);
+                        }
+                        self.run_turn(cfg, wire, notify, &task, &link, recheck);
+                        let mut state = activity.lock().unwrap();
+                        state.active -= 1;
+                        if !self.changed(cfg) {
+                            state.publish(notify);
+                            notify(Event::Refresh);
+                        }
+                    });
+                if let Err(err) = worker {
+                    wire.report(
+                        &lease,
+                        "fail",
+                        json!({"text":format!("无法启动任务：{err}")}),
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn run_turn(
+        &self,
+        cfg: &Config,
+        wire: &Wire,
+        notify: &Notify,
+        lease: &crate::wire::Lease,
+        client: &codex::Client,
+        recheck: &AtomicBool,
+    ) {
+        // Each turn owns a subscription, heartbeat, call id and receipt.
+        // A revoked or failing turn must not interrupt its siblings.
+        let delivered = match codex::execute(cfg, wire, lease, client, &self.stop, notify.clone()) {
+            Ok((text, usage)) => {
+                #[cfg(windows)]
+                let (_, proposal) = crate::guide::split_answer(&cfg.workspace, text);
+                #[cfg(not(windows))]
+                drop(text); // no interactive guide editor on the service
+                let receipt = wire.finish(lease, usage);
+                #[cfg(windows)]
+                if receipt.is_ok()
+                    && let Some(change) = proposal
+                {
+                    notify(Event::Guide(change))
+                }
+                receipt
+            }
+            Err(e) if e.is::<codex::Suspension>() => e
+                .downcast_ref::<codex::Suspension>()
+                .unwrap()
+                .acknowledge(wire, lease),
+            Err(e) => {
+                if !e.is::<Revoked>() {
+                    recheck.store(true, Ordering::Release);
+                }
+                wire.report(lease, "fail", json!({"text":e.to_string()}))
+            }
+        };
+        if let Err(e) = delivered
+            && !e.is::<Revoked>()
+            && !self.closing()
+        {
+            notify(Event::Problem(e.to_string()));
+        }
+    }
+}

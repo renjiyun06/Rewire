@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rewire Agent v@VERSION@ · Windows 与 Ubuntu</title>
+<link rel="icon" href="rewire.png">
+<style>
+@CSS@
+:root{accent-color:var(--rw-color-action);caret-color:var(--rw-color-primary)}
+::selection{color:var(--rw-color-primary);background:var(--rw-color-selection)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--rw-color-primary);background:var(--rw-color-canvas);font:var(--rw-font-regular) var(--rw-type-body)/var(--rw-leading-body) var(--rw-font-ui),sans-serif}
+main{max-width:940px;margin:auto;padding:var(--rw-space-xxl) clamp(16px,4vw,36px)}
+header,.meta,.get{display:flex;align-items:center;gap:var(--rw-space-md);flex-wrap:wrap}
+header{gap:var(--rw-brand-gap)}header .wordmark{width:var(--rw-brand-width);height:var(--rw-brand-height)}h1,h2{font-weight:var(--rw-weight-title)}
+header img{display:block;width:24px;height:24px}
+header small{margin-left:auto;color:var(--rw-color-quiet);font-weight:var(--rw-font-regular);font-size:var(--rw-type-ui)}
+h1{font-size:24px;letter-spacing:-.5px;margin:var(--rw-space-xl) 0 var(--rw-space-xs);line-height:1.35}
+h1 span{font-size:var(--rw-type-title);margin-left:var(--rw-space-xs);color:var(--rw-color-secondary);font-weight:var(--rw-font-regular)}
+p{margin:0;color:var(--rw-color-secondary)}
+a{color:inherit;text-underline-offset:3px}
+.get{margin:var(--rw-space-lg) 0;gap:var(--rw-space-md)}
+.get a{display:inline-flex;gap:var(--rw-space-sm);align-items:center;padding:var(--rw-space-sm) var(--rw-space-lg);border-radius:var(--rw-radius-row);background:var(--rw-color-action);color:var(--rw-color-inverse);font-weight:var(--rw-weight-selected);text-decoration:none}
+.get a:hover{background:var(--rw-color-action-hover)}
+a:focus-visible{outline:var(--rw-control-ring) solid var(--rw-color-focus);outline-offset:3px}
+.meta{font-size:var(--rw-type-ui);color:var(--rw-color-quiet);gap:var(--rw-space-sm)}
+section{border-top:1px solid var(--rw-color-line);padding:var(--rw-space-md) 0;display:grid;grid-template-columns:104px 1fr;gap:var(--rw-space-sm)}
+h2{font-size:var(--rw-type-body);margin:0}
+footer{border-top:1px solid var(--rw-color-line);padding-top:var(--rw-space-md);color:var(--rw-color-secondary);font-size:var(--rw-type-ui)}
+code{display:block;font:var(--rw-type-note)/var(--rw-leading-note) var(--rw-font-mono),monospace;overflow-wrap:anywhere}
+@media(max-width:540px){section{display:block}h2{margin-bottom:var(--rw-space-xs)}}
+.warning{margin-top:14px;padding:12px 16px;border-radius:8px;background:var(--rw-color-rail);font-size:14px}
+
+
+.packages{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin:28px 0 16px}
+article{padding:18px 0;border-top:1px solid var(--rw-color-line);min-width:0}
+article h2{font-size:17px;line-height:1.4;margin:0 0 6px}
+article h2 small{font-size:13px;font-weight:400;color:var(--rw-color-quiet);white-space:nowrap}
+article code{margin:6px 0 0;color:var(--rw-color-quiet);font-size:11px;line-height:16px;word-break:break-all}
+article .meta{gap:14px}
+footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:640px){.packages{grid-template-columns:1fr;gap:0}}
+</style></head><body><main>
+<header><img src="rewire.png" alt=""><img class="wordmark" src="wordmark.svg" alt="Rewire"><small>本地发布包 · 未签名</small></header>
+<h1>Rewire Agent <span>v@VERSION@</span></h1>
+<p>按执行任务的电脑选择一个包。两端共用接单、会话恢复、暂停和继续逻辑。每台电脑独立配置 Codex。</p>
+<div class="packages">
+<article><h2>Windows <small>x64 · 桌面版</small></h2>
+<p>带会话窗口、录音和托盘。保留原有工作目录和本机设置。</p>
+<div class="get"><a download="@EXE@" href="@EXE@">@ICON@下载 EXE</a><span class="meta">@EXE_SIZE@</span></div>
+<p class="meta"><a href="getting-started.txt">Windows 使用说明</a> SHA-256</p><code>@EXE_SHA@</code></article>
+<article><h2>Ubuntu <small>amd64 · 无界面版</small></h2>
+<p>提供命令行程序和 systemd 用户服务。安装后需手动启动。</p>
+<div class="get"><a download="@DEB@" href="@DEB@">@ICON@下载 DEB</a><span class="meta">@DEB_SIZE@</span></div>
+<p class="meta"><a href="Ubuntu.txt">Ubuntu 使用说明</a> SHA-256</p><code>@DEB_SHA@</code></article>
+</div>
+<section><h2>桌面预览</h2><p class="meta"><a href="header-normal.png">常规窗口</a> <a href="header-pausing.png">等待确认</a> <a href="header-paused.png">已暂停</a> <a href="header-hover.png">悬停提示</a> <a href="header-narrow.png">窄窗口</a> <a href="header-queue.png">侧栏收起</a></p></section>
+<section><h2>更新 Windows</h2><p>等本机任务完成并保存草稿后，双击新版 EXE。旧版会退出，新版从所在位置运行，请保留该文件。</p></section>
+<section><h2>接入 Ubuntu</h2><p>使用独立的普通用户。启用前请确认服务地址、执行权限和资源限制。本包不含 Codex 或登录凭据。</p></section>
+<footer><span>只在受信网络内使用。节点任务具有运行用户的完整权限。</span><a href="SHA256SUMS">查看 SHA-256 校验清单</a></footer>
+</main></body></html>

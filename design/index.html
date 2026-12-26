@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rewire · 紧凑版设计规范</title>
+<link rel="icon" href="preview/mark.png"><link rel="stylesheet" href="generated/rewire.css"><link rel="stylesheet" href="preview/review.css">
+<script defer src="preview/app.js"></script></head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <!-- @ACTIONS_START@ -->
+ <symbol id="rw-add" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 12H20M12 4V20"/></symbol>
+ <symbol id="rw-archive" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 7h16v14H4zM3 3h18v4H3zM10 11h4"/></symbol>
+ <symbol id="rw-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M9 5L2 12L9 19M2 12H21"/></symbol>
+ <symbol id="rw-brain" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 6a3.5 3.5 0 0 0-7 0v1a4 4 0 0 0-1.5 6.8A4 4 0 0 0 5 19a3.7 3.7 0 0 0 7-1.5V6a3.5 3.5 0 0 1 7 0v1a4 4 0 0 1 1.5 6.8A4 4 0 0 1 19 19a3.7 3.7 0 0 1-7-1.5M5 7Q5 9 7 9M19 7Q19 9 17 9M8 14Q12 14 12 10Q12 14 16 14"/></symbol>
+ <symbol id="rw-chat" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4H18Q21 4 21 7V14Q21 17 18 17H10L4 21V17Q3 16 3 14V7Q3 4 6 4ZM8 9H16M8 12.5H13"/></symbol>
+ <symbol id="rw-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 12L10 17L19 7"/></symbol>
+ <symbol id="rw-chevron-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 9L12 15L18 9"/></symbol>
+ <symbol id="rw-chevron-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M15 5L8 12L15 19"/></symbol>
+ <symbol id="rw-chevron-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M9 5L16 12L9 19"/></symbol>
+ <symbol id="rw-chevron-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 15L12 9L18 15"/></symbol>
+ <symbol id="rw-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 6L18 18M18 6L6 18"/></symbol>
+ <symbol id="rw-code" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M8 7l-6 5 6 5M16 7l6 5-6 5M14 4l-4 16"/></symbol>
+ <symbol id="rw-collapse-sidebar" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4H18Q22 4 22 8V16Q22 20 18 20H6Q2 20 2 16V8Q2 4 6 4ZM9 4V20"/></symbol>
+ <symbol id="rw-context" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 5h16M4 9h11M3 14h3m4 0h4m4 0h3M4 19h9"/></symbol>
+ <symbol id="rw-download" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 3V15M7 10L12 15L17 10M4 14V19Q4 21 6 21H18Q20 21 20 19V14"/></symbol>
+ <symbol id="rw-edit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 20L5 15L16 4Q18 2 20 4T20 8L9 19ZM14 6L18 10"/></symbol>
+ <symbol id="rw-effort" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 18V15M11 18V10M17 18V5"/></symbol>
+ <symbol id="rw-expand-sidebar" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4H18Q22 4 22 8V16Q22 20 18 20H6Q2 20 2 16V8Q2 4 6 4ZM7 4V20"/></symbol>
+ <symbol id="rw-fast" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M13.5 2L4 14H11L10 22L20 9.8H13L13.5 2Z"/></symbol>
+ <symbol id="rw-file" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 3H14L19 8V21H6ZM14 3V8H19M9 12H16M9 16H14"/></symbol>
+ <symbol id="rw-image" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h1"/></symbol>
+ <symbol id="rw-info" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 11V16M12 7.8V8"/></symbol>
+ <symbol id="rw-install" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M17 11V19Q17 21 15 21H6Q4 21 4 19V5Q4 3 6 3H12M9 17.5H12M18 2V8M15 5H21"/></symbol>
+ <symbol id="rw-laptop" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 16V6Q4 4 6 4H18Q20 4 20 6V16ZM2 19H22"/></symbol>
+ <symbol id="rw-last" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 3V16M7 11L12 16L17 11M5 21H19"/></symbol>
+ <symbol id="rw-mic" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M8.5 6a3.5 3.5 0 0 1 7 0v5a3.5 3.5 0 0 1-7 0ZM5 10.5v.5a7 7 0 0 0 14 0v-.5M12 18v3.5"/></symbol>
+ <symbol id="rw-model" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 7L12 2L21 7V17L12 22L3 17ZM3 7L12 12L21 7M12 12V22"/></symbol>
+ <symbol id="rw-monitor" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 4.5H19Q21 4.5 21 6.5V15Q21 17 19 17H5Q3 17 3 15V6.5Q3 4.5 5 4.5ZM12 17V20.5M8 20.5H16"/></symbol>
+ <symbol id="rw-movie" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 5h13v14H3zM16 10l5-3v10l-5-3z"/></symbol>
+ <symbol id="rw-note" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 4H20V16H9L4 20ZM8 8H16M8 12H12"/></symbol>
+ <symbol id="rw-pause" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M8 5v14M16 5v14"/></symbol>
+ <symbol id="rw-pdf" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 2h10l4 4v16H5zM14 2v5h5M8 17q5-6 4-9t1 5q2 3 4 2t-5-1q-5 2-4 3"/></symbol>
+ <symbol id="rw-plan" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 7L5 9L9 4M12 7H21M3 17L5 19L9 14M12 17H21"/></symbol>
+ <symbol id="rw-play" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4l14 8-14 8z"/></symbol>
+ <symbol id="rw-pulse" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M2 12H7L10 4L14 20L17 12H22"/></symbol>
+ <symbol id="rw-reset" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 10A8 8 0 1 1 5.4 17M4 4V10H10"/></symbol>
+ <symbol id="rw-search" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M15 15L21 21M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10Z"/></symbol>
+ <symbol id="rw-send" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 19V5M5.5 11.5 12 5 18.5 11.5"/></symbol>
+ <symbol id="rw-settings" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 7H7M13 7H20M4 17H11M17 17H20M13 7A3 3 0 1 0 7 7A3 3 0 1 0 13 7ZM17 17A3 3 0 1 0 11 17A3 3 0 1 0 17 17Z"/></symbol>
+ <symbol id="rw-sheet" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 4h18v16H3zM3 9h18M3 14h18M9 9v11"/></symbol>
+ <symbol id="rw-shell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 6L10 12L4 18M12 18H20"/></symbol>
+ <symbol id="rw-slides" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 4h18v13H3zM12 17v4M8 21h8M7 9h10M7 12h5"/></symbol>
+ <symbol id="rw-sound" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M9 17V6l11-2v12M9 17a3 3 0 1 1-3-3h3M20 16a3 3 0 1 1-3-3h3"/></symbol>
+ <symbol id="rw-spinner" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 3A9 9 0 0 1 18.364 18.364M12 21A9 9 0 0 1 5.636 5.636"/></symbol>
+ <symbol id="rw-stop" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 5h14v14H5z"/></symbol>
+ <symbol id="rw-tool" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M21 7A6.5 6.5 0 0 1 13 15L7 21A2.83 2.83 0 0 1 3 17L9 11A6.5 6.5 0 0 1 17 3L13 7L14 10L17 11Z"/></symbol>
+ <symbol id="rw-upload" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 16V3M7 8L12 3L17 8M4 14V19Q4 21 6 21H18Q20 21 20 19V14"/></symbol>
+ <symbol id="rw-warn" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 8V13M12 16V16.2M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z"/></symbol>
+ <symbol id="rw-window-maximize" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 5H19V19H5Z"/></symbol>
+ <symbol id="rw-window-minimize" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 12H19"/></symbol>
+ <symbol id="rw-window-restore" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 8H16V19H5ZM8 8V5H19V16H16"/></symbol>
+ <!-- @ACTIONS_END@ -->
+</svg>
+<header id="review">
+ <nav aria-label="设计视图"><button data-page="demo" aria-pressed="true">交互预览</button><button data-page="compare">前后对比</button><button data-page="guide">设计规范</button></nav>
+ <div id="tools"><span>仅模拟，不连接代理</span><label><select id="scenario" aria-label="模拟场景"><option value="normal">正常会话</option><option value="busy">正在处理</option><option value="offline">目标离线</option><option value="failed">发送失败</option><option value="unsaved">未能保存</option><option value="same">同名代理</option><option value="empty">空会话</option></select><svg><use href="#rw-chevron-down"/></svg></label>
+ <button class="icon" id="reset-demo" aria-label="重置演示" data-tip="重置演示"><svg><use href="#rw-reset"/></svg></button></div>
+</header>
+<main id="demo" class="stage">
+ <section class="frame" aria-label="Rewire 代理窗口模拟">
+  <div class="caption"><button id="toggle-rail" aria-label="收起侧边栏" aria-expanded="true" data-tip="收起侧边栏"><svg><use href="#rw-collapse-sidebar"/></svg></button><div id="app-menu" role="menubar" aria-label="应用菜单">
+    <button role="menuitem" aria-expanded="false" aria-haspopup="menu" id="menu-session">会话</button>
+    <button role="menuitem" aria-expanded="false" aria-haspopup="menu" id="menu-view">视图</button>
+    <button role="menuitem" aria-expanded="false" aria-haspopup="dialog" id="menu-help">帮助</button>
+    <div id="menu-panel" tabindex="-1" hidden></div>
+   </div><button aria-label="最小化" id="min-win"><svg><use href="#rw-window-minimize"/></svg></button><button aria-label="最大化" id="max-win"><svg><use href="#rw-window-maximize"/></svg></button><button id="close-win" aria-label="关闭到托盘"><svg><use href="#rw-close"/></svg></button></div>
+  <button id="shade" hidden aria-label="返回会话"></button>
+  <aside id="rail" aria-label="代理和会话">
+   <div class="brand"><img src="preview/mark.png" alt=""><img class="wordmark" src="generated/rewire.svg" alt="Rewire"><button id="hide-rail" class="icon" aria-label="收起侧栏"><svg><use href="#rw-close"/></svg></button></div>
+   <div id="groups"></div>
+   <button id="settings"><svg><use href="#rw-settings"/></svg>本机设置</button>
+  </aside>
+  <div id="pane">
+   <div id="heading"><button id="show-rail" class="icon" aria-label="切换会话"><svg><use href="#rw-expand-sidebar"/></svg></button><div id="target"></div></div>
+   <div id="messages" role="log" aria-label="会话消息" tabindex="0"></div>
+   <div id="write"><div id="notice" role="status" hidden></div>
+    <div id="compose" role="group" aria-label="撰写消息"><textarea rows="1" id="draft" autocomplete="off" aria-label="消息" placeholder="输入消息…" aria-keyshortcuts="Enter"></textarea>
+     <div class="composer-tools">
+      <button class="reserved" aria-label="添加附件" aria-disabled="true" tabindex="-1" data-tip="添加附件 · 暂未开放"><svg><use href="#rw-add"/></svg></button>
+      <button id="composer-context" aria-label="开启新上下文" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#rw-context"/></svg><span>开启新上下文</span></button>
+      <button id="profile" aria-haspopup="dialog" aria-expanded="false" data-tip="模型、思考强度和 Fast"></button>
+      <button class="reserved" aria-label="语音输入" aria-disabled="true" tabindex="-1" data-tip="语音输入 · 暂未开放"><svg><use href="#rw-mic"/></svg></button>
+      <button id="send" aria-label="发送" data-tip="发送  Enter"><svg><use href="#rw-send"/></svg></button>
+     </div>
+    </div>
+   </div>
+   <section id="preferences" hidden></section>
+  </div>
+ </section>
+ <button id="wake" hidden><img src="preview/mark.png" alt="">打开 Rewire</button>
+</main>
+<main id="compare" hidden class="sheet">
+ <div class="spread"><div><small>Windows · Rune · 940 × 680</small><h1>同一屏，多看两轮问答</h1></div>
+ <div class="switch"><button id="before" aria-pressed="false">旧版 0.7.1</button><button id="after" aria-pressed="true">紧凑版 0.9.8</button></div></div>
+ <figure><img id="proof" alt="紧凑版 0.9.8 原生窗口" src="preview/proposed.png">
+ <figcaption id="explain">8 轮短问答中完整可见 5 轮。消息区高 500 像素，单行输入框高 84 像素。</figcaption></figure>
+</main>
+<main id="guide" hidden class="sheet">
+ <small>Rewire Design · 0.4 紧凑版</small>
+ <h1>轻量排版，给对话留出空间</h1>
+ <p class="lead">默认采用紧凑布局。正文 14 像素，行高 22 像素，中文能清楚分行。导航 13 像素，行高 20 像素，整行 32 像素均可点。先收掉重复信息，再压缩留白。</p>
+ <h2>信息取舍</h2>
+ <dl>
+ <dt>开启新上下文</dt><dd>在输入框左下角的「＋」右侧。点击后先核对目标会话，确认后保留旧消息，从下一条消息开始使用新上下文。</dd>
+ <dt>标题栏</dt><dd>「会话」可新建本机会话、开启新上下文或切换模型，「视图」切换侧栏或进出本机设置，「帮助」显示发送、换行和关闭菜单的按键。三个入口始终跟随侧栏按钮。</dd>
+  <dt>保留目标</dt><dd>侧栏按代理分组，标题始终显示「代理 / 会话」。只有本机组有新建入口。同名时补充「本机」或短标识，发送仍按会话 ID 和最新绑定。</dd>
+ <dt>合并状态</dt><dd>当前任务在回复位置显示进度，其他会话只在对应行显示运行标记。离线或发送失败时，在输入框上方说明原因。重连不自动补发。</dd>
+ <dt>会话设置</dt><dd>点输入框右下方的模型名，选择模型、思考强度和 Fast。点外部或按 Esc 取消。附件与语音按钮仅供预览。</dd>
+ <dt>按需显示</dt><dd>Enter 发送，Shift + Enter 换行。名称、版本和退出说明放进本机设置。关闭按钮仍可收回托盘。</dd>
+ <dt>侧栏</dt><dd>侧栏原有的新建和设置入口保留，点 × 就能收回托盘。网页的局域网可见范围提醒仍需保留。</dd>
+ </dl>
+ <h2>一套 Token，两个端</h2>
+ <p>基础值定义灰阶和尺寸，语义层说明用途，组件层仅保留必要差异。42C 标识沿用黑白原稿，错误和有风险的操作用图标、按钮样式与明确的文字区分。</p>
+ <div class="brand-sample"><img src="preview/mark.png" alt=""><img class="wordmark" src="generated/rewire.svg" alt="Rewire"><span>Rewire 字标与 i 的圆点使用相同的墨色。</span></div>
+  <div id="palette"></div>
+ <dl id="metrics"></dl>
+ <div class="example"><code>base.wash</code> → <code>color.subtle</code> → <code>chat.user-fill</code><br><code>CSS　var(--rw-chat-user-fill)</code><br><code>Rust　rw::CHAT_USER_FILL</code></div>
+ <h2>实施框架</h2>
+ <dl><dt>公共层</dt><dd>采用 <a href="https://www.designtokens.org/tr/2025.10/format/" target="_blank" rel="noreferrer">DTCG 2025.10</a> 的常用子集。生成工具只在构建时运行。先生成 CSS 变量和 Rust 常量，暂不引入额外 UI 运行时。</dd>
+ <dt>Windows</dt><dd>Windows 代理 0.9.8 已在 Rust + Rune 中接入共享样式。会话行、标题、消息、输入框和设置使用同一套字号与间距。沿用窗口、托盘和后台执行逻辑。</dd>
+ <dt>Web 与主页</dt><dd>后续在 Pharo 镜像中接入同一份生成样式。当前网页聊天与主页保持原样。窄屏把侧栏改成抽屉，执行目标仍在标题里。</dd>
+ <dt>交互与验收</dt><dd>按会话保留草稿。验证同名、并发、断线和重连，在 740 × 535 和 940 × 680 两档窗口检查键盘焦点、中文换行与缩放。</dd></dl>
+ <h2>参考了什么</h2>
+ <p><a href="https://zed.dev/docs/ai/parallel-agents" target="_blank" rel="noreferrer">Zed</a> 把并行会话归到各自的项目下。这里按代理分组，让执行位置更明确。<a href="https://www.librechat.ai/docs/user_guides/getting_started" target="_blank" rel="noreferrer">LibreChat</a> 把提问靠右，回答在正文区展开。<a href="https://www.assistant-ui.com/docs/api-reference/primitives/thread" target="_blank" rel="noreferrer">assistant-ui</a> 把消息视口和输入区分开管理。只借鉴交互和布局。</p>
+ <div class="downloads"><a href="icons.json" download>图标源文件</a><a href="rewire.tokens.json" download>Token 源文件</a><a href="generated/rewire.css" download>CSS</a><a href="generated/rewire.rs" download>Rust</a></div>
+<p class="path" hidden>本机设计包位于 <code>D:\Rewire\Rewire-Design-0.4.zip</code></p>
+</main>
+<div id="tip" hidden role="tooltip"></div>
+<dialog id="picker" aria-label="会话设置">
+ <div id="overview">
+  <button id="show-model"><svg><use href="#rw-model"/></svg>模型<span></span><svg aria-hidden="true"><use href="#rw-chevron-right"/></svg></button>
+  <button id="show-effort"><svg><use href="#rw-effort"/></svg>思考强度<span></span><svg aria-hidden="true"><use href="#rw-chevron-right"/></svg></button>
+  <button id="fast" role="switch" aria-checked="false" aria-label="Fast"><svg><use href="#rw-fast"/></svg>Fast<i></i></button>
+  <div class="pick-actions"><button id="defaults" aria-label="恢复默认" data-tip="恢复默认"><svg><use href="#rw-reset"/></svg></button><button id="dismiss">取消</button><button class="solid" id="save">保存</button></div>
+ </div>
+ <div id="choices" hidden><button id="pick-back"><svg><use href="#rw-chevron-left"/></svg><strong></strong><small></small></button><div id="pick-list"></div></div>
+</dialog>
+<dialog id="leave" aria-labelledby="leave-title"><strong id="leave-title">有未保存的更改</strong><p>离开前保存这次修改？</p>
+<div class="actions"><button id="stay">继续编辑</button><button id="discard">不保存</button><button id="save-leave" class="solid">保存并离开</button></div></dialog>
+<dialog id="file-preview" aria-labelledby="file-title"><strong id="file-title">AGENTS.md</strong><p>这是演示文本。正式客户端会显示完整文档，只有点设置页的「保存」才会写入文件。</p><div class="actions"><button id="cancel-file">返回设置</button><button id="stage-file" class="solid">选用默认版</button></div></dialog>
+<dialog id="context" aria-labelledby="context-heading">
+  <strong id="context-heading">开启新上下文？</strong>
+  <p id="context-name"></p>
+  <p>聊天记录和会话设置都会保留。从下一条消息起，模型不会自动带入此前的对话。</p>
+  <div class="actions"><button id="context-cancel" autofocus>取消</button><button id="context-confirm" class="solid">开启</button></div>
+</dialog>
+<dialog id="create"><div id="newform"><h2>新建本机会话</h2><p id="where"></p><label for="newname">会话名</label><input id="newname" required autocomplete="off"><p id="newerror" role="alert"></p><div class="actions"><button id="cancel" type="button">取消</button><button id="confirm-create" class="solid">打开会话</button></div></div></dialog>
+</body></html>

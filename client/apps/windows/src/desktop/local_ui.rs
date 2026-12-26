@@ -1,0 +1,328 @@
+//! Only the final Save writes local settings. A navigation request is resumed
+//! after the worker reports success, never on validation or I/O failure.
+use super::*;
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Destination {
+    Chat,
+    Session(String),
+    New,
+    Tray,
+    Exit,
+}
+
+impl Desktop {
+    pub(super) fn enter_settings(&mut self) {
+        self.menu = None;
+        self.usage_open = false;
+        if self.settings || self.working {
+            return;
+        }
+        self.editor = None;
+        self.name = TextEdit::new(&self.cfg.name);
+        self.guide.leave();
+        self.show_transcript(false);
+        self.media.suspend();
+        self.settings = true;
+        self.appearance = None;
+        self.error.clear();
+    }
+    pub(super) fn dirty(&self) -> bool {
+        self.settings && (self.name.text != self.cfg.name || self.guide.staged.is_some())
+    }
+    pub(super) fn navigate(&mut self, dest: Destination, tx: &mut Tx) {
+        self.menu = None;
+        if self.settings && self.working {
+            return;
+        }
+        if self.dirty() {
+            self.departure = Some(dest);
+            return;
+        }
+        self.depart(dest, tx);
+    }
+    fn depart(&mut self, dest: Destination, tx: &mut Tx) {
+        let was_settings = self.settings;
+        if was_settings {
+            self.settings = false;
+            self.name = TextEdit::new(&self.cfg.name);
+            self.guide.leave();
+            self.error.clear();
+        }
+        match dest {
+            Destination::Chat => {}
+            Destination::Session(id) => {
+                self.open(&id);
+                if self.media.inserting() {
+                    tx.request_poll();
+                }
+            }
+            Destination::New => session_editor::new_session(self, tx),
+            Destination::Tray => tx.close_window(),
+            Destination::Exit => self.close(),
+        }
+    }
+    pub(super) fn close_request(&mut self) -> rune::CloseResponse {
+        self.menu = None;
+        if self.settings && self.working {
+            return rune::CloseResponse::Defer;
+        }
+        if self.dirty() {
+            if self.departure.is_none() {
+                self.departure = Some(Destination::Tray)
+            }
+            return rune::CloseResponse::Defer;
+        }
+        rune::CloseResponse::Close
+    }
+    fn save(&mut self) {
+        if self.working || !self.dirty() {
+            return;
+        }
+        let mut cfg = self.cfg.clone();
+        cfg.name = self.name.text.trim().to_owned();
+        self.guide.cancel_review();
+        self.guide.notice = None;
+        if let Err(e) = cfg.validate() {
+            self.departure = None;
+            self.guide.notice = Some((e.to_string(), true));
+            return;
+        }
+        self.working = true;
+        self.ctl
+            .request(Action::Save(cfg, self.guide.staged.clone()));
+    }
+    pub(super) fn saved(&mut self, cfg: Config, error: Option<String>) {
+        let renamed = cfg.name != self.cfg.name;
+        self.cfg = cfg;
+        self.working = false;
+        if let Some(err) = error {
+            self.departure = None;
+            self.guide.notice = Some((err, true));
+            return;
+        }
+        self.name = TextEdit::new(&self.cfg.name);
+        self.guide.staged = None;
+        self.guide.notice = Some((
+            (if renamed {
+                "已保存，当前任务结束后重新连接。"
+            } else {
+                "已保存"
+            })
+            .into(),
+            false,
+        ));
+    }
+    pub(super) fn finish_departure(&mut self, tx: &mut Tx) {
+        if let Some(dest) = self.departure.take() {
+            self.depart(dest, tx)
+        }
+    }
+}
+
+fn action(s: &Desktop, key: &'static str, title: &'static str) -> El {
+    if !s.working && s.dirty() {
+        return button(key, title, true, |s, _| s.save());
+    }
+    row()
+        .role("button")
+        .key(key)
+        .aria_disabled(true)
+        .label(title)
+        .center()
+        .h(CONTROL_NORMAL)
+        .px(SPACE_MD)
+        .radius(RADIUS_ROW)
+        .fill(c(COLOR_HOVER))
+        .child(label(
+            if s.working { "保存中…" } else { title },
+            TYPE_UI,
+            WEIGHT_CONTROL,
+            QUIET,
+        ))
+}
+
+pub(super) fn prompt(s: &Desktop) -> El {
+    let mut buttons = row().w_full().items_center().gap(SPACE_SM);
+    if !s.working {
+        buttons = buttons
+            .child(button("stay", "继续编辑", false, |s, _| {
+                s.departure = None
+            }))
+            .child(space())
+            .child(button("discard", "不保存", false, |s, tx| {
+                s.finish_departure(tx)
+            }));
+    } else {
+        buttons = buttons.child(space())
+    }
+    let note = if s.guide.staged.is_some() {
+        "离开前保存本机设置和选定的 AGENTS.md 改动？"
+    } else {
+        "离开前保存对代理名的修改？"
+    };
+    col()
+        .key("leave-dialog")
+        .role("alertdialog")
+        .label("有未保存的更改")
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .center()
+        .fill(Color::BLACK.alpha(0.13))
+        .modal(false, |s: &mut Desktop| {
+            if !s.working {
+                s.departure = None
+            }
+        })
+        .child(
+            col()
+                .w(344.)
+                .padding(SPACE_LG)
+                .gap(SPACE_MD)
+                .fill(c(WHITE))
+                .radius(RADIUS_SOFT)
+                .shadow(4., 24., Color::BLACK.alpha(0.14))
+                .child(label("有未保存的更改", TYPE_TITLE, WEIGHT_TITLE, INK))
+                .child(label(note, TYPE_UI, WEIGHT_UI, SUB).wrap().w_full())
+                .child(buttons.child(action(s, "save-leave", "保存并离开"))),
+        )
+}
+
+pub(super) fn settings(s: &Desktop) -> El {
+    if let Some(review) = guide_ui::review(s) {
+        return review;
+    }
+    let field = if s.working {
+        label(&s.name.text, TYPE_BODY, WEIGHT_BODY, SUB).max_lines(1)
+    } else {
+        text_input(&s.name, font(TYPE_BODY, WEIGHT_BODY))
+            .selection_color(c(COLOR_SELECTION))
+            .caret_color(c(INK))
+            .key("agent-name")
+            .label("代理名")
+            .color(c(INK))
+            .single_line()
+            .w_full()
+            .placeholder("输入代理名", c(QUIET))
+            .on_edit(|s: &mut Desktop| {
+                s.guide.notice = None;
+                &mut s.name
+            })
+    };
+    let identity = row()
+        .w_full()
+        .items_center()
+        .gap(SPACE_LG)
+        .child(label("代理名", TYPE_BODY, WEIGHT_GROUP, INK))
+        .child(space())
+        .child(
+            row()
+                .h(CONTROL_NORMAL)
+                .w(236.)
+                .items_center()
+                .px(SPACE_MD)
+                .radius(RADIUS_FIELD)
+                .border(CONTROL_STROKE, c(COLOR_OUTLINE))
+                .help("修改名称后，代理会在当前任务结束后重新连接")
+                .child(field),
+        );
+    let mut form = col()
+        .key("options")
+        .w_full()
+        .px(CHAT_GUTTER)
+        .py(SPACE_MD)
+        .gap(SPACE_LG)
+        .child(identity)
+        .child(line())
+        .child(guide_ui::section(s))
+        .child(line())
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(SPACE_MD)
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(SPACE_XS)
+                        .child(label("后台运行", TYPE_BODY, WEIGHT_GROUP, INK))
+                        .child(
+                            label(
+                                "关闭窗口会收回托盘，退出代理会中断任务。",
+                                TYPE_UI,
+                                WEIGHT_UI,
+                                SUB,
+                            )
+                            .wrap()
+                            .w_full(),
+                        ),
+                )
+                .child(button("exit", "退出代理", false, |s, tx| {
+                    s.navigate(Destination::Exit, tx)
+                })),
+        );
+    if let Some((msg, true)) = &s.guide.notice {
+        form = form.child(label(msg, TYPE_UI, WEIGHT_UI, DANGER).wrap().w_full())
+    }
+    let mut footer = row()
+        .w_full()
+        .gap(SPACE_SM)
+        .items_center()
+        .child(label(
+            format!("Rewire v{VERSION}"),
+            TYPE_NOTE,
+            WEIGHT_NOTE,
+            QUIET,
+        ))
+        .child(space());
+    if s.dirty() {
+        footer = footer.child(label("未保存", TYPE_NOTE, WEIGHT_CONTROL, COLOR_ACTIVE));
+    } else if let Some((msg, false)) = &s.guide.notice {
+        footer = footer.child(
+            label(msg, TYPE_NOTE, WEIGHT_NOTE, COLOR_ACTIVE)
+                .min_w(0.)
+                .max_lines(1)
+                .shrink()
+                .help_when_truncated(msg),
+        );
+    }
+    footer = footer
+        .child(button("back", "返回会话", false, |s, tx| {
+            s.navigate(Destination::Chat, tx)
+        }))
+        .child(action(s, "save", "保存"));
+    col()
+        .key("local-settings")
+        .w_full()
+        .min_h(0.)
+        .grow(1.)
+        .items_center()
+        .child(
+            col()
+                .w_full()
+                .max_w(CHAT_COLUMN)
+                .min_h(0.)
+                .grow(1.)
+                .child(
+                    col()
+                        .key("settings-scroll")
+                        .w_full()
+                        .grow(1.)
+                        .min_h(0.)
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(form),
+                )
+                .child(
+                    col()
+                        .key("settings-footer")
+                        .w_full()
+                        .px(CHAT_GUTTER)
+                        .pb(SPACE_LG)
+                        .gap(SPACE_MD)
+                        .child(line())
+                        .child(footer),
+                ),
+        )
+}
