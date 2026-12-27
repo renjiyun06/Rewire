@@ -76,6 +76,10 @@ fn cancel(s: &mut Desktop) {
 fn busy(s: &Desktop) -> bool {
     s.pending || s.control.as_ref().is_none_or(|c| c.busy)
 }
+// Only shorten labels. Configuration and model selection keep the full ID.
+fn pi_label(id: &str) -> &str {
+    id.strip_prefix("openrouter/").unwrap_or(id)
+}
 fn publisher(id: &str) -> &str {
     id.split_once('/').map_or("其他", |(p, _)| p)
 }
@@ -127,7 +131,7 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
     let effort = title(&cur.effort);
     let expanded = s.editor.is_some();
     let info = if pi {
-        format!("Pi · OpenRouter，{}，思考强度 {effort}", cur.model)
+        format!("Pi，模型 {}，思考强度 {effort}", pi_label(&cur.model))
     } else {
         format!(
             "Codex，模型 {model}，思考强度 {effort}，Fast {}",
@@ -155,13 +159,13 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
         chip = chip.help(info).help_side(rune::Side::Bottom);
     }
     let short = model.strip_prefix("GPT-").unwrap_or(&model);
-    let shown = if compact {
+    let shown = if compact && !pi {
         short.split_whitespace().next().unwrap_or(short)
     } else {
         short
     };
     // Shorten the model first, then the effort if both are unusually long.
-    // Fast and the menu arrow remain visible at the minimum window width.
+    // Keep the menu arrow and, for Codex, Fast visible even in compact mode.
     let model_group = row()
         .items_center()
         .min_w(0.)
@@ -183,37 +187,29 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
                 .shrink()
                 .max_lines(1),
         );
-    chip.child(model_group)
-        .child(
+    chip = chip.child(model_group);
+    let mut tail = row().items_center().gap(SPACE_XS);
+    if !pi {
+        chip = chip.child(
             el().key("status-divider")
                 .size(CONTROL_STROKE, 12.)
                 .fill(c(COLOR_OUTLINE)),
-        )
-        .child(
-            row()
-                .items_center()
-                .gap(SPACE_XS)
-                .child(
-                    label(
-                        if pi {
-                            "OpenRouter"
-                        } else if cur.fast {
-                            "Fast 开"
-                        } else {
-                            "Fast 关"
-                        },
-                        TYPE_UI,
-                        if cur.fast { WEIGHT_SELECTED } else { WEIGHT_UI },
-                        if cur.fast { INK } else { SUB },
-                    )
-                    .key("status-fast")
-                    .max_lines(1),
-                )
-                .child(
-                    icon(if expanded { &CHEVRON_UP } else { &CHEVRON_DOWN }, 14.).color(c(QUIET)),
-                ),
-        )
-        .on_press(open)
+        );
+        tail = tail.child(
+            label(
+                if cur.fast { "Fast 开" } else { "Fast 关" },
+                TYPE_UI,
+                if cur.fast { WEIGHT_SELECTED } else { WEIGHT_UI },
+                if cur.fast { INK } else { SUB },
+            )
+            .key("status-fast")
+            .max_lines(1),
+        );
+    }
+    chip.child(
+        tail.child(icon(if expanded { &CHEVRON_UP } else { &CHEVRON_DOWN }, 14.).color(c(QUIET))),
+    )
+    .on_press(open)
 }
 
 fn choice(
@@ -395,12 +391,12 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
         .border(CONTROL_STROKE, c(LINE))
         .fill(c(WHITE))
         .shadow(4., 18., Color::BLACK.alpha(0.13));
-    // Reuse a single floating surface. A selection returns to the three rows,
+    // Reuse a single floating surface. A selection returns to the overview,
     // with the draft still scoped to this exact session and registration.
     if e.page != Page::Overview {
         let (id, heading) = match e.page {
             Page::Executors => ("executors", "执行器"),
-            Page::Publishers => ("publishers", "OpenRouter · 厂商"),
+            Page::Publishers => ("publishers", "厂商"),
             Page::Models => ("models", "模型"),
             _ => ("efforts", "思考强度"),
         };
@@ -455,7 +451,11 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
                 let vendor = v.to_string();
                 list = list.child(choice(
                     format!("publisher-{v}"),
-                    title(v),
+                    if *v == "openrouter" {
+                        "路由".into()
+                    } else {
+                        title(v)
+                    },
                     !draft.model.is_empty() && publisher(&draft.model) == *v,
                     move |s, _| {
                         if !s.working
@@ -622,9 +622,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
         Some("连接或设置已变化，请重新加载。")
     } else if switching && busy(s) {
         Some("会话空闲后可切换执行器。")
-    } else if switching {
-        Some("切换将开启全新上下文，保留聊天记录。")
-    } else if !valid {
+    } else if !valid && !draft.model.is_empty() {
         Some("当前配置不可用，请重新选择。")
     } else {
         None
@@ -641,7 +639,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             })
         .child(row_link(
             "choose-executor",
-            &MODEL,
+            &EXECUTOR,
             "执行器",
             draft.executor.name().into(),
             Page::Executors,
@@ -654,7 +652,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             if draft.model.is_empty() {
                 "请选择模型".into()
             } else if pi {
-                draft.model.clone()
+                pi_label(&draft.model).to_owned()
             } else {
                 title(&draft.model)
             },

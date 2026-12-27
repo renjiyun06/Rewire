@@ -152,6 +152,43 @@ fn context_dropdown_reports_counts_and_closes_without_sending() {
 }
 
 #[test]
+fn pi_header_and_executor_switch_keep_labels_short() {
+    use super::activity_tests::rect;
+    use crate::execution::{Executor, Model};
+    let mut s = status_fixture("", false, false);
+    let profile = s.profile.as_mut().unwrap();
+    let model = Model {
+        executor: Executor::Pi,
+        id: "openrouter/auto".into(),
+        efforts: vec!["high".into()],
+        fast: false,
+    };
+    profile.current.select(&model);
+    profile.options.push(model);
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+    settle(&mut rt);
+    assert!(rect(&rt, "status-divider").is_none() && rect(&rt, "status-fast").is_none());
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("status-model") && e.text.as_deref() == Some("Pi · auto")
+    }));
+    press(&mut rt, "session-options");
+    assert!(rt.elements().iter().all(|e| {
+        !e.text
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains("openrouter")
+    }));
+    press(&mut rt, "restore-options");
+    assert!(rect(&rt, "save-options").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| { !e.text.as_deref().unwrap_or_default().contains("切换将开启") })
+    );
+}
+
+#[test]
 fn single_header_keeps_identity_meter_fast_and_action_under_resize() {
     use super::activity_tests::rect;
     for (state, paused, waiting) in [

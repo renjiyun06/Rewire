@@ -271,8 +271,8 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
 @container status (width < 512px){
   .session-strip{gap:var(--xs)}
   #model,#usage{padding-inline:var(--xs)}
-  #model #model-title{max-width:70px;font-size:0}
-  #model-title::before{content:attr(data-short);font-size:var(--ui)}
+  #model #model-title[data-short]{max-width:70px;font-size:0}
+  #model-title[data-short]::before{content:attr(data-short);font-size:var(--ui)}
   #model #effort{max-width:46px}
   #model i{margin-inline:1px}
   #toggle-pause{padding-inline:var(--sm)}
@@ -281,7 +281,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
   .meter-label{display:none}
 }
 @container status (width < 408px){
-  .session-strip,.session-strip button,#presence,#model-title::before{font-size:var(--note)}
+  .session-strip,.session-strip button,#presence,#model-title[data-short]::before{font-size:var(--note)}
   #usage .arrow{display:none}
   #model,#usage{padding-inline:2px;gap:3px}
   #presence{gap:var(--xs)}

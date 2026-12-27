@@ -470,7 +470,8 @@ const model=el("model"),usage=el("usage"),modelPanel=el("model-panel"),usagePane
 const menuModel=el("menu-model");
 let editor=null;
 const executorOf=setting=>setting.executor||"codex";
-const executorName=value=>value==="pi"?"Pi · OpenRouter":"Codex";
+const executorName=value=>value==="pi"?"Pi":"Codex";
+const piLabel=id=>id.replace(/^openrouter\//,"");
 function pretty(name){
   if(name==="xhigh")return "XHigh";
   if(name.startsWith("gpt-")){
@@ -514,12 +515,15 @@ function syncPanels(){
   if(p){
     const cur=p.current,pi=executorOf(cur)==="pi",name=pi?"Pi · "+cur.model.split("/").at(-1):pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
     const short=name.replace(/^GPT-/,"");
-    el("model-title").textContent=short;
-    el("model-title").dataset.short=short.split(" ")[0];
+    const title=el("model-title");
+    title.textContent=short;
+    if(pi)delete title.dataset.short;
+    else title.dataset.short=short.split(" ")[0];
     el("effort").textContent=effort;
-    el("fast").textContent=pi?"OpenRouter":"Fast "+fast;
+    el("fast-divider").hidden=el("fast").hidden=pi;
+    el("fast").textContent=pi?"":"Fast "+fast;
     model.classList.toggle("accelerated",cur.fast);
-    model.dataset.tip=pi?"Pi · OpenRouter，"+cur.model+"，思考强度 "+effort:"Codex，模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
+    model.dataset.tip=pi?"Pi，模型 "+piLabel(cur.model)+"，思考强度 "+effort:"Codex，模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
     model.setAttribute("aria-label","会话设置，"+model.dataset.tip);
     model.disabled=!!posting;
   }
@@ -551,7 +555,7 @@ function drawModel(focus){
   function go(page,key){editor.page=page;drawModel(key)}
   if(page!=="overview"){
     const models=page==="models",executors=page==="executors";
-    const caption=executors?"执行器":models?(pi?"OpenRouter 模型":"模型"):"思考强度";
+    const caption=executors?"执行器":models?"模型":"思考强度";
     const back=panelButton("back-options",caption,()=>go("overview",page));
     back.prepend(actionIcon("chevron-left"));body.append(back);
     const items=label("div","","option-list");
@@ -559,8 +563,9 @@ function drawModel(focus){
     const render=query=>{
       const nodes=[];
       choices.forEach((choice,i)=>{
+        const title=executors?executorName(choice):pi&&models?piLabel(choice):pretty(choice);
         if(query&&!choice.toLowerCase().includes(query))return;
-        const button=panelButton("option-"+i,executors?executorName(choice):pi&&models?choice:pretty(choice),()=>{
+        const button=panelButton("option-"+i,title,()=>{
           if(executors&&choice!==kind){
             if(editor.busy)return;
             editor.draft=choice===executorOf(p.current)?{...p.current}:
@@ -592,11 +597,12 @@ function drawModel(focus){
     }
     render("");body.append(items);
   }else{
-    const rows=[["executors","执行器",executorName(kind)],["models","模型",d.model?(pi?d.model:pretty(d.model)):"请选择模型"],
-      ["efforts","思考强度",selected?pretty(d.effort):"—"]];
-    for(const [key,caption,value] of rows){
+    const rows=[["executors","executor","执行器",executorName(kind)],
+      ["models","model","模型",d.model?(pi?piLabel(d.model):pretty(d.model)):"请选择模型"],
+      ["efforts","effort","思考强度",selected?pretty(d.effort):"—"]];
+    for(const [key,glyph,caption,value] of rows){
       const button=panelButton(key,caption,()=>go(key,"back-options"));
-      button.prepend(actionIcon(key==="efforts"?"effort":"model"));
+      button.prepend(actionIcon(glyph));
       button.append(label("span",value),actionIcon("chevron-right","next"));
       button.title=value;
       button.disabled=!editable||(key==="efforts"&&!selected)||(key==="executors"&&(editor.busy||!p.options.some(o=>executorOf(o)!==kind)));
@@ -612,7 +618,7 @@ function drawModel(focus){
     }
     const note=!target.group.ready?"代理离线，暂时无法修改":!canWrite?"此设备仅可查看模型设置":
       !p.options.length?"当前电脑未提供可选模型，请检查代理版本或连接。":editor.busy?"空闲后可切换执行器，模型设置下次调用生效":
-      switching?"切换将开启全新上下文，保留聊天记录。":!valid?"当前配置不可用，请重新选择。":"";
+      !valid&&d.model?"当前配置不可用，请重新选择。":"";
     if(note)body.append(label("p",note,"option-note"));
     const actions=label("div","","panel-actions");
     if(editable){

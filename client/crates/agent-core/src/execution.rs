@@ -18,7 +18,7 @@ impl Executor {
     pub fn name(self) -> &'static str {
         match self {
             Self::Codex => "Codex",
-            Self::Pi => "Pi · OpenRouter",
+            Self::Pi => "Pi",
         }
     }
 }

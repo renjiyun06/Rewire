@@ -30,6 +30,7 @@ RwHomePage class >> chatLayout [
   <symbol id="rw-download" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 3V15M7 10L12 15L17 10M4 14V19Q4 21 6 21H18Q20 21 20 19V14"/></symbol>
   <symbol id="rw-edit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 20L5 15L16 4Q18 2 20 4T20 8L9 19ZM14 6L18 10"/></symbol>
   <symbol id="rw-effort" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 18V15M11 18V10M17 18V5"/></symbol>
+  <symbol id="rw-executor" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 4H19Q22 4 22 7V17Q22 20 19 20H5Q2 20 2 17V7Q2 4 5 4ZM6.5 9L9.5 12L6.5 15M12.5 15H17.5"/></symbol>
   <symbol id="rw-expand-sidebar" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4H18Q22 4 22 8V16Q22 20 18 20H6Q2 20 2 16V8Q2 4 6 4ZM7 4V20"/></symbol>
   <symbol id="rw-fast" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M13.5 2L4 14H11L10 22L20 9.8H13L13.5 2Z"/></symbol>
   <symbol id="rw-file" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 3H14L19 8V21H6ZM14 3V8H19M9 12H16M9 16H14"/></symbol>
@@ -255,7 +256,7 @@ RwHomePage class >> chatLayout [
         <div class="session-strip">
           <span id="presence" role="status"></span>
           <button id="model" type="button" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="model-panel">
-            <span id="model-title"></span><span id="effort"></span><i aria-hidden="true"></i>
+            <span id="model-title"></span><span id="effort"></span><i id="fast-divider" aria-hidden="true"></i>
             <span id="fast"></span>
             <svg class="arrow" aria-hidden="true"><use href="#rw-chevron-down"/></svg>
           </button>
@@ -898,7 +899,8 @@ const model=el("model"),usage=el("usage"),modelPanel=el("model-panel"),usagePane
 const menuModel=el("menu-model");
 let editor=null;
 const executorOf=setting=>setting.executor||"codex";
-const executorName=value=>value==="pi"?"Pi · OpenRouter":"Codex";
+const executorName=value=>value==="pi"?"Pi":"Codex";
+const piLabel=id=>id.replace(/^openrouter\//,"");
 function pretty(name){
   if(name==="xhigh")return "XHigh";
   if(name.startsWith("gpt-")){
@@ -942,12 +944,15 @@ function syncPanels(){
   if(p){
     const cur=p.current,pi=executorOf(cur)==="pi",name=pi?"Pi · "+cur.model.split("/").at(-1):pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
     const short=name.replace(/^GPT-/,"");
-    el("model-title").textContent=short;
-    el("model-title").dataset.short=short.split(" ")[0];
+    const title=el("model-title");
+    title.textContent=short;
+    if(pi)delete title.dataset.short;
+    else title.dataset.short=short.split(" ")[0];
     el("effort").textContent=effort;
-    el("fast").textContent=pi?"OpenRouter":"Fast "+fast;
+    el("fast-divider").hidden=el("fast").hidden=pi;
+    el("fast").textContent=pi?"":"Fast "+fast;
     model.classList.toggle("accelerated",cur.fast);
-    model.dataset.tip=pi?"Pi · OpenRouter，"+cur.model+"，思考强度 "+effort:"Codex，模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
+    model.dataset.tip=pi?"Pi，模型 "+piLabel(cur.model)+"，思考强度 "+effort:"Codex，模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
     model.setAttribute("aria-label","会话设置，"+model.dataset.tip);
     model.disabled=!!posting;
   }
@@ -979,7 +984,7 @@ function drawModel(focus){
   function go(page,key){editor.page=page;drawModel(key)}
   if(page!=="overview"){
     const models=page==="models",executors=page==="executors";
-    const caption=executors?"执行器":models?(pi?"OpenRouter 模型":"模型"):"思考强度";
+    const caption=executors?"执行器":models?"模型":"思考强度";
     const back=panelButton("back-options",caption,()=>go("overview",page));
     back.prepend(actionIcon("chevron-left"));body.append(back);
     const items=label("div","","option-list");
@@ -987,8 +992,9 @@ function drawModel(focus){
     const render=query=>{
       const nodes=[];
       choices.forEach((choice,i)=>{
+        const title=executors?executorName(choice):pi&&models?piLabel(choice):pretty(choice);
         if(query&&!choice.toLowerCase().includes(query))return;
-        const button=panelButton("option-"+i,executors?executorName(choice):pi&&models?choice:pretty(choice),()=>{
+        const button=panelButton("option-"+i,title,()=>{
           if(executors&&choice!==kind){
             if(editor.busy)return;
             editor.draft=choice===executorOf(p.current)?{...p.current}:
@@ -1020,11 +1026,12 @@ function drawModel(focus){
     }
     render("");body.append(items);
   }else{
-    const rows=[["executors","执行器",executorName(kind)],["models","模型",d.model?(pi?d.model:pretty(d.model)):"请选择模型"],
-      ["efforts","思考强度",selected?pretty(d.effort):"—"]];
-    for(const [key,caption,value] of rows){
+    const rows=[["executors","executor","执行器",executorName(kind)],
+      ["models","model","模型",d.model?(pi?piLabel(d.model):pretty(d.model)):"请选择模型"],
+      ["efforts","effort","思考强度",selected?pretty(d.effort):"—"]];
+    for(const [key,glyph,caption,value] of rows){
       const button=panelButton(key,caption,()=>go(key,"back-options"));
-      button.prepend(actionIcon(key==="efforts"?"effort":"model"));
+      button.prepend(actionIcon(glyph));
       button.append(label("span",value),actionIcon("chevron-right","next"));
       button.title=value;
       button.disabled=!editable||(key==="efforts"&&!selected)||(key==="executors"&&(editor.busy||!p.options.some(o=>executorOf(o)!==kind)));
@@ -1040,7 +1047,7 @@ function drawModel(focus){
     }
     const note=!target.group.ready?"代理离线，暂时无法修改":!canWrite?"此设备仅可查看模型设置":
       !p.options.length?"当前电脑未提供可选模型，请检查代理版本或连接。":editor.busy?"空闲后可切换执行器，模型设置下次调用生效":
-      switching?"切换将开启全新上下文，保留聊天记录。":!valid?"当前配置不可用，请重新选择。":"";
+      !valid&&d.model?"当前配置不可用，请重新选择。":"";
     if(note)body.append(label("p",note,"option-note"));
     const actions=label("div","","panel-actions");
     if(editable){
@@ -3311,8 +3318,8 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
 @container status (width < 512px){
   .session-strip{gap:var(--xs)}
   #model,#usage{padding-inline:var(--xs)}
-  #model #model-title{max-width:70px;font-size:0}
-  #model-title::before{content:attr(data-short);font-size:var(--ui)}
+  #model #model-title[data-short]{max-width:70px;font-size:0}
+  #model-title[data-short]::before{content:attr(data-short);font-size:var(--ui)}
   #model #effort{max-width:46px}
   #model i{margin-inline:1px}
   #toggle-pause{padding-inline:var(--sm)}
@@ -3321,7 +3328,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
   .meter-label{display:none}
 }
 @container status (width < 408px){
-  .session-strip,.session-strip button,#presence,#model-title::before{font-size:var(--note)}
+  .session-strip,.session-strip button,#presence,#model-title[data-short]::before{font-size:var(--note)}
   #usage .arrow{display:none}
   #model,#usage{padding-inline:2px;gap:3px}
   #presence{gap:var(--xs)}

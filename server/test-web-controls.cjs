@@ -79,7 +79,7 @@ const fixture=async narrow=>{
     $("question").value="留在会话一";$("question").dispatchEvent(new w.Event("input"));
     click("usage");assert.equal($("new-context").disabled,true);
     click("model");assert.equal($("usage-panel").hidden,true);assert.equal($("switch-fast").disabled,true);
-    checkGlyph("#models","model");checkGlyph("#efforts","effort");
+    checkGlyph("#executors","executor");checkGlyph("#models","model");checkGlyph("#efforts","effort");
     checkGlyph("#switch-fast","fast");checkGlyph("#reset-options","reset");
     checkGlyph("#"+statusId,"spinner");checkGlyph("#send","send");
     checkGlyph("#appearance-upload","upload");checkGlyph("#picker-close","close");
@@ -143,17 +143,26 @@ const fixture=async narrow=>{
     assert.equal(post.length,5);assert.deepEqual(errors,[]);
     click("cancel-options");writable=true;
     execution.options.push({executor:"pi",id:"vendor/alpha",efforts:["off","high"],fast:false},
-      {executor:"pi",id:"vendor/beta",efforts:["off"],fast:false});
-    await refresh();click("model");click("executors");click("option-1");
+      {executor:"pi",id:"openrouter/auto-beta",efforts:["off"],fast:false});
+    await refresh();click("model");click("executors");
+    assert.equal($("option-1").textContent,"Pi");click("option-1");
+    assert.equal($("back-options").textContent,"模型");
+    assert.equal($("option-1").textContent,"auto-beta");
     const search=$("model-search");search.value="BETA";search.dispatchEvent(new w.Event("input"));
     assert.equal($("option-0"),null);click("option-1");
+    assert.equal($("executors").title,"Pi");assert.equal($("models").title,"auto-beta");
+    assert.equal(d.querySelector(".option-note"),null);
     assert.equal($("switch-fast"),null);assert.equal($("save-options").textContent,"切换");
     click("save-options");await tick();
-    assert.deepEqual(post.at(-1).settings,{executor:"pi",model:"vendor/beta",effort:"off",fast:false});
+    assert.deepEqual(post.at(-1).settings,{executor:"pi",model:"openrouter/auto-beta",effort:"off",fast:false});
+    assert.equal($("model-title").textContent,"Pi · auto-beta");
+    assert.doesNotMatch($("model").dataset.tip,/openrouter/i);
+    assert.ok($("fast").hidden&&$("fast-divider").hidden);
     assert.equal(input.value,"留在会话一");
     control.busy=true;await refresh();click("model");
     assert.equal($("executors").disabled,true);assert.equal($("reset-options").disabled,true);
     control.busy=false;await refresh();click("reset-options");click("save-options");await tick();
+    assert.ok(!$("fast").hidden&&!$("fast-divider").hidden);assert.equal($("fast").textContent,"Fast 关");
     assert.equal(epoch,2);assert.deepEqual(post.at(-1).settings,current);assert.deepEqual(errors,[]);
   }finally{w.close()}
 };
