@@ -5,7 +5,7 @@ exclude = ["out"]
 default-members = ["apps/windows"]
 
 [workspace.package]
-version = "0.24.2"
+version = "0.24.3"
 edition = "2024"
 publish = false
 

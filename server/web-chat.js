@@ -472,6 +472,7 @@ let editor=null;
 const executorOf=setting=>setting.executor||"codex";
 const executorName=value=>value==="pi"?"Pi":"Codex";
 const piLabel=id=>id.replace(/^openrouter\//,"");
+const piModelName=id=>id.split("/").at(-1);
 function pretty(name){
   if(name==="xhigh")return "XHigh";
   if(name.startsWith("gpt-")){
@@ -513,8 +514,8 @@ function syncPanels(){
   el("used-count").textContent=u?u.used.toLocaleString("en-US"):"—";
   el("window-count").textContent=u?u.window.toLocaleString("en-US"):"—";
   if(p){
-    const cur=p.current,pi=executorOf(cur)==="pi",name=pi?"Pi · "+cur.model.split("/").at(-1):pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
-    const short=name.replace(/^GPT-/,"");
+    const cur=p.current,pi=executorOf(cur)==="pi",name=pi?piModelName(cur.model):pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
+    const short=pi?name:name.replace(/^GPT-/,"");
     const title=el("model-title");
     title.textContent=short;
     if(pi)delete title.dataset.short;

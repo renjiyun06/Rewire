@@ -80,6 +80,9 @@ fn busy(s: &Desktop) -> bool {
 fn pi_label(id: &str) -> &str {
     id.strip_prefix("openrouter/").unwrap_or(id)
 }
+fn pi_model_name(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or(id)
+}
 fn publisher(id: &str) -> &str {
     id.split_once('/').map_or("其他", |(p, _)| p)
 }
@@ -121,10 +124,7 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
     let cur = &p.current;
     let pi = cur.executor == Executor::Pi;
     let model = if pi {
-        format!(
-            "Pi · {}",
-            cur.model.rsplit('/').next().unwrap_or(&cur.model)
-        )
+        pi_model_name(&cur.model).to_owned()
     } else {
         title(&cur.model)
     };
@@ -158,7 +158,11 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
     if !expanded {
         chip = chip.help(info).help_side(rune::Side::Bottom);
     }
-    let short = model.strip_prefix("GPT-").unwrap_or(&model);
+    let short = if pi {
+        model.as_str()
+    } else {
+        model.strip_prefix("GPT-").unwrap_or(&model)
+    };
     let shown = if compact && !pi {
         short.split_whitespace().next().unwrap_or(short)
     } else {
@@ -477,7 +481,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
                 list = list.child(choice(
                     format!("model-{}", m.id),
                     if pi {
-                        m.id.rsplit('/').next().unwrap_or(&m.id).into()
+                        pi_model_name(&m.id).into()
                     } else {
                         title(&m.id)
                     },

@@ -156,7 +156,13 @@ const fixture=async narrow=>{
     assert.equal($("switch-fast"),null);assert.equal($("save-options").textContent,"切换");
     click("save-options");await tick();
     assert.deepEqual(post.at(-1).settings,{executor:"pi",model:"openrouter/auto-beta",effort:"off",fast:false});
-    assert.equal($("model-title").textContent,"Pi · auto-beta");
+    assert.equal($("model-title").textContent,"auto-beta");
+    assert.equal($("effort").textContent,"Off");
+    if(narrow){
+      assert.equal($("phone-model-name").textContent,"auto-beta");
+      assert.equal($("phone-effort").textContent,"Off");
+    }
+    assert.match($("model").dataset.tip,/^Pi，模型 /);
     assert.doesNotMatch($("model").dataset.tip,/openrouter/i);
     assert.ok($("fast").hidden&&$("fast-divider").hidden);
     assert.equal(input.value,"留在会话一");

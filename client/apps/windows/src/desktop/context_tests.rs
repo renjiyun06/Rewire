@@ -169,7 +169,10 @@ fn pi_header_and_executor_switch_keep_labels_short() {
     settle(&mut rt);
     assert!(rect(&rt, "status-divider").is_none() && rect(&rt, "status-fast").is_none());
     assert!(rt.elements().iter().any(|e| {
-        e.key.as_deref() == Some("status-model") && e.text.as_deref() == Some("Pi · auto")
+        e.key.as_deref() == Some("status-model") && e.text.as_deref() == Some("auto")
+    }));
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("status-effort") && e.text.as_deref() == Some("High")
     }));
     press(&mut rt, "session-options");
     assert!(rt.elements().iter().all(|e| {
