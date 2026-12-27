@@ -3,9 +3,31 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// A missing discriminator is the original Codex wire format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Executor {
+    #[default]
+    Codex,
+    Pi,
+}
+impl Executor {
+    fn codex(&self) -> bool {
+        *self == Self::Codex
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Pi => "Pi · OpenRouter",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default, skip_serializing_if = "Executor::codex")]
+    pub executor: Executor,
     pub model: String,
     pub effort: String,
     pub fast: bool,
@@ -13,6 +35,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            executor: Executor::Codex,
             model: "gpt-6.3-astra".into(),
             effort: "high".into(),
             fast: false,
@@ -21,6 +44,8 @@ impl Default for Settings {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(default, skip_serializing_if = "Executor::codex")]
+    pub executor: Executor,
     pub id: String,
     pub efforts: Vec<String>,
     pub fast: bool,
@@ -65,10 +90,18 @@ impl Model {
             || raw["additionalSpeedTiers"]
                 .as_array()
                 .is_some_and(|tiers| tiers.iter().any(|t| t == "fast"));
-        Some(Self { id, efforts, fast })
+        Some(Self {
+            executor: Executor::Codex,
+            id,
+            efforts,
+            fast,
+        })
     }
     pub fn permits(&self, s: &Settings) -> bool {
-        self.id == s.model && self.efforts.contains(&s.effort) && (!s.fast || self.fast)
+        self.executor == s.executor
+            && self.id == s.model
+            && self.efforts.contains(&s.effort)
+            && (!s.fast || self.fast)
     }
 }
 impl Settings {
@@ -76,6 +109,7 @@ impl Settings {
         if self.fast { "priority" } else { "default" }
     }
     pub fn select(&mut self, model: &Model) {
+        self.executor = model.executor;
         self.model.clone_from(&model.id);
         if !model.efforts.contains(&self.effort) {
             self.effort = model

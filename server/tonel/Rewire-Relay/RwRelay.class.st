@@ -195,7 +195,7 @@ RwRelay >> browse: data record: caller [
     (page at: 'view' ifAbsent: [ nil ]) ifNotNil: [ :view |
         (self activityJobFor: (view at: 'id') viewer: caller) ifNotNil: [ :job |
             view at: 'activityStream' put: (job at: #activityStream) ] ].
-    (caller includesKey: #models) ifTrue: [^ self withExecution: page].
+    (caller includesKey: #models) ifTrue: [^ self withExecution: page viewer: caller].
     ^ page
 ]
 
@@ -293,7 +293,9 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
         configure ifTrue: [
             (packet at: 'binding') = (view at: 'binding') ifFalse: [ ^ self reject: 'reconnected' ].
             issue := session executionSettings: (packet at: 'settings') ifVersion: (packet at: 'serial').
-            issue ifNotNil: [ ^ self reject: issue ] ].
+            issue ifNotNil: [ ^ self reject: issue ].
+            "Rebuild the view. Switching also changes binding, history revision and context usage."
+            ^ self chatControlsFor: peer select: targetId since: nil sending: nil ].
         self addUsageTo: view session: session.
         profile := session executionProfile.
         writable ifFalse: [ profile at: 'options' put: #() ].
@@ -313,6 +315,9 @@ RwRelay >> configure: data record: caller [
     session := Rewire sessionAt: target.
     binding := session contextBinding: (record at: #binding), '/', target.
     (data at: 'binding' ifAbsent: [ nil ]) = binding ifFalse: [ ^ self reject: 'reconnected' ].
+    ((caller at: #multiExecutor ifAbsent: [false]) not and: [
+        session executorKind ~= #codex or: [ (data at: 'settings' ifAbsent: [nil]) isDictionary and: [
+            (data at: 'settings') includesKey: 'executor' ] ] ]) ifTrue: [ ^ self reject: 'upgrade-required' ].
     issue := session executionSettings: (data at: 'settings' ifAbsent: [ nil ])
         ifVersion: (data at: 'serial' ifAbsent: [ nil ]).
     issue ifNotNil: [ ^ self reject: issue ].
@@ -422,7 +427,7 @@ RwRelay >> desktopAppearance: data record: caller [
     #('id' 'agent' 'instance') do: [ :key | packet removeKey: key ].
     page := self webSessionsFor: (caller at: #peer) select: (data at: 'id') since: nil sending: packet.
     page at: 'ok' ifAbsentPut: [ true ].
-    ^ self withExecution: page
+    ^ self withExecution: page viewer: caller
 ]
 
 { #category : 'session context' }
@@ -435,7 +440,7 @@ RwRelay >> desktopContext: data record: caller [
         'revision' -> (data at: 'revision') } asDictionary.
     page := self webSessionsFor: (caller at: #peer) select: (data at: 'id') since: nil sending: packet.
     page at: 'ok' ifAbsentPut: [ true ].
-    ^ self withExecution: page
+    ^ self withExecution: page viewer: caller
 ]
 
 { #category : 'session control' }
@@ -485,7 +490,7 @@ RwRelay >> desktopControl: data record: caller [
         'controlVersion' -> (data at: 'controlVersion') } asDictionary.
     page := self webSessionsFor: (caller at: #peer) select: (data at: 'id') since: nil sending: packet.
     page at: 'ok' ifAbsentPut: [ true ].
-    ^ self withExecution: page
+    ^ self withExecution: page viewer: caller
 ]
 
 { #category : 'node sessions' }
@@ -803,9 +808,10 @@ RwRelay >> nodesForAgent: agent [
 RwRelay >> permitsSettings: settings on: record [
     (self validSettings: settings) ifFalse: [^ false].
     ^ (record at: #models ifAbsent: [#()]) anySatisfy: [:item |
+        (item at: 'executor' ifAbsent: ['codex']) = (settings at: 'executor' ifAbsent: ['codex']) and: [
         (item at: 'id') = (settings at: 'model') and: [
         ((item at: 'efforts') includes: (settings at: 'effort')) and: [
-        (settings at: 'fast') not or: [item at: 'fast']]]]
+        (settings at: 'fast') not or: [item at: 'fast']]]]]
 ]
 
 { #category : 'node sessions' }
@@ -915,12 +921,17 @@ RwRelay >> recordForSessionId: target [
 { #category : 'node sessions' }
 RwRelay >> register: data agent: agent from: peer [
     "Called under the relay lock. Peer is always from Zinc. Instance is a process generation, not a credential."
-    | machine instance version current node nodeId options |
+    | machine instance version current node nodeId options pi multi |
     (data includesKey: 'executionVersion') ifTrue: [
         (data at: 'executionVersion') = 1 ifFalse: [^ self reject: 'upgrade-required'].
         options := data at: 'models' ifAbsent: [nil].
-        ((self validCatalog: options) and: [(data at: 'ready' ifAbsent: [false]) == options notEmpty])
-            ifFalse: [^ self reject: 'invalid-profile']].
+        multi := (data at: 'executorVersion' ifAbsent: [0]) = 1.
+        pi := data at: 'piModels' ifAbsent: [#()].
+        ((self validCatalog: options) and: [
+            (pi isArray and: [pi isEmpty or: [multi and: [self validPiCatalog: pi]]]) and: [
+            (data at: 'ready' ifAbsent: [false]) == (options notEmpty or: [pi notEmpty])]])
+            ifFalse: [^ self reject: 'invalid-profile'].
+        pi ifNotEmpty: [ options := options asArray, pi ] ].
     machine := data at: 'machine' ifAbsent: [ nil ].
     instance := data at: 'instance' ifAbsent: [ nil ].
     version := data at: 'version' ifAbsent: [ nil ].
@@ -956,8 +967,9 @@ RwRelay >> register: data agent: agent from: peer [
     current at: #peer put: peer; at: #last put: Time millisecondClockValue;
         at: #ready put: ((data at: 'ready' ifAbsent: [ false ]) == true).
     options ifNotNil: [
-        current at: #models put: options deepCopy.
-        ^ { 'ok' -> true. 'protocol' -> 'object-v1'. 'executionVersion' -> 1 } asDictionary ].
+        current at: #models put: options deepCopy; at: #multiExecutor put: multi.
+        ^ { 'ok' -> true. 'protocol' -> 'object-v1'. 'executionVersion' -> 1.
+            'executorVersion' -> 1 } asDictionary ].
     ^ { 'ok' -> true. 'protocol' -> 'object-v1' } asDictionary
 ]
 
@@ -1296,9 +1308,13 @@ RwRelay >> stop [
 
 { #category : 'execution settings' }
 RwRelay >> storeExecution: settings for: sessionId on: record [
-    | serial next |
-    serial := ((self executionFor: sessionId on: record) at: 'serial') + 1.
+    | serial next state |
+    state := self executionFor: sessionId on: record.
+    serial := (state at: 'serial') + 1.
     next := {'id' -> sessionId asString. 'serial' -> serial. 'current' -> settings deepCopy} asDictionary.
+    (state at: 'epoch' ifAbsent: [nil]) ifNotNil: [ :epoch | next at: 'epoch' put: epoch ].
+    ((state at: 'current') at: 'executor' ifAbsent: ['codex']) ~= (settings at: 'executor' ifAbsent: ['codex'])
+        ifTrue: [ next at: 'epoch' put: serial ].
     profiles at: sessionId asString put: next
 ]
 
@@ -1371,11 +1387,13 @@ RwRelay >> takeFor: nodeId [
                 ifTrue: [
                     "A continuation keeps the call, thread and original execution settings."
                     settings := nil.
+                    ((record includesKey: #models) not and: [ call session executorKind ~= #codex ])
+                        ifTrue: [ call fail: '目标代理不支持 Pi，请先升级代理'. ^ nil ].
                     (record includesKey: #models) ifTrue: [
                         settings := [job at: #execution ifAbsentPut: [ call session executionSettings ]]
                             on: Error do: [:err | call fail: 'Cannot read session settings'. ^ nil].
                         (self permitsSettings: settings on: record) ifFalse: [
-                            call fail: '目标代理不支持当前配置，请在会话设置中重新选择模型、思考强度或 Fast'. ^ nil]].
+                            call fail: '目标代理不支持当前执行器或模型设置，请在会话设置中重新选择'. ^ nil]].
                     job at: #lease put: UUID new asString; at: #heartbeat put: Time millisecondClockValue.
                     "The public stream id changes even on resume. Never expose the worker lease."
                     job removeKey: #activityStream ifAbsent: [ ].
@@ -1518,6 +1536,33 @@ RwRelay >> validCatalog: options [
 ]
 
 { #category : 'execution settings' }
+RwRelay >> validPiModelId: name [
+    ^ name isString and: [ (name size between: 1 and: 160) and: [
+        name allSatisfy: [ :ch | ch asciiValue < 128 and: [
+            ch isAlphaNumeric or: [ '._-~/:' includes: ch ] ] ] ] ]
+]
+
+{ #category : 'execution settings' }
+RwRelay >> validPiCatalog: options [
+    | seen |
+    (options isArray and: [options size <= 2048]) ifFalse: [ ^ false ].
+    seen := Set new.
+    options do: [ :item | | name levels |
+        ((item isKindOf: Dictionary) and: [ item size = 4 and: [
+            (item at: 'executor' ifAbsent: [nil]) = 'pi' and: [
+            (item at: 'fast' ifAbsent: [nil]) == false ] ] ]) ifFalse: [ ^ false ].
+        name := item at: 'id' ifAbsent: [ ^ false ].
+        ((self validPiModelId: name) and: [ (seen includes: name) not ]) ifFalse: [ ^ false ].
+        seen add: name.
+        levels := item at: 'efforts' ifAbsent: [ ^ false ].
+        (levels isArray and: [ (levels size between: 1 and: 7) and: [
+            levels asSet size = levels size and: [ levels allSatisfy: [ :level |
+                #('off' 'minimal' 'low' 'medium' 'high' 'xhigh' 'max') includes: level ] ] ] ])
+            ifFalse: [ ^ false ] ].
+    ^ true
+]
+
+{ #category : 'execution settings' }
 RwRelay >> validExecutionToken: value limit: limit [
     ^ value isString and: [(value size between: 1 and: limit) and: [
         value allSatisfy: [:c | c asciiValue < 128 and: [c isAlphaNumeric or: ['._-' includes: c]]]]]
@@ -1531,7 +1576,13 @@ RwRelay >> validName: name [
 
 { #category : 'execution settings' }
 RwRelay >> validSettings: settings [
-    ((settings isKindOf: Dictionary) and: [settings size = 3]) ifFalse: [^ false].
+    (settings isKindOf: Dictionary) ifFalse: [ ^ false ].
+    (settings includesKey: 'executor') ifTrue: [
+        ^ settings size = 4 and: [ (settings at: 'executor') = 'pi' and: [
+            (settings at: 'fast' ifAbsent: [nil]) == false and: [
+            (self validPiModelId: (settings at: 'model' ifAbsent: [nil])) and: [
+            self validExecutionToken: (settings at: 'effort' ifAbsent: [nil]) limit: 32 ] ] ] ] ].
+    settings size = 3 ifFalse: [ ^ false ].
     ^ (self validExecutionToken: (settings at: 'model' ifAbsent: [nil]) limit: 96) and: [
        (self validExecutionToken: (settings at: 'effort' ifAbsent: [nil]) limit: 32) and: [
         #(true false) includes: (settings at: 'fast' ifAbsent: [nil])]]
@@ -1808,6 +1859,11 @@ RwRelay >> webSessionsFor: peer select: selectedId since: known sending: packet 
 
 { #category : 'execution settings' }
 RwRelay >> withExecution: page [
+    ^ self withExecution: page viewer: Dictionary new
+]
+
+{ #category : 'execution settings' }
+RwRelay >> withExecution: page viewer: caller [
     | view session profile |
     self addCreateBindingsTo: page includeAgentVersions: true.
     view := page at: 'view' ifAbsent: [ nil ].
@@ -1816,6 +1872,10 @@ RwRelay >> withExecution: page [
     session := self publishedSessionAt: (view at: 'id').
     session ifNil: [ ^ page ].
     profile := session executionProfile.
+    session executorKind = #pi ifTrue: [ view removeKey: 'localThreadId' ifAbsent: [ ] ].
+    (caller at: #multiExecutor ifAbsent: [false]) ifFalse: [
+        session executorKind = #codex ifFalse: [ ^ page ].
+        profile at: 'options' put: ((profile at: 'options') reject: [ :m | m includesKey: 'executor' ]) ].
     (profile at: 'options') ifNotEmpty: [ view at: 'execution' put: profile ].
     ^ page
 ]

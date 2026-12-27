@@ -120,15 +120,13 @@ RwSession >> beginNewContext [
     ^ self invocationRelay withSession: self do: [ :connection | | issue |
         issue := self contextIssueFor: connection.
         issue ifNotNil: [ ^ issue ].
-        history ifNotEmpty: [ history last at: 'contextAfter' put: true ].
-        threadId := nil.
-        historyRevision := historyRevision + 1.
+        self resetExecutionContext.
         nil ]
 ]
 
 { #category : 'rewire-codex' }
 RwSession >> bindThread: anId [
- (threadId notNil and:[threadId ~= anId]) ifTrue:[self error:'Codex returned an unexpected thread'].
+ (threadId notNil and:[threadId ~= anId]) ifTrue:[self error:'Executor returned an unexpected thread'].
  threadId := anId
 ]
 
@@ -161,10 +159,14 @@ RwSession >> canStartNewContext [
 { #category : 'session context' }
 RwSession >> contextBinding: base [
     "Reject a stale tab's POST even after the new thread has run. Do not expose either thread id."
+    | binding |
+    binding := base.
+    ((self invocationRelay executionFor: id on: nil) at: 'epoch' ifAbsent: [nil])
+        ifNotNil: [ :epoch | binding := base, '/e', epoch asString ].
     history reverseDo: [ :item |
         (item at: 'contextAfter' ifAbsent: [ false ]) ifTrue: [
-            ^ base, '/', (item at: 'id') asString ] ].
-    ^ base
+            ^ binding, '/', (item at: 'id') asString ] ].
+    ^ binding
 ]
 
 { #category : 'private' }
@@ -234,6 +236,20 @@ RwSession >> doesNotUnderstand: aMessage [
 ]
 
 { #category : 'execution settings' }
+RwSession >> executorKind [
+    "One source of truth. Pre-upgrade profiles have no executor discriminator."
+    ^ (self executionSettings at: 'executor' ifAbsent: [ 'codex' ]) asSymbol
+]
+
+{ #category : 'private' }
+RwSession >> resetExecutionContext [
+    "Called under the relay lock. Keep the Rewire session and its transcript."
+    history ifNotEmpty: [ history last at: 'contextAfter' put: true ].
+    threadId := nil.
+    historyRevision := historyRevision + 1
+]
+
+{ #category : 'execution settings' }
 RwSession >> executionProfile [
     "Current settings and their version remain readable offline. Options require a live executor."
     ^ self invocationRelay withSession: self do: [ :connection | | state options |
@@ -265,6 +281,9 @@ RwSession >> executionSettings: settings ifVersion: serial [
         (connection includesKey: #models) ifFalse: [ ^ 'upgrade-required' ].
         (relay permitsSettings: settings on: connection) ifFalse: [ ^ 'invalid-profile' ].
         serial = ((relay executionFor: id on: connection) at: 'serial') ifFalse: [ ^ 'stale-profile' ].
+        (settings at: 'executor' ifAbsent: [ 'codex' ]) ~= self executorKind asString ifTrue: [
+            (relay contextIdle: self) ifFalse: [ ^ 'busy' ].
+            self resetExecutionContext ].
         relay storeExecution: settings for: id on: connection.
         nil ]
 ]

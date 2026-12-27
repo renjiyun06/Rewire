@@ -233,6 +233,8 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
 [aria-checked=true] .switch::after{left:12px}
 #back-options{font-weight:var(--rw-weight-group)}
 #back-options svg{width:15px;height:15px}
+#model-search{width:100%;margin:var(--xs) 0;padding:var(--sm);border:var(--rule);border-radius:var(--field);font:inherit;color:var(--ink);background:var(--paper)}
+#phone-sheet #model-search{font-size:16px}
 .option-list{max-height:min(42dvh,300px);overflow:auto;scrollbar-width:thin}
 .option-list button{overflow-wrap:anywhere}
 .option-list [aria-pressed=true] svg{margin-left:auto}

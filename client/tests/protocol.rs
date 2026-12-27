@@ -521,6 +521,7 @@ fn configure_calls_keep_target_and_reject_stale_receipts() -> Result<()> {
 fn test_settings(fast: bool) -> execution::Settings {
     if fast {
         execution::Settings {
+            executor: execution::Executor::Codex,
             model: "gpt-6.2-sol".into(),
             effort: "xhigh".into(),
             fast: true,
@@ -534,6 +535,7 @@ fn models() -> Vec<execution::Model> {
         .into_iter()
         .map(test_settings)
         .map(|s| execution::Model {
+            executor: s.executor,
             id: s.model,
             efforts: vec![s.effort],
             fast: s.fast,

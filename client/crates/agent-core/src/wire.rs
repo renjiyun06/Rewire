@@ -1,8 +1,12 @@
 use crate::config::{ENDPOINT, VERSION};
-use crate::execution::{Model, Profile, Settings};
+use crate::execution::{Executor, Model, Profile, Settings};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
@@ -38,6 +42,7 @@ pub struct Wire {
     pub instance: String,
     base: String,
     http: ureq::Agent,
+    multi: Arc<AtomicBool>,
 }
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -502,6 +507,7 @@ impl Wire {
             instance: uuid::Uuid::new_v4().simple().to_string(),
             base: format!("http://{endpoint}"),
             http,
+            multi: Arc::new(AtomicBool::new(false)),
         }
     }
     fn post(&self, path: &str, data: Value, timeout: Duration) -> Result<Value> {
@@ -625,7 +631,7 @@ impl Wire {
                     "invalid-appearance" => "请使用 1–64 个字符的单行名称和有效的预设或上传图标",
                     "stale-appearance" => "名称或图标已被修改，请重新打开核对",
                     "stale-profile" => "会话设置已变化，请重新打开后核对",
-                    "invalid-profile" => "目标代理不支持所选模型、思考强度或 Fast",
+                    "invalid-profile" => "目标代理不支持所选执行器或模型设置",
                     "storage" => "会话设置保存失败，请检查服务端存储",
                     "invalid-session" | "missing" => "目标会话已离线，草稿已保留",
                     "invalid-attachment" => "录音或附件无效，普通文件合计最多 8 MiB",
@@ -636,15 +642,28 @@ impl Wire {
         }
         Ok(r)
     }
+    pub fn multi_executor(&self) -> bool {
+        self.multi.load(Ordering::Acquire)
+    }
     pub fn register(&self, machine: &str, models: Option<&[Model]>) -> Result<()> {
+        // Keep the original catalogue and lease envelope usable by v1 peers.
+        let (codex, pi): (Vec<_>, Vec<_>) = models
+            .unwrap_or_default()
+            .iter()
+            .partition(|m| m.executor == Executor::Codex);
+        ensure!(pi.is_empty() || self.multi_executor(), "服务端尚未启用 Pi");
+
         let response = self.op(
             "hello",
-            json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,"executionVersion":1,"sessionControl":1,"activityVersion":1,"hostVersion":1,"models":models.unwrap_or_default()}),
+            json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,"executionVersion":1,"executorVersion":1,"sessionControl":1,"activityVersion":1,"hostVersion":1,"models":codex,"piModels":pi}),
         )?;
         if response["protocol"] != PROTOCOL || response["executionVersion"] != 1 {
             self.leave();
             bail!("请将 Rewire 服务端升级到 v0.9.0 或更高版本");
         }
+        let multi = response["executorVersion"] == 1;
+        self.multi.store(multi, Ordering::Release);
+        ensure!(pi.is_empty() || multi, "服务端执行器协议已变化");
         Ok(())
     }
     pub fn leave(&self) {
@@ -817,14 +836,25 @@ impl Wire {
         let page: Page =
             serde_json::from_value(self.op("configure", data)?).context("会话设置回执无效")?;
         let view = page.view.as_ref().context("目标会话已离线")?;
+        // An executor switch changes the context epoch, never the host or session.
+        let next = serial.checked_add(1).context("会话设置版本无效")?;
+        let switched = binding.split_once('/').is_some_and(|(host, rest)| {
+            let prefix = format!("{host}/{id}/e{next}");
+            rest.split('/').next() == Some(id)
+                && (view.binding == prefix
+                    || view
+                        .binding
+                        .strip_prefix(&prefix)
+                        .is_some_and(|tail| tail.starts_with('/')))
+        });
         ensure!(
             view.id == id
-                && view.binding == binding
+                && (view.binding == binding || switched)
                 && locate(&page.groups, id).is_some()
                 && view
                     .execution
                     .as_ref()
-                    .is_some_and(|p| p.current == *settings && p.serial > serial),
+                    .is_some_and(|p| p.current == *settings && p.serial == next),
             "会话设置发生变化，请刷新"
         );
         Ok(page)

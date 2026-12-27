@@ -85,7 +85,7 @@ pub struct Child {
     pub output: Option<PipeReader>,
 }
 impl Child {
-    /// Only fixed, application-defined CLI switches. Never interpolate server data.
+    /// Direct CreateProcess, no shell. Pi installed by npm may live under a path with spaces.
     pub fn launch(exe: &Path, args: &[&str], cwd: &Path) -> Result<Self> {
         ensure!(exe.is_absolute() && cwd.is_absolute(), "需要绝对路径");
         let path = wide(exe);
@@ -99,9 +99,12 @@ impl Child {
         line.extend_from_slice(&path[..path.len() - 1]);
         line.push(34);
         for arg in args {
-            ensure!(!arg.contains([' ', '\t', '"', '\0']), "无效的启动选项");
-            line.push(32);
+            ensure!(!arg.contains(['"', '\0', '\r', '\n']), "无效的启动选项");
+            line.extend([32, 34]);
             line.extend(arg.encode_utf16());
+            // Backslashes immediately before the closing quote are doubled.
+            line.extend(arg.chars().rev().take_while(|&ch| ch == '\\').map(|_| 92));
+            line.push(34);
         }
         line.push(0);
         let (child_in, input) = io::pipe()?;

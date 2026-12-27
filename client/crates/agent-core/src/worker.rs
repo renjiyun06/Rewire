@@ -1,9 +1,10 @@
-//! Registration, leases and Codex lifetime are identical in both applications.
+//! Registration, leases and executor lifetimes are identical in both applications.
 //! The caller supplies local executable discovery and consumes status changes.
 use crate::{
     codex,
     config::Config,
-    execution::Model,
+    execution::{Executor, Model},
+    pi,
     wire::{Revoked, Wire},
 };
 use anyhow::{Context, Result};
@@ -43,6 +44,7 @@ pub type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 struct Activity {
     ready: bool,
     active: usize,
+    executors: String,
     recovering: HashSet<String>,
     confirmed: Option<Instant>,
 }
@@ -67,7 +69,10 @@ impl Activity {
                     "正在重连，已保留当前任务".into(),
                 ))
             } else if self.active == 0 {
-                notify(Event::Status(State::Ready, "Codex 已就绪".into()))
+                notify(Event::Status(
+                    State::Ready,
+                    format!("{} 已就绪", self.executors),
+                ))
             } else {
                 notify(Event::Status(
                     State::Busy,
@@ -81,12 +86,14 @@ impl Activity {
 pub struct Worker {
     stop: AtomicBool,
     config: Mutex<Config>,
+    pi: pi::Pool,
 }
 impl Worker {
     pub fn new(cfg: Config) -> Self {
         Self {
             stop: false.into(),
             config: Mutex::new(cfg),
+            pi: pi::Pool::default(),
         }
     }
     pub fn config(&self) -> Config {
@@ -171,6 +178,20 @@ impl Worker {
         thread::scope(|scope| {
             let mut client: Option<codex::Client> = None;
             let mut catalog = Vec::new();
+            let pi_options = if wire.multi_executor() {
+                match pi::prepare(&cfg.workspace, wire, &self.stop) {
+                    Ok(options) => options,
+                    Err(e) => {
+                        if e.to_string() != "未找到 Pi" {
+                            notify(Event::Problem(format!("Pi 不可用，{e}")))
+                        }
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+
             let mut next_probe = Instant::now();
             while !self.changed(cfg) {
                 if recheck.swap(false, Ordering::AcqRel)
@@ -184,17 +205,32 @@ impl Worker {
                     if self.changed(cfg) {
                         break;
                     }
-                    wire.register(machine, result.as_ref().ok().map(|(_, m)| m.as_slice()))?;
-                    let mut state = activity.lock().unwrap();
-                    state.ready = result.is_ok();
-                    match result {
-                        Ok((link, models)) => {
+                    catalog = pi_options.clone();
+                    client = None;
+                    let problem = match result {
+                        Ok((link, mut models)) => {
+                            models.extend(catalog);
                             catalog = models;
                             client = Some(link);
-                            state.publish(notify);
+                            None
                         }
-                        Err(e) => notify(Event::Status(State::Setup, e.to_string())),
+                        Err(e) => Some(e),
+                    };
+                    wire.register(machine, (!catalog.is_empty()).then_some(catalog.as_slice()))?;
+                    let mut state = activity.lock().unwrap();
+                    state.ready = !catalog.is_empty();
+                    state.executors = match (client.is_some(), pi_options.is_empty()) {
+                        (true, false) => "Codex 和 Pi",
+                        (true, true) => "Codex",
+                        _ => "Pi",
                     }
+                    .into();
+                    if let Some(e) = problem
+                        && catalog.is_empty()
+                    {
+                        notify(Event::Status(State::Setup, e.to_string()))
+                    }
+                    state.publish(notify);
                     next_probe = Instant::now() + Duration::from_secs(30);
                 }
                 let next = match wire.take_with_host(|| monitor.request(client.clone())) {
@@ -214,10 +250,14 @@ impl Worker {
                 // The server may have exited during the long poll. This lease has
                 // not yet reached turn/start, so it is safe to attach to a fresh
                 // generation. Never retry a lease already sent to Codex.
-                if !self.closing() && client.as_ref().is_some_and(|c| !c.alive()) {
+                if lease.execution.executor == Executor::Codex
+                    && !self.closing()
+                    && client.as_ref().is_some_and(|c| !c.alive())
+                {
                     match probe() {
                         Ok((link, models)) => {
                             catalog = models;
+                            catalog.extend_from_slice(&pi_options);
                             client = Some(link);
                             wire.register(machine, Some(&catalog))?;
                         }
@@ -228,7 +268,9 @@ impl Worker {
                         }
                     }
                 }
-                let Some(link) = client.clone().filter(|_| !self.closing()) else {
+                let link = client.clone();
+                if self.closing() || (lease.execution.executor == Executor::Codex && link.is_none())
+                {
                     let _ =
                         wire.report(&lease, "fail", json!({"text":"代理正在退出或执行器不可用"}));
                     break;
@@ -247,20 +289,34 @@ impl Worker {
                             state.active += 1;
                             state.publish(notify);
                         }
-                        let result = codex::execute_monitored(
-                            cfg,
-                            wire,
-                            &task,
-                            &link,
-                            &self.stop,
-                            notify.clone(),
-                            |ok| {
-                                activity
-                                    .lock()
-                                    .unwrap()
-                                    .heartbeat(&task.call.id, ok, notify)
-                            },
-                        );
+                        let mut beat = |ok| {
+                            activity
+                                .lock()
+                                .unwrap()
+                                .heartbeat(&task.call.id, ok, notify)
+                        };
+                        let result = match task.execution.executor {
+                            Executor::Codex => {
+                                self.pi.forget(&task);
+                                codex::execute_monitored(
+                                    cfg,
+                                    wire,
+                                    &task,
+                                    link.as_ref().expect("validated Codex client"),
+                                    &self.stop,
+                                    notify.clone(),
+                                    beat,
+                                )
+                            }
+                            Executor::Pi => self.pi.execute(
+                                cfg,
+                                wire,
+                                &task,
+                                &self.stop,
+                                notify.clone(),
+                                &mut beat,
+                            ),
+                        };
                         self.deliver(cfg, wire, notify, &task, result, recheck);
                         let mut state = activity.lock().unwrap();
                         state.recovering.remove(&task.call.id);
@@ -330,7 +386,7 @@ impl Worker {
                 .unwrap()
                 .acknowledge(wire, lease),
             Err(e) => {
-                if !e.is::<Revoked>() {
+                if !e.is::<Revoked>() && lease.execution.executor == Executor::Codex {
                     recheck.store(true, Ordering::Release);
                 }
                 wire.report(lease, "fail", json!({"text":e.to_string()}))

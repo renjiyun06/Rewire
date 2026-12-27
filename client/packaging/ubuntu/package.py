@@ -74,8 +74,8 @@ Section: utils
 Priority: optional
 Installed-Size: {size}
 Description: Rewire headless execution node
- Runs Codex locally for Rewire sessions. Includes an optional systemd user unit.
- Install and authenticate Codex separately before starting the node.
+ Runs Codex or Pi locally. Includes an optional systemd user unit.
+ Install and authenticate the selected executor separately before starting the node.
 """
     sums = "".join(f"{hashlib.md5(data, usedforsecurity=False).hexdigest()}  {key}\n"
                    for key, (data, _) in sorted(files.items()))

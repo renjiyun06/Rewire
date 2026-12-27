@@ -95,15 +95,16 @@ python3 -B server/test-image-storage.py . --test-snapshot
 | 版本来源 | 版本与核对方式 |
 | --- | --- |
 | 公开镜像内置的 Windows 代理 | **0.21.5**，随 [`workbench/clean/`](workbench/clean/) 分发 |
-| 当前代理源码 | **0.23.5**，见 [`client/VERSION`](client/VERSION) |
+| 当前代理源码 | **0.24.0**，见 [`client/VERSION`](client/VERSION) |
 | 局域网页提供的 Windows 代理 | 由运行中的镜像提供，版本和 SHA-256 记录在 [`agent/lan.json`](agent/lan.json) |
 
-安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.23.5/index.html` 即可查看两端的安装包和校验清单。
+安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.24.0/index.html` 即可查看两端的安装包和校验清单。
 
 ### 桌面功能
 
 | 功能与预览 | 操作 | 代理版本要求 |
 | --- | --- | --- |
+| 执行器与模型 | 空闲时可按会话切换 Codex 和 Pi（OpenRouter）。每次切换都会开启新上下文，保留聊天记录。配置见 [Windows](Windows.md#执行器与模型) 和 [Ubuntu](client/packaging/ubuntu/README)。 | 桌面查看端和目标代理 ≥ 0.24.0 |
 | [取消本次](client/packaging/release/header-cancel-running.png) | 在活动条或「调用队列」中取消当前调用。保留排队顺序和暂停状态，已完成的操作不会撤销。 | Windows 查看端 ≥ 0.23.5，执行端支持暂停即可 |
 | [主机版本](client/packaging/release/host-windows.png) | 在状态页右上角查看主机上报的代理版本。主机名与「＋」整行高亮，资源图表隐藏采样时长和刷新间隔。 | Windows 查看端 ≥ 0.23.4，目标代理无需为此升级 |
 | [远程新建会话](client/packaging/release/host-hover-add.png) | 点侧栏中已就绪的远程主机旁的「＋」，在该主机上新建会话。 | Windows 查看端 ≥ 0.23.3，目标代理无需升级 |
@@ -117,11 +118,14 @@ python3 -B server/test-image-storage.py . --test-snapshot
 
 1. [`server/install-remote-activity.st`](server/install-remote-activity.st) 加载主机状态、远程活动条和取消当前调用的操作。
 2. [`server/install-remote-create.st`](server/install-remote-create.st) 加载远程新建会话、主机版本和桌面端显示取消按钮所需的能力标记。
+3. [`server/install-web-activity.st`](server/install-web-activity.st) 加载手机网页的[主机状态](server/web-https.md#手机查看主机状态)、[远程活动](server/web-https.md#手机活动条)和取消操作。
+4. [`server/install-executors.st`](server/install-executors.st) 加载执行器设置、代理能力协商和网页选项。如果已经安装前三项，此次只需执行第四项并刷新页面。
 
-要在手机网页查看[主机状态](server/web-https.md#手机查看主机状态)、查看[远程活动](server/web-https.md#手机活动条)和取消本次调用，请在已加载以上两个脚本的镜像中执行 [`server/install-web-activity.st`](server/install-web-activity.st)，然后刷新页面。手机的活动条只显示远端摘要。以上脚本都不会保存镜像。可在项目根目录运行回环测试。
+以上脚本共享最新源码，旧镜像请依次执行完再接入客户端。脚本都不会保存镜像。下面的回环测试使用临时镜像。第二项还需要本机 Pi、Node.js 和构建后的 Linux 代理，模型由本机模拟，无需密钥。
 
 ```sh
 python3 -B server/test-remote-activity.py
+python3 -B server/test-pi.py /path/to/rewire-agent
 ```
 
 测试使用独立镜像，覆盖单机状态、并发查看、活动转发、暂停与继续、旧版兼容、跨主机新建、重名、重连和并发提交。取消测试还覆盖过期点击、结果先返回、暂停后取消和程序调用。
@@ -189,7 +193,15 @@ cd ~/Rewire
 > [!IMPORTANT]
 > 打包和归档不会更新网页下载、替换正在运行的代理或保存镜像。局域网页下载的是运行中镜像内的 Windows 包。
 
-部署下载包时，同步更新 [`agent/lan.json`](agent/lan.json) 的 `download.version` 和 `download.sha256`，再分别检查 HTTP 和 HTTPS 下载。
+部署下载包时，同步更新 [`agent/lan.json`](agent/lan.json) 的 `download.version` 和 `download.sha256`。在项目对应的镜像中执行以下代码，从已归档的 Windows 包更新下载页。脚本会先检查文件大小、格式和 SHA-256，失败时保留原下载。
+
+```smalltalk
+| root |
+root := Smalltalk imageDirectory parent.
+(Smalltalk compiler evaluate: (root / 'server' / 'publish-agent.st') contents) value: root
+```
+
+然后分别检查 HTTP 和 HTTPS 下载。
 
 ```sh
 python3 -B agent/test_lan.py LanTests.test_download

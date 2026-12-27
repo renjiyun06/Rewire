@@ -19,7 +19,8 @@ const fixture=async narrow=>{
   const execution={current,serial:2,options:[{id:current.model,efforts:["high","low"],fast:false},{id:"gpt-6.2-sol",efforts:["high","xhigh"],fast:true}]};
   const call={at:Math.floor(Date.now()/1000)-70,state:"running",source:"网页对话",summary:"一条请求",id:"first",selector:"replyTo:"};
   const control={version:"v1",supported:true,online:true,paused:false,busy:true,currentCall:call,waitingCalls:[{...call,id:"second"}]};
-  let writable=true,hold=null;
+  let writable=true,hold=null,epoch=0;
+  const binding=id=>"binding/"+id+(epoch?"/e"+epoch:"");
   const turns=new Map();
   w.fetch=async(url,init)=>{
     assert.equal(url,"/node/sessions");assert.equal(init.headers["X-Rewire-View"],"chat-controls-v1");
@@ -27,7 +28,7 @@ const fixture=async narrow=>{
     const packet=init.body&&JSON.parse(init.body);
     if(packet){
       post.push(packet);
-      assert.equal(packet.binding,"binding/"+id);
+      assert.equal(packet.binding,binding(id));
       if(packet.request){
         assert.deepEqual(Object.keys(packet).sort(),["binding","request","text"]);
         turns.set(id,[{id:packet.request,request:packet.request,state:"completed",
@@ -35,12 +36,13 @@ const fixture=async narrow=>{
       }
       if(packet.op==="configure"){
         assert.equal(packet.serial,execution.serial++);
+        if(execution.current.executor!==packet.settings.executor)epoch++;
         execution.current=packet.settings;
       }else if(["pause","resume"].includes(packet.op)){
         control.paused=packet.op==="pause";control.version+="x";call.state=control.paused?"suspended":"running";
       }
     }
-    const view=id?{id,execution,control,binding:"binding/"+id,revision:"v",stored:true,turns:turns.get(id)||[],canStartContext:true,
+    const view=id?{id,execution,control,binding:binding(id),revision:"v",stored:true,turns:turns.get(id)||[],canStartContext:true,
       contextUsage:{used:24499,window:258400}}:null;
     const data=structuredClone({groups:[group],view});
     if(hold){const latch=hold;hold=null;await latch}
@@ -139,6 +141,20 @@ const fixture=async narrow=>{
     assert.equal($("save-options"),null);assert.equal($("models").disabled,true);
     assert.equal($("send").disabled,true);assert.equal($("toggle-pause").disabled,true);
     assert.equal(post.length,5);assert.deepEqual(errors,[]);
+    click("cancel-options");writable=true;
+    execution.options.push({executor:"pi",id:"vendor/alpha",efforts:["off","high"],fast:false},
+      {executor:"pi",id:"vendor/beta",efforts:["off"],fast:false});
+    await refresh();click("model");click("executors");click("option-1");
+    const search=$("model-search");search.value="BETA";search.dispatchEvent(new w.Event("input"));
+    assert.equal($("option-0"),null);click("option-1");
+    assert.equal($("switch-fast"),null);assert.equal($("save-options").textContent,"切换");
+    click("save-options");await tick();
+    assert.deepEqual(post.at(-1).settings,{executor:"pi",model:"vendor/beta",effort:"off",fast:false});
+    assert.equal(input.value,"留在会话一");
+    control.busy=true;await refresh();click("model");
+    assert.equal($("executors").disabled,true);assert.equal($("reset-options").disabled,true);
+    control.busy=false;await refresh();click("reset-options");click("save-options");await tick();
+    assert.equal(epoch,2);assert.deepEqual(post.at(-1).settings,current);assert.deepEqual(errors,[]);
   }finally{w.close()}
 };
 (async()=>{await fixture(false);await fixture(true);console.log("PASS desktop and mobile chat controls, queue, menus, capability changes, draft isolation, late poll and read-only mode")})().catch(e=>{console.error(e);process.exitCode=1});

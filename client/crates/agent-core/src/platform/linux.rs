@@ -52,7 +52,7 @@ impl Child {
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
-            .context("无法启动 Codex 进程")?;
+            .context("无法启动执行器进程")?;
         Ok(Self {
             process: Some(child),
             input: Some(input),

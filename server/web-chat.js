@@ -469,6 +469,8 @@ function sessionControls(){
 const model=el("model"),usage=el("usage"),modelPanel=el("model-panel"),usagePanel=el("usage-panel");
 const menuModel=el("menu-model");
 let editor=null;
+const executorOf=setting=>setting.executor||"codex";
+const executorName=value=>value==="pi"?"Pi · OpenRouter":"Codex";
 function pretty(name){
   if(name==="xhigh")return "XHigh";
   if(name.startsWith("gpt-")){
@@ -510,14 +512,14 @@ function syncPanels(){
   el("used-count").textContent=u?u.used.toLocaleString("en-US"):"—";
   el("window-count").textContent=u?u.window.toLocaleString("en-US"):"—";
   if(p){
-    const cur=p.current,name=pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
+    const cur=p.current,pi=executorOf(cur)==="pi",name=pi?"Pi · "+cur.model.split("/").at(-1):pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
     const short=name.replace(/^GPT-/,"");
     el("model-title").textContent=short;
     el("model-title").dataset.short=short.split(" ")[0];
     el("effort").textContent=effort;
-    el("fast").textContent="Fast "+fast;
+    el("fast").textContent=pi?"OpenRouter":"Fast "+fast;
     model.classList.toggle("accelerated",cur.fast);
-    model.dataset.tip="模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
+    model.dataset.tip=pi?"Pi · OpenRouter，"+cur.model+"，思考强度 "+effort:"Codex，模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
     model.setAttribute("aria-label","会话设置，"+model.dataset.tip);
     model.disabled=!!posting;
   }
@@ -525,8 +527,8 @@ function syncPanels(){
     if(!p||editor.id!==id||editor.binding!==view.binding||editor.profile!==JSON.stringify(p)
         ||editor.writable!==canWrite||editor.ready!==target.group.ready){
       mobile?.close();closePanel();issue="连接或设置已变化，请重新打开模型设置。";
-    }else if(editor.busy!==view.control.busy){
-      editor.busy=view.control.busy;drawModel();
+    }else if(editor.busy!==!!(view.control.busy||view.pending)){
+      editor.busy=!!(view.control.busy||view.pending);drawModel();
     }
   }
   placePanel();
@@ -540,63 +542,92 @@ function panelButton(key,text,action){
 function drawModel(focus){
   const {draft:d,page}=editor,p=view.execution;
   const editable=canWrite&&target.group.ready&&p.options.length>0;
-  const selected=p.options.find(item=>item.id===d.model);
-  const valid=selected?.efforts.includes(d.effort)&&(!d.fast||selected.fast);
+  const kind=executorOf(d),pi=kind==="pi",switching=kind!==executorOf(p.current);
+  const options=p.options.filter(o=>executorOf(o)===kind);
+  const selected=options.find(item=>item.id===d.model);
+  const valid=selected?.efforts.includes(d.effort)&&(!d.fast||selected.fast)&&!(switching&&editor.busy);
   const body=document.createDocumentFragment();
   const focused=focus||document.activeElement?.id;
   function go(page,key){editor.page=page;drawModel(key)}
   if(page!=="overview"){
-    const models=page==="models",caption=models?"模型":"思考强度";
+    const models=page==="models",executors=page==="executors";
+    const caption=executors?"执行器":models?(pi?"OpenRouter 模型":"模型"):"思考强度";
     const back=panelButton("back-options",caption,()=>go("overview",page));
     back.prepend(actionIcon("chevron-left"));body.append(back);
     const items=label("div","","option-list");
-    const choices=models?p.options.map(o=>o.id):selected?.efforts||[];
-    choices.forEach((choice,i)=>{
-      const button=panelButton("option-"+i,pretty(choice),()=>{
-        if(models){
-          const option=p.options[i];
-          d.model=option.id;
-          if(!option.efforts.includes(d.effort))d.effort=option.efforts.includes("high")?"high":option.efforts[0];
-          if(!option.fast)d.fast=false;
-        }else d.effort=choice;
-        go("overview",page);
+    const choices=executors?[...new Set(p.options.map(executorOf))]:models?options.map(o=>o.id):selected?.efforts||[];
+    const render=query=>{
+      const nodes=[];
+      choices.forEach((choice,i)=>{
+        if(query&&!choice.toLowerCase().includes(query))return;
+        const button=panelButton("option-"+i,executors?executorName(choice):pi&&models?choice:pretty(choice),()=>{
+          if(executors&&choice!==kind){
+            if(editor.busy)return;
+            editor.draft=choice===executorOf(p.current)?{...p.current}:
+              {...(choice==="pi"?{executor:"pi"}:{}),model:"",effort:"high",fast:false};
+            if(!editor.draft.model)return go("models");
+          }else if(models){
+            const option=options[i];
+            d.model=option.id;
+            if(!option.efforts.includes(d.effort))d.effort=option.efforts.includes("high")?"high":option.efforts[0];
+            if(!option.fast)d.fast=false;
+          }else if(!executors)d.effort=choice;
+          go("overview",page);
+        });
+        const checked=choice===(executors?kind:models?d.model:d.effort);
+        button.disabled=executors&&editor.busy&&!checked;
+        button.setAttribute("aria-pressed",String(checked));
+        if(checked)button.append(actionIcon("check"));
+        nodes.push(button);
       });
-      const checked=choice===(models?d.model:d.effort);
-      button.setAttribute("aria-pressed",String(checked));
-      if(checked)button.append(actionIcon("check"));
-      items.append(button);
-    });
-    body.append(items);
+      items.replaceChildren(...(nodes.length?nodes:[label("p","没有匹配的模型","option-note")]));
+      items.scrollTop=0;
+    };
+    if(pi&&models){
+      const search=document.createElement("input");
+      search.type="search";search.id="model-search";search.placeholder="搜索模型或厂商";
+      search.setAttribute("aria-label",search.placeholder);
+      search.addEventListener("input",()=>render(search.value.trim().toLowerCase()));
+      body.append(search);
+    }
+    render("");body.append(items);
   }else{
-    for(const [key,caption,value] of [["models","模型",pretty(d.model)],["efforts","思考强度",pretty(d.effort)]]){
+    const rows=[["executors","执行器",executorName(kind)],["models","模型",d.model?(pi?d.model:pretty(d.model)):"请选择模型"],
+      ["efforts","思考强度",selected?pretty(d.effort):"—"]];
+    for(const [key,caption,value] of rows){
       const button=panelButton(key,caption,()=>go(key,"back-options"));
-      button.prepend(actionIcon(key==="models"?"model":"effort"));
+      button.prepend(actionIcon(key==="efforts"?"effort":"model"));
       button.append(label("span",value),actionIcon("chevron-right","next"));
-      button.disabled=!editable||(key==="efforts"&&!selected);
+      button.title=value;
+      button.disabled=!editable||(key==="efforts"&&!selected)||(key==="executors"&&(editor.busy||!p.options.some(o=>executorOf(o)!==kind)));
       body.append(button);
     }
-    const fast=panelButton("switch-fast","Fast",()=>{d.fast=!d.fast;drawModel()});
-    fast.setAttribute("role","switch");fast.setAttribute("aria-checked",String(d.fast));
-    fast.disabled=!editable||!selected?.fast;
-    fast.prepend(actionIcon("fast"));fast.append(label("span",d.fast?"开":"关"),label("i","","switch"));
-    fast.dataset.tip=editable&&!selected?.fast?"当前模型不支持 Fast":"回复更快，用量更高";
-    body.append(fast);
+    if(!pi){
+      const fast=panelButton("switch-fast","Fast",()=>{d.fast=!d.fast;drawModel()});
+      fast.setAttribute("role","switch");fast.setAttribute("aria-checked",String(d.fast));
+      fast.disabled=!editable||!selected?.fast;
+      fast.prepend(actionIcon("fast"));fast.append(label("span",d.fast?"开":"关"),label("i","","switch"));
+      fast.dataset.tip=editable&&!selected?.fast?"当前模型不支持 Fast":"回复更快，用量更高";
+      body.append(fast);
+    }
     const note=!target.group.ready?"代理离线，暂时无法修改":!canWrite?"此设备仅可查看模型设置":
-      !p.options.length?"当前电脑未提供可选模型，请检查代理版本或连接。":!valid?"当前配置不可用，请重新选择。":editor.busy?"下次调用生效":"";
+      !p.options.length?"当前电脑未提供可选模型，请检查代理版本或连接。":editor.busy?"空闲后可切换执行器，模型设置下次调用生效":
+      switching?"切换将开启全新上下文，保留聊天记录。":!valid?"当前配置不可用，请重新选择。":"";
     if(note)body.append(label("p",note,"option-note"));
     const actions=label("div","","panel-actions");
     if(editable){
       const reset=panelButton("reset-options","恢复默认",()=>{
         editor.draft={model:"gpt-6.3-astra",effort:"high",fast:false};drawModel();
       });
-      reset.prepend(actionIcon("reset"));actions.append(reset);
+      reset.disabled=editor.busy&&executorOf(p.current)!=="codex";
+      reset.prepend(actionIcon("reset"));if(p.options.some(o=>executorOf(o)==="codex"&&o.id==="gpt-6.3-astra"&&o.efforts.includes("high")))actions.append(reset);
     }
     actions.append(panelButton("cancel-options",editable?"取消":"关闭",()=>closePanel(true)));
     if(editable){
-      const save=panelButton("save-options","保存",()=>{
+      const save=panelButton("save-options",switching?"切换":"保存",()=>{
         if(posting||!editor||editor.id!==id||view?.binding!==editor.binding||!canWrite||!valid)return;
         closePanel(true);
-        if(Object.keys(d).some(k=>p.current[k]!==d[k]))sync({op:"configure",binding:view.binding,serial:p.serial,settings:d});
+        if(switching||Object.keys(d).some(k=>p.current[k]!==d[k]))sync({op:"configure",binding:view.binding,serial:p.serial,settings:d});
       });
       save.disabled=!valid;
       actions.append(save);
@@ -620,7 +651,7 @@ function openPanel(button,panel){
   if(button===model){
     const p=view.execution;
     editor={id,binding:view.binding,profile:JSON.stringify(p),draft:{...p.current},page:"overview",
-      writable:canWrite,ready:target.group.ready,busy:view.control.busy};
+      writable:canWrite,ready:target.group.ready,busy:!!(view.control.busy||view.pending)};
     drawModel();
   }
   placePanel();panel.focus({preventScroll:true});
@@ -1208,7 +1239,7 @@ async function sync(packet,owner,parts){
         return;
       }
       if(configuring){
-        issue=({"stale-profile":"设置已变化，请核对后再试。","invalid-profile":"当前配置不可用，请重新选择。",restricted:"此设备仅可查看模型设置。",reconnected:"会话连接已变化，请重新打开设置。"})[data.reason]||"未能保存设置，请核对代理状态。";
+        issue=({busy:"会话仍在处理请求，空闲后可切换执行器。","stale-profile":"设置已变化，请核对后再试。","invalid-profile":"当前配置不可用，请重新选择。",restricted:"此设备仅可查看模型设置。",reconnected:"会话连接已变化，请重新打开设置。"})[data.reason]||"未能保存设置，请核对代理状态。";
         view=null;return;
       }
       if(styling){
@@ -1248,7 +1279,9 @@ async function sync(packet,owner,parts){
       seq=cycle;
       if(fullPicker())closePicker();else toggle(false);
     }
-    if(configuring&&(data.view?.id!==key||data.view.binding!==packet.binding||data.view.execution?.serial!==packet.serial+1
+    if(configuring&&(data.view?.id!==key||!data.view.binding||data.view.execution?.serial!==packet.serial+1
+      ||(data.view.binding!==packet.binding)!==(executorOf(view.execution.current)!==executorOf(packet.settings))
+      ||executorOf(data.view.execution.current)!==executorOf(packet.settings)
       ||Object.keys(packet.settings).some(k=>data.view.execution.current[k]!==packet.settings[k])))throw Error();
     if(styling){
       const entry=data.groups.flatMap(g=>g.sessions).find(s=>s.id===key);

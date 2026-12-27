@@ -45,7 +45,7 @@ fn main() -> Result<()> {
     match cmd {
         "--help" | "-h" => {
             println!(
-                "Rewire Agent {VERSION} (Linux)\n  rewire-agent run        以前台进程运行节点，按 Ctrl+C 停止\n  rewire-agent --check    只检查本机配置、Codex 可执行文件和登录状态，不注册节点\n  rewire-agent --version  显示版本"
+                "Rewire Agent {VERSION} (Linux)\n  rewire-agent run        以前台进程运行节点，按 Ctrl+C 停止\n  rewire-agent --check    检查本机配置、Codex 和 Pi，未注册节点\n  rewire-agent --version  显示版本"
             );
             return Ok(());
         }
@@ -62,11 +62,22 @@ fn main() -> Result<()> {
     );
     let profile = Profile::load()?;
     if cmd == "--check" {
-        let exe = profile
+        let cwd = env::current_dir()?;
+        let codex = profile
             .codex()
-            .context("找不到 Codex，请检查 PATH 或 REWIRE_CODEX")?;
-        codex::probe(&exe, &env::current_dir()?, &STOP)?;
-        println!("Rewire Agent {VERSION}，本机 Codex 登录检查通过，未连接 Rewire。");
+            .context("找不到 Codex，请检查 PATH 或 REWIRE_CODEX")
+            .and_then(|exe| codex::probe(&exe, &cwd, &STOP));
+        let pi = rewire_core::pi::catalog(&cwd, &STOP);
+        println!("Rewire Agent {VERSION}，未连接 Rewire。");
+        match &codex {
+            Ok(_) => println!("Codex 登录检查通过"),
+            Err(e) => println!("Codex 不可用，{e}"),
+        }
+        match &pi {
+            Ok(m) => println!("Pi 已识别 {} 个 OpenRouter 模型", m.len()),
+            Err(e) => println!("Pi 不可用，{e}"),
+        }
+        ensure!(codex.is_ok() || pi.is_ok(), "没有可用的执行器");
         return Ok(());
     }
     let _single = profile.prepare()?;

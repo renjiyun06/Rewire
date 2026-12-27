@@ -19,7 +19,7 @@ use std::{
 
 #[path = "codex/connection.rs"]
 mod connection;
-mod heartbeat;
+pub(crate) mod heartbeat;
 pub use connection::Client;
 use connection::{Server, Subscription};
 pub(crate) use heartbeat::GRACE as HEARTBEAT_GRACE;

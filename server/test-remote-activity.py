@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(port):
-    def request(host, path, body=None):
+    def request(host, path, body=None, status=200):
         conn = HTTPConnection("127.0.0.1", port, timeout=5,
                               source_address=(f"127.0.0.{host}", 0))
         try:
@@ -24,7 +24,7 @@ def run(port):
                          {"Content-Type": "application/json"})
             res = conn.getresponse()
             data = res.read()
-            assert res.status == 200, (res.status, data[:140])
+            assert res.status == status, (res.status, data[:140])
             return json.loads(data)
         finally:
             conn.close()
@@ -61,13 +61,15 @@ def run(port):
         finally:
             conn.close()
 
-    def register(host, legacy=False, ready=True, machine=None, version="0.23.0"):
+    def register(host, legacy=False, ready=True, machine=None, version="0.23.0", pi=None):
         credentials = dict(agent="SameName", instance=secrets.token_hex(16))
 
-        def send(op, **data):
-            return request(host, "/agent", dict(credentials, op=op, **data))
+        def send(op, status=200, **data):
+            return request(host, "/agent", dict(credentials, op=op, **data), status=status)
 
         extra = {} if legacy else dict(activityVersion=1, hostVersion=1)
+        if pi is not None:
+            extra.update(executorVersion=1, piModels=pi)
         assert send("hello", machine=machine or secrets.token_hex(32), protocol="object-v1",
                     executionVersion=1, sessionControl=1, version="0.22.2" if legacy else version,
                     models=[dict(id="gpt-6.3-astra", efforts=["low", "high"], fast=True)] if ready else [],
@@ -472,8 +474,67 @@ def run(port):
     assert evaluate("(Rewire relay instVarNamed: 'jobs') isEmpty") == "true"
     print("PASS desktop creation, equal names, same-name hosts, no messages, offline, reconnect and race")
 
+    # A feature negotiation applies separately to the producer and viewer.
+    pi_models = [dict(executor="pi", id=f"~vendor/chat-{n}:trial", efforts=["off", "high"], fast=False)
+                 for n in range(403)]
+    dual = register(10, version="0.24.0", pi=pi_models)
+    ui = register(11, version="0.24.0", pi=[])
+    sid = dual("browse")["view"]["id"]
+    defaults = view(ui)["execution"]["current"]
+    assert defaults == dict(model="gpt-6.3-astra", effort="high", fast=False)
+    assert len(view(first)["execution"]["options"]) == 1
+    assert len(view(ui)["execution"]["options"]) == 404
+    choice = dict(executor="pi", model=pi_models[-1]["id"], effort="high", fast=False)
 
-def main():
+    def change(settings, current=None, who=ui, web=False, status=200):
+        v = current or view(ui)
+        opts = dict(binding=v["binding"], serial=v["execution"]["serial"], settings=settings)
+        if web:
+            return phone(dict(op="configure", **opts), host=10, session=sid)
+        return who("configure", id=sid, status=status, **opts)
+
+    def one_turn(settings, thread, next_settings):
+        before = view(ui)
+        assert dual("browse", id=sid, message=dict(request=secrets.token_hex(16),
+                    binding=before["binding"], text="probe"))["ok"]
+        assert change(next_settings)["reason"] == "busy"
+        lease = dual("take")
+        assert lease["call"]["thread"] is None and lease["execution"] == settings
+        rec = dict(id=lease["call"]["id"], lease=lease["lease"])
+        assert dual("started", **rec, thread=thread, turn=secrets.token_hex(10))["ok"]
+        assert change(next_settings)["reason"] == "busy"
+        assert evaluate(f"(Rewire call: '{rec['id']}') return: 'ok'") == "true"
+        assert change(next_settings)["reason"] == "busy"
+        assert dual("done", **rec)["ok"]
+
+    assert change(choice, who=first, status=409)["reason"] == "upgrade-required"
+    for invalid in [dict(choice, fast=True), dict(choice, executor="x"), dict(choice, effort="xhigh"),
+                    dict(choice, model="x/y"), dict(choice, path="z")]:
+        assert change(invalid)["reason"] == "invalid-profile"
+    empty = view(ui)
+    assert change(choice)["ok"] and change(defaults)["ok"]
+    assert change(choice, empty)["reason"] == "reconnected"
+    one_turn(defaults, "codex-A", choice)
+    before = view(ui)
+    after = change(choice, web=True)["view"]
+    assert after["binding"] != before["binding"] and after["turns"][-1]["contextAfter"]
+    assert not after["canStartContext"] and after["execution"]["current"] == choice
+    assert "execution" not in view(first)
+    assert evaluate(f"(Rewire sessionAt: '{sid}') executorKind asString") == "pi"
+    one_turn(choice, "pi:session-B", defaults)
+    assert "localThreadId" not in view(dual)
+    same = change(dict(choice, effort="off"))["view"]
+    assert same["binding"] == after["binding"]
+    assert change(defaults)["ok"]
+    one_turn(defaults, "codex-C", choice)
+    last = view(dual)
+    assert last["localThreadId"] == "codex-C"
+    assert [x["answer"] for x in last["turns"]] == ["ok"] * 3
+    assert [x.get("contextAfter", False) for x in last["turns"]] == [True, True, False]
+    print("PASS Codex to Pi to fresh Codex, idle-only switching, legacy viewer and 403 Pi models")
+
+
+def main(verify=run):
     with tempfile.TemporaryDirectory(prefix="rewire-activity-") as tmp:
         home = Path(tmp) / "sandbox"
         work = home / "workbench"
@@ -489,6 +550,7 @@ def main():
         install = (home / "server" / "install-remote-activity.st").read_text()
         creation = (home / "server" / "install-remote-create.st").read_text()
         phone_ui = (home / "server" / "install-web-activity.st").read_text()
+        executors = (home / "server" / "install-executors.st").read_text()
         init = f"""
         (Smalltalk imageDirectory parent basename = 'sandbox' and: [
             RwMcpServer status = 'Rewire MCP stopped' ]) ifFalse: [self error: 'Sandbox only'].
@@ -500,6 +562,8 @@ def main():
         [ {creation} ] value.
         [ {phone_ui} ] value.
         [ {phone_ui} ] value ifNotEmpty: [ self error: 'Non-idempotent activity install' ].
+        [ {executors} ] value.
+        [ {executors} ] value ifNotEmpty: [ self error: 'Non-idempotent executor install' ].
         (RwHomePage html includesSubstring: 'id="phone-progress-toggle"')
             ifFalse: [ self error: 'Missing phone progress' ].
         Rewire start"""
@@ -508,7 +572,7 @@ def main():
                                 env=dict(HOME=str(home), REWIRE_HOME=str(home),
                                          PATH=os.defpath, LANG="C.UTF-8"))
         try:
-            run(port)
+            verify(port)
         finally:
             proc.kill()
             proc.wait(timeout=5)

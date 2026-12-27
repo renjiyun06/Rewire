@@ -51,7 +51,7 @@ impl Schedule {
     }
 }
 
-pub(super) struct Heartbeat<'a> {
+pub(crate) struct Heartbeat<'a> {
     wire: &'a Wire,
     lease: &'a Lease,
     stop: &'a AtomicBool,
@@ -60,7 +60,7 @@ pub(super) struct Heartbeat<'a> {
 }
 
 impl<'a> Heartbeat<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         wire: &'a Wire,
         lease: &'a Lease,
         stop: &'a AtomicBool,
@@ -75,16 +75,16 @@ impl<'a> Heartbeat<'a> {
         }
     }
 
-    pub(super) fn retrying(&self) -> bool {
+    pub(crate) fn retrying(&self) -> bool {
         !self.schedule.delay.is_zero()
     }
 
-    pub(super) fn wait_time(&self, max: Duration) -> Duration {
+    pub(crate) fn wait_time(&self, max: Duration) -> Duration {
         let wake = self.schedule.next.min(self.schedule.deadline);
         max.min(wake.saturating_duration_since(Instant::now()))
     }
 
-    pub(super) fn confirmed(&mut self) {
+    pub(crate) fn confirmed(&mut self) {
         self.schedule.confirmed(Instant::now());
         (self.report)(true);
     }
@@ -124,9 +124,9 @@ impl<'a> Heartbeat<'a> {
         }
     }
 
-    // Each poll performs at most one HTTP request. Keep reading Codex events
+    // Each poll performs at most one HTTP request. Keep reading executor events
     // during backoff, including turns that complete while the link is down.
-    pub(super) fn poll(&mut self, usage: Option<Usage>) -> Result<Option<Value>> {
+    pub(crate) fn poll(&mut self, usage: Option<Usage>) -> Result<Option<Value>> {
         ensure!(!self.stop.load(Ordering::Acquire), "代理正在退出");
         let Some(timeout) = self.schedule.timeout(Instant::now())? else {
             return Ok(None);
@@ -153,7 +153,7 @@ impl<'a> Heartbeat<'a> {
     }
 
     // Before a turn exists, keep it on hold until the relay confirms ownership.
-    pub(super) fn before_start(&mut self) -> Result<bool> {
+    pub(crate) fn before_start(&mut self) -> Result<bool> {
         loop {
             if let Some(reply) = self.poll(None)? {
                 return Ok(reply["pause"] == true);

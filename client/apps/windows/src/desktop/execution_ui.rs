@@ -1,10 +1,12 @@
 //! The draft is bound to both a stable session and one registration generation.
 use super::*;
-use crate::execution::{Profile, Settings};
+use crate::execution::{Executor, Profile, Settings};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Page {
     Overview,
+    Executors,
+    Publishers,
     Models,
     Efforts,
 }
@@ -15,6 +17,7 @@ pub(super) struct Editor {
     binding: String,
     base: Profile,
     draft: Settings,
+    publisher: Option<String>,
 }
 impl Editor {
     fn matches(&self, s: &Desktop) -> bool {
@@ -60,6 +63,7 @@ pub(super) fn open(s: &mut Desktop) {
             binding: binding.clone(),
             base: base.clone(),
             draft: base.current.clone(),
+            publisher: None,
         });
     }
 }
@@ -69,9 +73,19 @@ fn cancel(s: &mut Desktop) {
         s.error.clear()
     }
 }
+fn busy(s: &Desktop) -> bool {
+    s.pending || s.control.as_ref().is_none_or(|c| c.busy)
+}
+fn publisher(id: &str) -> &str {
+    id.split_once('/').map_or("其他", |(p, _)| p)
+}
 fn save(s: &mut Desktop) {
     let Some(e) = &s.editor else { return };
-    if s.working || !e.matches(s) || e.draft.validate(&e.base.options).is_err() {
+    if s.working
+        || !e.matches(s)
+        || (e.draft.executor != e.base.current.executor && busy(s))
+        || e.draft.validate(&e.base.options).is_err()
+    {
         return;
     }
     if e.draft == e.base.current {
@@ -101,9 +115,25 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
             .help_side(rune::Side::Left);
     };
     let cur = &p.current;
-    let model = title(&cur.model);
+    let pi = cur.executor == Executor::Pi;
+    let model = if pi {
+        format!(
+            "Pi · {}",
+            cur.model.rsplit('/').next().unwrap_or(&cur.model)
+        )
+    } else {
+        title(&cur.model)
+    };
     let effort = title(&cur.effort);
     let expanded = s.editor.is_some();
+    let info = if pi {
+        format!("Pi · OpenRouter，{}，思考强度 {effort}", cur.model)
+    } else {
+        format!(
+            "Codex，模型 {model}，思考强度 {effort}，Fast {}",
+            if cur.fast { "开" } else { "关" }
+        )
+    };
     let mut chip = row()
         .key("session-options")
         .min_w(0.)
@@ -112,10 +142,7 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
         .has_popup(rune::HasPopup::Dialog)
         .expanded(expanded)
         .focusable(true)
-        .label(format!(
-            "会话设置，{model}，{effort}，Fast {}",
-            if cur.fast { "开" } else { "关" }
-        ))
+        .label(format!("会话设置，{info}"))
         .cursor(rune::Cursor::Pointer)
         .items_center()
         .gap(SPACE_SM)
@@ -125,12 +152,7 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
         .fill(c(if expanded { COLOR_HOVER } else { SIDEBAR }))
         .hover(c(COLOR_SUBTLE));
     if !expanded {
-        chip = chip
-            .help(format!(
-                "模型 {model}，思考强度 {effort}，Fast {}",
-                if cur.fast { "开" } else { "关" }
-            ))
-            .help_side(rune::Side::Bottom);
+        chip = chip.help(info).help_side(rune::Side::Bottom);
     }
     let short = model.strip_prefix("GPT-").unwrap_or(&model);
     let shown = if compact {
@@ -173,7 +195,13 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
                 .gap(SPACE_XS)
                 .child(
                     label(
-                        if cur.fast { "Fast 开" } else { "Fast 关" },
+                        if pi {
+                            "OpenRouter"
+                        } else if cur.fast {
+                            "Fast 开"
+                        } else {
+                            "Fast 关"
+                        },
                         TYPE_UI,
                         if cur.fast { WEIGHT_SELECTED } else { WEIGHT_UI },
                         if cur.fast { INK } else { SUB },
@@ -235,13 +263,14 @@ fn row_link(
     name: &'static str,
     value: String,
     page: Page,
+    enabled: bool,
 ) -> El {
-    row()
+    let row = row()
         .key(key)
         .label(format!("{name}，{value}"))
         .role("button")
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
+        .focusable(enabled)
+        .aria_disabled(!enabled)
         .items_center()
         .gap(SPACE_SM)
         .radius(RADIUS_ROW)
@@ -259,7 +288,11 @@ fn row_link(
                 .min_w(0.)
                 .help_when_truncated(value),
         )
-        .child(icon(&CHEVRON_RIGHT, 13.).color(c(QUIET)))
+        .child(icon(&CHEVRON_RIGHT, 13.).color(c(QUIET)));
+    if !enabled {
+        return row;
+    }
+    row.cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut Desktop| {
             if !s.working
                 && let Some(edit) = &mut s.editor
@@ -330,12 +363,21 @@ fn fast_switch(enabled: bool, supported: bool) -> El {
 
 pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
     let draft = &e.draft;
-    let selected_model = e.base.options.iter().find(|m| m.id == draft.model);
+    let pi = draft.executor == Executor::Pi;
+    let switching = draft.executor != e.base.current.executor;
+    let has_choice = e.base.options.iter().any(|m| m.executor != draft.executor);
+    let options = || {
+        e.base
+            .options
+            .iter()
+            .filter(|m| m.executor == draft.executor)
+    };
+    let selected_model = options().find(|m| m.id == draft.model);
     let can_fast = selected_model.is_some_and(|m| m.fast);
     let mut pane = col()
         .key("execution-settings")
         .role("dialog")
-        .label("本会话的模型和思考强度")
+        .label("执行器与模型")
         .modal(true, cancel)
         .focus_return("session-options")
         .anchored_fit(
@@ -356,19 +398,88 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
     // Reuse a single floating surface. A selection returns to the three rows,
     // with the draft still scoped to this exact session and registration.
     if e.page != Page::Overview {
-        let models = e.page == Page::Models;
-        let (id, heading) = if models {
-            ("models", "模型")
-        } else {
-            ("efforts", "思考强度")
+        let (id, heading) = match e.page {
+            Page::Executors => ("executors", "执行器"),
+            Page::Publishers => ("publishers", "OpenRouter · 厂商"),
+            Page::Models => ("models", "模型"),
+            _ => ("efforts", "思考强度"),
         };
         let mut list = col().w_full();
-        let count = if models {
-            for m in &e.base.options {
+        let count = if e.page == Page::Executors {
+            let mut count = 0;
+            for kind in [Executor::Codex, Executor::Pi] {
+                if !e.base.options.iter().any(|m| m.executor == kind) {
+                    continue;
+                }
+                count += 1;
+                list = list.child(choice(
+                    format!("executor-{kind:?}"),
+                    kind.name().into(),
+                    draft.executor == kind,
+                    move |s, _| {
+                        if s.working || busy(s) {
+                            return;
+                        }
+                        if let Some(edit) = &mut s.editor {
+                            if edit.draft.executor != kind {
+                                edit.publisher = None;
+                                edit.draft = if kind == edit.base.current.executor {
+                                    edit.base.current.clone()
+                                } else {
+                                    Settings {
+                                        executor: kind,
+                                        model: String::new(),
+                                        ..Default::default()
+                                    }
+                                };
+                            }
+                            edit.page = if edit.draft.model.is_empty() {
+                                if kind == Executor::Pi {
+                                    Page::Publishers
+                                } else {
+                                    Page::Models
+                                }
+                            } else {
+                                Page::Overview
+                            };
+                        }
+                    },
+                ));
+            }
+            count
+        } else if e.page == Page::Publishers {
+            let vendors = options()
+                .map(|m| publisher(&m.id))
+                .collect::<std::collections::BTreeSet<_>>();
+            for v in &vendors {
+                let vendor = v.to_string();
+                list = list.child(choice(
+                    format!("publisher-{v}"),
+                    title(v),
+                    !draft.model.is_empty() && publisher(&draft.model) == *v,
+                    move |s, _| {
+                        if !s.working
+                            && let Some(edit) = &mut s.editor
+                        {
+                            edit.publisher = Some(vendor.clone());
+                            edit.page = Page::Models;
+                        }
+                    },
+                ));
+            }
+            vendors.len()
+        } else if e.page == Page::Models {
+            let mut count = 0;
+            for m in options().filter(|m| !pi || Some(publisher(&m.id)) == e.publisher.as_deref()) {
+                count += 1;
                 let target = m.clone();
                 list = list.child(choice(
                     format!("model-{}", m.id),
-                    title(&m.id),
+                    if pi {
+                        m.id.rsplit('/').next().unwrap_or(&m.id).into()
+                    } else {
+                        title(&m.id)
+                    },
                     m.id == draft.model,
                     move |s, _| {
                         if !s.working
@@ -380,7 +491,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
                     },
                 ));
             }
-            e.base.options.len()
+            count
         } else if let Some(m) = selected_model {
             for name in &m.efforts {
                 let pick = name.clone();
@@ -422,7 +533,11 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             .child(label(count.to_string(), TYPE_NOTE, WEIGHT_NOTE, QUIET))
             .on_press(|s: &mut Desktop| {
                 if let Some(e) = &mut s.editor {
-                    e.page = Page::Overview
+                    e.page = if e.page == Page::Models && e.draft.executor == Executor::Pi {
+                        Page::Publishers
+                    } else {
+                        Page::Overview
+                    }
                 }
             });
         return pane
@@ -443,9 +558,11 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             );
     }
     let stale = !e.matches(s);
-    let valid = draft.validate(&e.base.options).is_ok();
+    let valid = (!switching || !busy(s)) && draft.validate(&e.base.options).is_ok();
     let mut actions = row().items_center().gap(SPACE_SM).w_full();
-    if Settings::default().validate(&e.base.options).is_ok() {
+    if (e.base.current.executor == Executor::Codex || !busy(s))
+        && Settings::default().validate(&e.base.options).is_ok()
+    {
         actions = actions.child(
             row()
                 .key("restore-options")
@@ -492,32 +609,57 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             QUIET,
         ))
     } else {
-        actions = actions.child(button("save-options", "保存", true, |s, _| save(s)));
+        actions = actions.child(button(
+            "save-options",
+            if switching { "切换" } else { "保存" },
+            true,
+            |s, _| save(s),
+        ));
     }
     let notice = if !s.error.is_empty() {
         Some(s.error.as_str())
     } else if stale {
         Some("连接或设置已变化，请重新加载。")
+    } else if switching && busy(s) {
+        Some("会话空闲后可切换执行器。")
+    } else if switching {
+        Some("切换将开启全新上下文，保留聊天记录。")
     } else if !valid {
         Some("当前配置不可用，请重新选择。")
     } else {
         None
     };
-    let next_call = s.control.as_ref().is_some_and(|c| c.current_call.is_some()) || s.pending;
+    let next_call = busy(s);
     pane = pane
-        .h(if notice.is_some() {
-            204.
-        } else if next_call {
-            179.
-        } else {
-            155.
-        })
+        .h((if pi { 0. } else { CONTROL_NORMAL })
+            + if notice.is_some() {
+                204.
+            } else if next_call {
+                179.
+            } else {
+                155.
+            })
+        .child(row_link(
+            "choose-executor",
+            &MODEL,
+            "执行器",
+            draft.executor.name().into(),
+            Page::Executors,
+            has_choice && !busy(s),
+        ))
         .child(row_link(
             "choose-model",
             &MODEL,
             "模型",
-            title(&draft.model),
-            Page::Models,
+            if draft.model.is_empty() {
+                "请选择模型".into()
+            } else if pi {
+                draft.model.clone()
+            } else {
+                title(&draft.model)
+            },
+            if pi { Page::Publishers } else { Page::Models },
+            options().next().is_some(),
         ))
         .child(row_link(
             "choose-effort",
@@ -525,8 +667,12 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             "思考强度",
             title(&draft.effort),
             Page::Efforts,
-        ))
-        .child(fast_switch(draft.fast, can_fast))
+            selected_model.is_some(),
+        ));
+    if !pi {
+        pane = pane.child(fast_switch(draft.fast, can_fast));
+    }
+    pane = pane
         .child(el().h(SPACE_XS))
         .child(line())
         .child(el().h(SPACE_XS));
@@ -541,9 +687,14 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
         );
     } else if next_call {
         pane = pane.child(
-            label("下次调用生效", TYPE_NOTE, WEIGHT_NOTE, QUIET)
-                .key("execution-next-call")
-                .px(SPACE_SM),
+            label(
+                "空闲后可切换执行器，模型设置下次调用生效",
+                TYPE_NOTE,
+                WEIGHT_NOTE,
+                QUIET,
+            )
+            .key("execution-next-call")
+            .px(SPACE_SM),
         );
     }
     pane.child(actions)
@@ -566,6 +717,7 @@ pub(super) fn sample() -> Profile {
     .into_iter()
     .enumerate()
     .map(|(i, id)| Model {
+        executor: Executor::Codex,
         id: id.into(),
         efforts: [
             "low",

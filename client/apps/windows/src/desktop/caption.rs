@@ -214,7 +214,7 @@ pub(super) fn panel(s: &Desktop, tab: Menu) -> El {
             .child(command(
                 "menu-model",
                 &MODEL,
-                "模型与思考强度",
+                "执行器与模型",
                 s.in_chat() && !s.working && s.profile.is_some() && s.binding.is_some(),
                 |s, _| execution_ui::open(s),
             )),

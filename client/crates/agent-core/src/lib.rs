@@ -1,14 +1,15 @@
-//! Shared Rewire node protocol and Codex execution. No window or service loop.
+//! Shared Rewire node protocol and local executors. No window or service loop.
 pub mod activity;
 pub mod codex;
 pub mod config;
 pub mod execution;
-pub mod host;
 #[cfg(windows)]
 #[path = "platform/windows_guide.rs"]
 pub mod guide;
+pub mod host;
 #[cfg(feature = "desktop")]
 pub mod message_time;
+pub mod pi;
 #[cfg(windows)]
 #[path = "platform/windows.rs"]
 pub mod process;
