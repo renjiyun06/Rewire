@@ -119,13 +119,15 @@ python3 -B server/test-image-storage.py . --test-snapshot
 1. [`server/install-remote-activity.st`](server/install-remote-activity.st) 加载主机状态、远程活动条和取消当前调用的操作。
 2. [`server/install-remote-create.st`](server/install-remote-create.st) 加载远程新建会话、主机版本和桌面端显示取消按钮所需的能力标记。
 3. [`server/install-web-activity.st`](server/install-web-activity.st) 加载手机网页的[主机状态](server/web-https.md#手机查看主机状态)、[远程活动](server/web-https.md#手机活动条)和取消操作。
-4. [`server/install-executors.st`](server/install-executors.st) 加载执行器设置、代理能力协商和网页选项。如果已经安装前三项，此次只需执行第四项并刷新页面。
+4. [`server/install-executors.st`](server/install-executors.st) 加载执行器设置、代理能力协商和网页选项。更新网页后请刷新页面。
+5. [`server/install-agent-reconnect.st`](server/install-agent-reconnect.st) 更新代理接入和注册超时处理。已安装前四项的镜像可直接执行第五项，运行中的代理会在下次连接时使用新设置。
 
 以上脚本共享最新源码，旧镜像请依次执行完再接入客户端。脚本都不会保存镜像。下面的回环测试使用临时镜像。第二项还需要本机 Pi、Node.js 和构建后的 Linux 代理，模型由本机模拟，无需密钥。
 
 ```sh
 python3 -B server/test-remote-activity.py
 python3 -B server/test-pi.py /path/to/rewire-agent
+python3 -B server/test-agent-reconnect.py
 ```
 
 测试使用独立镜像，覆盖单机状态、并发查看、活动转发、暂停与继续、旧版兼容、跨主机新建、重名、重连和并发提交。取消测试还覆盖过期点击、结果先返回、暂停后取消和程序调用。
@@ -135,7 +137,9 @@ python3 -B server/test-pi.py /path/to/rewire-agent
 <details>
 <summary><strong>断线重连</strong> · Windows 和 Ubuntu 代理从 0.23.2 起支持</summary>
 
-心跳超时或连接中断时，代理显示「正在重连」，保留当前任务并使用同一租约重试。恢复后继续原轮次，不重复提交。
+代理启动或重新连接时，先登记主机，再发送可用模型列表。服务端提前增大 TCP 接收缓冲区。读完注册请求头后，正文读取耗时达到 8 秒的注册会被拒绝，避免旧请求占住在线记录。此限制只适用于注册，语音和附件沿用原来的超时时间。
+
+执行任务期间心跳超时或连接中断时，代理显示「正在重连」，保留当前任务并使用同一租约重试。恢复后继续原轮次，不重复提交。
 
 - 单次请求最多等待 8 秒。重试前依次等待 1 秒、2 秒，此后每次等待 4 秒。
 - 从上次确认租约起，包含请求和等待在内，最多重试 40 秒。超时仍未恢复时，代理请求中断当前轮次。
@@ -193,7 +197,9 @@ cd ~/Rewire
 > [!IMPORTANT]
 > 打包和归档不会更新网页下载、替换正在运行的代理或保存镜像。局域网页下载的是运行中镜像内的 Windows 包。
 
-部署下载包时，同步更新 [`agent/lan.json`](agent/lan.json) 的 `download.version` 和 `download.sha256`。在项目对应的镜像中执行以下代码，从已归档的 Windows 包更新下载页。脚本会先检查文件大小、格式和 SHA-256，失败时保留原下载。
+部署下载包时，同步更新 [`agent/lan.json`](agent/lan.json) 的 `download.version` 和 `download.sha256`。运行 `python3 -B server/test-agent-reconnect.py --with-package` 可以在临时镜像中验证发布时的接单响应。
+
+在项目对应的镜像中执行以下代码，从已归档的 Windows 包更新下载页。脚本先检查文件大小、格式和 SHA-256，校验过程中定期让其他请求运行，失败时保留原下载。
 
 ```smalltalk
 | root |

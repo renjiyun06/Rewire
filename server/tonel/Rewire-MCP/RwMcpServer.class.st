@@ -227,6 +227,18 @@ RwMcpServer >> checkVersion: rpc headers: headers [
     ^ nil
 ]
 
+{ #category : 'rewire-mcp' }
+RwMcpServer >> configureReceiveBuffer: socket [
+    "The Pharo socket plugin takes a native 32-bit option here. On Linux,
+    configure the listener so new connections inherit the larger TCP window.
+    A platform without this option must still be able to serve requests."
+    [ | bytes |
+      bytes := ByteArray new: 4.
+      bytes unsignedLongAt: 1 put: 131072.
+      socket setOption: 'SO_RCVBUF' value: bytes asString ]
+        on: Error do: [ :error | nil ]
+]
+
 { #category : 'node sessions' }
 RwMcpServer >> dispatch: request [
     | rpc response invalid headers status path allowed peer canPost |
@@ -262,6 +274,12 @@ RwMcpServer >> dispatch: request [
     rpc := [ STONJSON fromString: request contents ] on: Error do: [ :err |
         ^ self reply: (protocol failure: -32700 message: 'Parse error' id: nil) status: 400 ].
     path = '/agent' ifTrue: [
+        "The agent abandons hello after eight seconds. A late catalogue must
+        never reclaim the node after leave or block the next registration."
+        ((rpc isKindOf: Dictionary) and: [ (rpc at: 'op' ifAbsent: [ nil ]) = 'hello' ]) ifTrue: [ | started |
+            started := headers at: 'X-Rewire-Body-Started' ifAbsent: [ nil ].
+            (started isNil or: [ (Time millisecondsSince: started asInteger) >= 8000 ])
+                ifTrue: [ ^ self reply: nil status: 408 ] ].
         response := Rewire agentRequest: rpc from: peer.
         ^ self reply: response status: (((response at: 'reason' ifAbsent: [ nil ]) = 'upgrade-required') ifTrue: [ 409 ] ifFalse: [ 200 ]) ].
     invalid := self checkVersion: rpc headers: headers.
@@ -294,7 +312,8 @@ RwMcpServer >> initialize [
 { #category : 'rewire-mcp' }
 RwMcpServer >> installReader [
     "Do not keep consumed request buffers in a live snapshot."
-    http reader: [ :stream | self readRequestFrom: stream ]
+    http reader: [ :stream | self readRequestFrom: stream ].
+    http serverSocket ifNotNil: [ :socket | self configureReceiveBuffer: socket ]
 ]
 
 { #category : 'rewire-mcp' }
@@ -376,19 +395,17 @@ RwMcpServer >> readRequestFrom: stream [
         (request headers at: 'Origin' ifAbsent: [nil]) isNil and: [
         (stream isKindOf: SocketStream) and: [
             self class allowsExecutionFrom: (ZnNetworkingUtils ipAddressToString: stream socket remoteAddress) ] ] ] ] ].
-    "The 8 KiB receive buffer stalls large POSTs on the LAN. Reuse the native
-    32-bit socket hint for web upload blocks without changing the reader limit."
-    ((request contentLength ifNil: [ 0 ]) >= 65536 and: [
-        large or: [ (stream isKindOf: SocketStream) and: [
+    "Also cover existing keep-alive sockets. A Pi catalogue can stall well
+    below 64 KiB. The browser block threshold and all entity limits stay intact."
+    ((large and: [ (request contentLength ifNil: [ 0 ]) >= 2048 ]) or: [
+        (request contentLength ifNil: [ 0 ]) >= 65536 and: [ (stream isKindOf: SocketStream) and: [
             request method = #POST and: [ request uri pathPrintString = '/node/sessions' and: [
                 (request headers at: 'X-Rewire-Upload' ifAbsent: [ nil ]) = 'block-v1' ] ] ] ] ])
-        ifTrue: [
-            [ | bytes |
-              bytes := ByteArray new: 4.
-              bytes unsignedLongAt: 1 put: 131072.
-              stream socket setOption: 'SO_RCVBUF' value: bytes asString ]
-                on: Error do: [ :error | nil ] ].
+        ifTrue: [ self configureReceiveBuffer: stream socket ].
     large ifTrue: [
+        "Overwrite any client value. Start after headers, excluding idle time
+        between requests on a reused connection."
+        request headers at: 'X-Rewire-Body-Started' put: Time millisecondClockValue asString.
         options := (ZnCurrentOptions value ifNil: [ ZnOptions globalDefault ]) clone.
         options at: #maximumEntitySize put: 12582912.
         options during: [ request readEntityFrom: stream ] ]
@@ -422,7 +439,9 @@ RwMcpServer >> start [
     self installReader.
     http start.
     100 timesRepeat: [
-        http isListening ifTrue: [ ^ self ].
+        http isListening ifTrue: [
+            self configureReceiveBuffer: http serverSocket.
+            ^ self ].
         (Delay forMilliseconds: 20) wait ].
     http stop.
     self error: 'Rewire HTTP could not bind ', self class authority
