@@ -226,6 +226,30 @@ Pharo 代码在镜像中维护。运行中的修改立即生效，只有明确�
 
 代理打包只读取 `client/` 和 `design/`，不会带入镜像、会话或网关私钥。
 
+### 恢复加密备份
+
+首次部署请使用 [`workbench/clean/`](workbench/clean/)。[`workbench/backup/`](workbench/backup/) 保存同一次备份中的 `Rewire.image` 和 `Rewire.changes`。两个文件打包后用 Zstandard 压缩、GnuPG 加密，再按 45 MiB 分卷。Git 只跟踪加密分卷和校验清单，原地保存镜像不会自动更新备份。解密密钥需要在仓库外另行保管。
+
+在受信任的主机上，将环境变量 `REWIRE_IMAGE_KEY` 设为密钥文件的绝对路径。在仓库根目录用 Bash 执行以下命令。命令只解包到新建的私有目录，不启动或覆盖服务。
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  test -r "${REWIRE_IMAGE_KEY:?请先指定密钥文件路径}"
+  restore=$(mktemp -d "${TMPDIR:-/tmp}/rewire-restore-XXXXXXXX")
+  cd workbench/backup
+  sha256sum --strict -c SHA256SUMS
+  cat Rewire.image.tar.zst.gpg.part-[0-9][0-9][0-9] |
+    gpg --batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 \
+        --output "$restore/pair.tar.zst" --decrypt 3<"$REWIRE_IMAGE_KEY"
+  tar --zstd --keep-old-files --no-same-owner --no-same-permissions \
+      -xf "$restore/pair.tar.zst" -C "$restore" Rewire.image Rewire.changes
+  unlink "$restore/pair.tar.zst"
+  printf '已恢复到 %s\n' "$restore"
+)
+```
+
 ## 网页资源核对
 
 核对网页或运行依赖 Tonel 的测试前，先在对应的 Pharo 镜像中求值。
@@ -255,7 +279,7 @@ node design/check.mjs
 | [`client/`](client/) | 两端代理与共享核心。Ubuntu 上使用 [`package.sh`](client/package.sh)，Windows 本机构建使用 [`package.ps1`](client/package.ps1) |
 | [`client/packaging/`](client/packaging/) | 工具准备、格式校验、归档和下载页模板。平台打包材料分别放在 [`windows/`](client/packaging/windows/) 和 [`ubuntu/`](client/packaging/ubuntu/) |
 | [`server/`](server/) | [服务端类源码](server/tonel/)、网页素材、测试、部署模板、资源生成和历史升级脚本 |
-| [`workbench/`](workbench/) | [`clean/`](workbench/clean/) 下的公开镜像、配套源码和服务配置。运行镜像与私有变更记录仅保留在本机 |
+| [`workbench/`](workbench/) | [`clean/`](workbench/clean/) 下的公开镜像、配套源码和服务配置，以及 [`backup/`](workbench/backup/) 下的加密运行镜像备份 |
 | [`agent/`](agent/) · [`agent.ps1`](agent.ps1) | 局域网测试和 Windows 辅助脚本 |
 | [`design/`](design/) · [`prototypes/`](prototypes/) | 共享样式、图标和预览生成工具 |
 | `releases/` | 本机按版本归档的安装包和说明 |

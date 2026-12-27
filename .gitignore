@@ -13,8 +13,12 @@
 !/server/
 !/workbench/
 
-# Only the clean distribution image is public. Runtime snapshots stay local.
+# Track the clean image and sealed backup parts. Keep live files and keys local.
 /workbench/*
+!/workbench/backup/
+/workbench/backup/*
+!/workbench/backup/Rewire.image.tar.zst.gpg.part-[0-9][0-9][0-9]
+!/workbench/backup/SHA256SUMS
 !/workbench/clean/
 /workbench/clean/*
 !/workbench/clean/Rewire.image

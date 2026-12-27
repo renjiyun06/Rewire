@@ -2,6 +2,7 @@
 * -text
 *.image binary
 *.changes binary
+/workbench/backup/*.gpg.part-* binary -delta
 /workbench/*.sources binary
 *.png binary
 *.ico binary
