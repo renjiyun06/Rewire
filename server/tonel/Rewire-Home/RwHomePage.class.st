@@ -1026,6 +1026,7 @@ function drawModel(focus){
     }
     render("");body.append(items);
   }else{
+    const hasChoice=p.options.some(o=>executorOf(o)!==kind);
     const rows=[["executors","executor","执行器",executorName(kind)],
       ["models","model","模型",d.model?(pi?piLabel(d.model):pretty(d.model)):"请选择模型"],
       ["efforts","effort","思考强度",selected?pretty(d.effort):"—"]];
@@ -1034,7 +1035,7 @@ function drawModel(focus){
       button.prepend(actionIcon(glyph));
       button.append(label("span",value),actionIcon("chevron-right","next"));
       button.title=value;
-      button.disabled=!editable||(key==="efforts"&&!selected)||(key==="executors"&&(editor.busy||!p.options.some(o=>executorOf(o)!==kind)));
+      button.disabled=!editable||(key==="efforts"&&!selected)||(key==="executors"&&(editor.busy||!hasChoice));
       body.append(button);
     }
     if(!pi){
@@ -1045,8 +1046,9 @@ function drawModel(focus){
       fast.dataset.tip=editable&&!selected?.fast?"当前模型不支持 Fast":"回复更快，用量更高";
       body.append(fast);
     }
+    const busyHint=hasChoice?"空闲后可切换执行器，设置下轮生效":"模型设置将在下次调用时生效";
     const note=!target.group.ready?"代理离线，暂时无法修改":!canWrite?"此设备仅可查看模型设置":
-      !p.options.length?"当前电脑未提供可选模型，请检查代理版本或连接。":editor.busy?"空闲后可切换执行器，模型设置下次调用生效":
+      !p.options.length?"当前电脑未提供可选模型，请检查代理版本或连接。":editor.busy?busyHint:
       !valid&&d.model?"当前配置不可用，请重新选择。":"";
     if(note)body.append(label("p",note,"option-note"));
     const actions=label("div","","panel-actions");

@@ -1,6 +1,6 @@
 # Rewire · Windows 代理
 
-> Windows 和 Ubuntu 的正式包在 Ubuntu 上统一构建。见[打包与归档](README.md#在-ubuntu-上打包)。本机完成归档后可打开 `releases/0.24.1/index.html`。
+> Windows 和 Ubuntu 的正式包在 Ubuntu 上统一构建。见[打包与归档](README.md#在-ubuntu-上打包)。本机完成归档后可打开 `releases/0.24.2/index.html`。
 
 下文假设 Ubuntu 上的项目目录为 `~/Rewire/`。Windows 本机构建示例使用 `D:\Rewire`，可换成自己的源码目录。代理在当前用户的应用数据目录中运行任务。文中的地址以 Ubuntu 上的 `192.168.1.11:47663` 为例。Windows 无需启动 Pharo。打开[对话](http://192.168.1.11:47663/)即可选择会话，桌面浏览器左下角可下载 Windows 代理。手机可用 [HTTPS 对话](https://192.168.1.11:47664/) 添加到主屏幕，首次使用请先[核对证书](server/web-https.md)。
 

@@ -362,6 +362,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
     let pi = draft.executor == Executor::Pi;
     let switching = draft.executor != e.base.current.executor;
     let has_choice = e.base.options.iter().any(|m| m.executor != draft.executor);
+    let is_busy = busy(s);
     let options = || {
         e.base
             .options
@@ -558,9 +559,9 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             );
     }
     let stale = !e.matches(s);
-    let valid = (!switching || !busy(s)) && draft.validate(&e.base.options).is_ok();
+    let valid = (!switching || !is_busy) && draft.validate(&e.base.options).is_ok();
     let mut actions = row().items_center().gap(SPACE_SM).w_full();
-    if (e.base.current.executor == Executor::Codex || !busy(s))
+    if (e.base.current.executor == Executor::Codex || !is_busy)
         && Settings::default().validate(&e.base.options).is_ok()
     {
         actions = actions.child(
@@ -620,30 +621,22 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
         Some(s.error.as_str())
     } else if stale {
         Some("连接或设置已变化，请重新加载。")
-    } else if switching && busy(s) {
+    } else if switching && is_busy {
         Some("会话空闲后可切换执行器。")
     } else if !valid && !draft.model.is_empty() {
         Some("当前配置不可用，请重新选择。")
     } else {
         None
     };
-    let next_call = busy(s);
+    // Fit the overview to the rows and the measured height of the notice.
     pane = pane
-        .h((if pi { 0. } else { CONTROL_NORMAL })
-            + if notice.is_some() {
-                204.
-            } else if next_call {
-                179.
-            } else {
-                155.
-            })
         .child(row_link(
             "choose-executor",
             &EXECUTOR,
             "执行器",
             draft.executor.name().into(),
             Page::Executors,
-            has_choice && !busy(s),
+            has_choice && !is_busy,
         ))
         .child(row_link(
             "choose-model",
@@ -674,26 +667,27 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
         .child(el().h(SPACE_XS))
         .child(line())
         .child(el().h(SPACE_XS));
-    if let Some(msg) = notice {
-        pane = pane.child(
+    let hint = if has_choice {
+        "空闲后可切换执行器，设置下轮生效"
+    } else {
+        "模型设置将在下次调用时生效"
+    };
+    if let Some(msg) = notice.or_else(|| is_busy.then_some(hint)) {
+        let note = if notice.is_some() {
             label(msg, TYPE_NOTE, WEIGHT_NOTE, DANGER)
-                .w_full()
-                .px(SPACE_SM)
-                .wrap()
-                .max_lines(2)
-                .help_when_truncated(msg),
-        );
-    } else if next_call {
-        pane = pane.child(
-            label(
-                "空闲后可切换执行器，模型设置下次调用生效",
-                TYPE_NOTE,
-                WEIGHT_NOTE,
-                QUIET,
+        } else {
+            label(msg, TYPE_NOTE, WEIGHT_NOTE, QUIET).key("execution-next-call")
+        };
+        pane = pane
+            .child(
+                note.w_full()
+                    .min_w(0.)
+                    .px(SPACE_SM)
+                    .wrap()
+                    .max_lines(2)
+                    .help_when_truncated(msg),
             )
-            .key("execution-next-call")
-            .px(SPACE_SM),
-        );
+            .child(el().h(SPACE_SM));
     }
     pane.child(actions)
 }

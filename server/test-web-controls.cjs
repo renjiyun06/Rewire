@@ -79,6 +79,7 @@ const fixture=async narrow=>{
     $("question").value="留在会话一";$("question").dispatchEvent(new w.Event("input"));
     click("usage");assert.equal($("new-context").disabled,true);
     click("model");assert.equal($("usage-panel").hidden,true);assert.equal($("switch-fast").disabled,true);
+    assert.equal(d.querySelector("#model-panel .option-note").textContent,"模型设置将在下次调用时生效");
     checkGlyph("#executors","executor");checkGlyph("#models","model");checkGlyph("#efforts","effort");
     checkGlyph("#switch-fast","fast");checkGlyph("#reset-options","reset");
     checkGlyph("#"+statusId,"spinner");checkGlyph("#send","send");
@@ -161,6 +162,7 @@ const fixture=async narrow=>{
     assert.equal(input.value,"留在会话一");
     control.busy=true;await refresh();click("model");
     assert.equal($("executors").disabled,true);assert.equal($("reset-options").disabled,true);
+    assert.equal(d.querySelector("#model-panel .option-note").textContent,"空闲后可切换执行器，设置下轮生效");
     control.busy=false;await refresh();click("reset-options");click("save-options");await tick();
     assert.ok(!$("fast").hidden&&!$("fast-divider").hidden);assert.equal($("fast").textContent,"Fast 关");
     assert.equal(epoch,2);assert.deepEqual(post.at(-1).settings,current);assert.deepEqual(errors,[]);

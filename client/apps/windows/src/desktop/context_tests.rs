@@ -271,11 +271,52 @@ fn single_header_keeps_identity_meter_fast_and_action_under_resize() {
             );
         }
     }
-    let s = status_fixture("running", false, false);
-    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
-    settle(&mut rt);
-    press(&mut rt, "session-options");
-    assert!(rect(&rt, "execution-next-call").is_some());
+}
+
+#[test]
+fn busy_execution_hint_fits_above_actions_at_display_scales() {
+    use super::activity_tests::rect;
+    use crate::execution::{Executor, Model};
+    for dpi in [1., 1.25, 1.5, 1.75, 2.] {
+        for (state, waiting, dual, pi) in [
+            ("running", false, false, false),
+            ("", true, true, false),
+            ("suspended", true, true, true),
+        ] {
+            let mut s = status_fixture(state, state == "suspended", waiting);
+            if dual {
+                let profile = s.profile.as_mut().unwrap();
+                let model = Model {
+                    executor: Executor::Pi,
+                    id: "vendor/model".into(),
+                    efforts: vec!["high".into()],
+                    fast: false,
+                };
+                if pi {
+                    profile.current.select(&model);
+                }
+                profile.options.push(model);
+            }
+            let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, dpi));
+            settle(&mut rt);
+            press(&mut rt, "session-options");
+            let [x, y, w, h] = rect(&rt, "execution-settings").unwrap();
+            let hint = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("execution-next-call"))
+                .unwrap();
+            let [left, top, width, height] = hint.rect;
+            let [tw, th] = hint.text_size.unwrap();
+            assert_eq!(hint.text.unwrap().contains("切换执行器"), dual);
+            assert!(left >= x + SPACE_SM - 1. && left + width <= x + w - SPACE_SM + 1.);
+            assert!(tw <= width - 2. * SPACE_SM + 1. && th <= height + 1.);
+            for key in ["cancel-options", "save-options"] {
+                let [_, by, _, bh] = rect(&rt, key).unwrap();
+                assert!(by >= top + height + SPACE_XS && by + bh <= y + h - SPACE_SM + 1.);
+            }
+        }
+    }
 }
 
 #[test]
