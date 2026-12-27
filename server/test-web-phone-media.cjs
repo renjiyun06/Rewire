@@ -100,10 +100,10 @@ function simulate(){
   window.AudioContext=FakeAudio;
 }
 
-async function run(engine,browser,w,h){
+async function run(engine,browser,w,h,desktop=false){
   const context=await browser.newContext({viewport:{width:w,height:h},screen:{width:w,height:h},
-    hasTouch:true,isMobile:true,serviceWorkers:"block",acceptDownloads:true,
-    userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 EdgiOS/136.0 Mobile/15E148"});
+    hasTouch:!desktop,isMobile:!desktop,serviceWorkers:"block",acceptDownloads:true,
+    userAgent:desktop?undefined:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 EdgiOS/136.0 Mobile/15E148"});
   const page=await context.newPage(),errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.setDefaultTimeout(5500);
@@ -115,7 +115,8 @@ async function run(engine,browser,w,h){
     }
   };
   const loc=name=>page.locator("#"+name);
-  const tap=async name=>loc(name).tap();
+  const click=item=>desktop?item.click():item.tap();
+  const tap=name=>click(loc(name));
   const snap=async name=>{
     if(process.env.REWIRE_MEDIA_PROOF)
       await page.screenshot({path:path.join(process.env.REWIRE_MEDIA_PROOF,engine+"-"+w+"-"+name+".png")});
@@ -137,6 +138,44 @@ async function run(engine,browser,w,h){
       const chooser=page.waitForEvent("filechooser");
       await tap("attach");await (await chooser).setFiles(files);
     };
+    if(desktop){
+      const paste=(entries,text="")=>page.evaluate(({entries,text})=>{
+        const files=entries.map(name=>new File([name],name,{type:name.endsWith(".png")?"image/png":"text/plain"}));
+        const e=new Event("paste",{bubbles:true,cancelable:true});
+        Object.defineProperty(e,"clipboardData",{value:{files,getData:key=>key==="text/plain"?text:""}});
+        return !document.activeElement.dispatchEvent(e);
+      },{entries,text});
+      await field.fill("开头替换结尾");
+      await field.evaluate(e=>e.setSelectionRange(2,4));
+      assert.ok(await paste(["截图.png"],"忽略预览"));
+      await editor.waitFor();
+      assert.ok(await editor.evaluate(e=>document.activeElement===e));
+      assert.ok(await paste(["A.txt","报告.pdf"]));
+      assert.ok(await paste([],"插入\r\n两行"));
+      assert.equal(await editor.textContent(),"开头截图.pngA.txt报告.pdf插入\n两行结尾");
+      assert.equal(await page.evaluate(()=>uploads.length),0);
+      await editor.evaluate(e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true})));
+      assert.equal(await page.evaluate(()=>uploads.length),0);
+      await editor.press("Enter");await editor.waitFor({state:"hidden"});
+      assert.deepEqual(await page.evaluate(()=>lastPacket.parts.map(p=>p.text||p.name)),
+        ["开头","截图.png","A.txt","报告.pdf","插入\n两行结尾"]);
+      if(engine==="chromium"){
+        // Native Ctrl+V in a fresh headless profile, using a generated one-pixel PNG.
+        await context.grantPermissions(["clipboard-read","clipboard-write"]);
+        await field.fill("图片");
+        await page.evaluate(async()=>{
+          const canvas=document.createElement("canvas");
+          canvas.width=canvas.height=1;
+          const png=await new Promise(r=>canvas.toBlob(r));
+          await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);
+        });
+        await field.press("Control+v");await editor.waitFor();
+        assert.match(await editor.innerText(),/\.png/i);
+        await editor.locator(".drop-part").click();
+        await field.waitFor();
+      }
+      await page.evaluate(()=>uploads.length=0);
+    }
     await field.fill("前文后文");
     await field.evaluate(e=>e.setSelectionRange(2,2));
     await choose([file]);
@@ -146,15 +185,17 @@ async function run(engine,browser,w,h){
     await until(()=>window.streams===1&&!!window.feed);
     await page.evaluate(()=>feed(1200));await page.waitForTimeout(340);
     await snap("recording");
-    assert.equal(await loc("voice-clock").textContent(),"00:01");
+    assert.equal(await loc("voice-clock").textContent(),desktop?"正在录音 00:01":"00:01");
     assert.equal(await loc("pause-voice").getAttribute("aria-label"),"暂停录音");
-    await tap("phone-more");await tap("toggle-pause");await until(()=>sample.control.paused);
+    if(!desktop)await tap("phone-more");
+    await tap("toggle-pause");await until(()=>sample.control.paused);
     assert.equal(await page.evaluate(()=>streams),1);
     assert.equal(await loc("toggle-pause").getAttribute("aria-label"),"继续会话");
     await tap("pause-voice");
     assert.equal(await page.evaluate(()=>streams),0);
     assert.equal(await loc("pause-voice").getAttribute("aria-label"),"继续录音");
-    await tap("phone-more");await tap("toggle-pause");await until(()=>!sample.control.paused);
+    if(!desktop)await tap("phone-more");
+    await tap("toggle-pause");await until(()=>!sample.control.paused);
     assert.equal(await page.evaluate(()=>streams),0);
     assert.ok(await loc("voice-levels").isHidden());
     await snap("paused");
@@ -164,11 +205,12 @@ async function run(engine,browser,w,h){
     assert.equal(await editor.textContent(),"前文项目明细.xlsx语音 00:02后文");
     assert.equal(await page.evaluate(()=>uploads.length),0);
     await snap("draft");
-    await editor.locator("[data-audio] bdi").tap();
+    await click(editor.locator("[data-audio] bdi"));
     await until(()=>document.querySelector("#mixed-editor [data-audio] use").getAttribute("href")==="#rw-pause");
-    await editor.locator("[data-audio] bdi").tap();
+    await click(editor.locator("[data-audio] bdi"));
     const switchTo=async index=>{
-      await tap("picker-open");await page.locator("button[data-session]").nth(index).tap();
+      if(!await loc("session-list").isVisible())await tap("picker-open");
+      await click(page.locator("button[data-session]").nth(index));
       await until(()=>!document.getElementById("attach").disabled);
     };
     await switchTo(1);assert.equal(await field.inputValue(),"");
@@ -188,11 +230,11 @@ async function run(engine,browser,w,h){
     assert.equal(await history.locator("p").textContent(),"前文项目明细.xlsx语音 00:02后文");
     assert.ok(!(await loc("history").innerText()).includes("不应显示"));
     await snap("sent");
-    await history.locator("[data-audio]").tap();
+    await click(history.locator("[data-audio]"));
     await until(()=>[...document.querySelectorAll(".mine [data-audio] use")].at(-1)?.getAttribute("href")==="#rw-pause");
-    await history.locator("[data-audio]").tap();
+    await click(history.locator("[data-audio]"));
     const download=page.waitForEvent("download");
-    await history.locator(".sent-part").first().tap();
+    await click(history.locator(".sent-part").first());
     const d=await download;
     assert.equal(d.suggestedFilename(),file.name);
     assert.deepEqual(fs.readFileSync(await d.path()),file.buffer);
@@ -200,7 +242,7 @@ async function run(engine,browser,w,h){
     assert.equal(await page.evaluate(()=>streams),0);assert.ok(await editor.isHidden());
     await choose([{...file,name:"音频.wav",buffer:Buffer.from("raw")}]);
     assert.equal(await editor.locator("[data-audio]").count(),0);
-    await editor.locator(".drop-part").tap();assert.ok(await field.isVisible());
+    await click(editor.locator(".drop-part"));assert.ok(await field.isVisible());
     await field.fill("测试");
     await choose([{...file,name:"A.txt",buffer:Buffer.alloc(0)}]);
     await editor.evaluate(e=>{e.focus();getSelection().collapse(e,e.childNodes.length)});
@@ -223,14 +265,14 @@ async function run(engine,browser,w,h){
     await page.evaluate(()=>{window.loseReceipt=true;window.simulateRetry=true});
     await tap("send");await editor.waitFor({state:"hidden"});
     assert.equal(await page.evaluate(()=>lastPacket.text),"");
-    await page.locator(".voice-retry button").tap();
+    await click(page.locator(".voice-retry button"));
     await until(()=>!!window.retried);
     assert.equal(await page.locator(".voice-retry").count(),0);
     await field.fill("开头");
     await choose([{...file,name:"A.txt",buffer:Buffer.from("A")}]);
     await editor.evaluate(e=>{e.focus();getSelection().collapse(e,e.childNodes.length)});
     await page.keyboard.insertText("追加");
-    await page.keyboard.press("Enter");
+    await page.keyboard.press(desktop?"Shift+Enter":"Enter");
     await page.keyboard.insertText("第二行");
     await choose([{...file,name:"B.pdf",buffer:Buffer.from("B")}]);
     await tap("send");await editor.waitFor({state:"hidden"});
@@ -246,12 +288,12 @@ async function run(engine,browser,w,h){
         };
       });
       await tap("voice");
-      await until(()=>document.getElementById("voice-clock").textContent==="00:01");
+      await until(()=>document.getElementById("voice-clock").textContent.endsWith("00:01"));
       await tap("finish-voice");
       await editor.waitFor();
       assert.match(await editor.textContent(),/语音 00:0[12]/);
       await page.evaluate(()=>fixtureSource.close());
-      await editor.locator(".drop-part").tap();
+      await click(editor.locator(".drop-part"));
       console.log("PASS native Web Audio capture via synthesized stream",engine);
     }else console.log("Using simulated audio transport on port without Web Audio",engine);
     await page.evaluate(()=>{sample.access="read";window.dispatchEvent(new Event("online"))});
@@ -264,7 +306,7 @@ async function run(engine,browser,w,h){
     assert.equal(await page.evaluate(()=>streams),0);
     assert.equal(await loc("room-warning").locator("a").count(),1);
     assert.deepEqual(errors,[]);
-    console.log("PASS phone media",engine,w,h);
+    console.log("PASS",desktop?"desktop media and paste":"phone media",engine,w,h);
   }catch(err){
     console.error("failure",engine,w,errors,await loc("room-warning").textContent().catch(()=>""));
     if(process.env.REWIRE_MEDIA_PROOF)await page.screenshot({path:path.join(process.env.REWIRE_MEDIA_PROOF,engine+"-"+w+"-failed.png")});
@@ -274,7 +316,10 @@ async function run(engine,browser,w,h){
 (async()=>{
   for(const engine of process.argv.length>2?process.argv.slice(2):["chromium","webkit"]){
     const browser=await pw[engine].launch({headless:true});
-    try{await run(engine,browser,engine==="webkit"?390:320,engine==="webkit"?844:568)}
+    try{
+      await run(engine,browser,940,680,true);
+      await run(engine,browser,engine==="webkit"?390:320,engine==="webkit"?844:568);
+    }
     finally{await browser.close()}
   }
 })().catch(e=>{console.error(e);process.exitCode=1});

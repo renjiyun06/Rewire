@@ -13,7 +13,11 @@ Class {
 		'history',
 		'historyRevision',
 		'icon',
-		'appearanceVersion'
+		'appearanceVersion',
+		'archivedAt',
+		'archiveVersion',
+		'pinOrder',
+		'pinVersion'
 	],
 	#category : 'Rewire-Codex',
 	#package : 'Rewire-Codex'
@@ -85,6 +89,23 @@ RwSession >> appearanceName: newName icon: newIcon ifVersion: serial [
 { #category : 'appearance' }
 RwSession >> appearanceVersion [
     ^ appearanceVersion ifNil: [ 0 ]
+]
+
+{ #category : 'session archive' }
+RwSession >> archiveBinding [
+    "A directory action is bound to one session, even when the viewer has
+    another conversation selected. Invalidate it after a turn, rename or move."
+    ^ id asString, '/', historyRevision asString, '/', self appearanceVersion asString
+]
+
+{ #category : 'session archive' }
+RwSession >> archiveVersion [
+    ^ archiveVersion
+]
+
+{ #category : 'session archive' }
+RwSession >> archivedAt [
+    ^ archivedAt
 ]
 
 { #category : 'relay' }
@@ -163,6 +184,8 @@ RwSession >> contextBinding: base [
     binding := base.
     ((self invocationRelay executionFor: id on: nil) at: 'epoch' ifAbsent: [nil])
         ifNotNil: [ :epoch | binding := base, '/e', epoch asString ].
+    "Do not accept a delayed send from before an archive/restore cycle."
+    self archiveVersion ifNotNil: [ :version | binding := binding, '/a', version asString ].
     history reverseDo: [ :item |
         (item at: 'contextAfter' ifAbsent: [ false ]) ifTrue: [
             ^ binding, '/', (item at: 'id') asString ] ].
@@ -172,6 +195,7 @@ RwSession >> contextBinding: base [
 { #category : 'private' }
 RwSession >> contextIssueFor: connection [
     "Caller holds the relay lock. A returned result may still have a worker winding down."
+    self isArchived ifTrue: [ ^ 'archived' ].
     (connection isNil or: [ (connection at: #ready) not ]) ifTrue: [ ^ 'not-ready' ].
     (self invocationRelay contextIdle: self) ifFalse: [ ^ 'busy' ].
     self hasContext ifFalse: [ ^ 'no-context' ].
@@ -192,6 +216,7 @@ RwSession >> currentCall [
 { #category : 'relay' }
 RwSession >> dispatch: aMessage question: text from: frame [
     | call async |
+    self isArchived ifTrue: [ self error: '会话已归档' ].
     (text isString and: [ text trimBoth isNotEmpty and: [ text size <= 65536 ] ])
         ifFalse: [ self error: 'Expected a question or message name of 1 to 65536 characters' ].
     async := #(#askAsync: #askAsync:with:) includes: aMessage selector.
@@ -277,6 +302,7 @@ RwSession >> executionSettings: settings ifVersion: serial [
     "Change only future leases. Check the executor and revision in the same transaction."
     ^ self invocationRelay withSession: self do: [ :connection | | relay |
         relay := self invocationRelay.
+        self isArchived ifTrue: [ ^ 'archived' ].
         (connection isNil or: [ (connection at: #ready) not ]) ifTrue: [ ^ 'not-ready' ].
         (connection includesKey: #models) ifFalse: [ ^ 'upgrade-required' ].
         (relay permitsSettings: settings on: connection) ifFalse: [ ^ 'invalid-profile' ].
@@ -345,6 +371,11 @@ RwSession >> initializeNode: owner key: local [
 { #category : 'object invocations' }
 RwSession >> invocationRelay [
     ^ Rewire relay
+]
+
+{ #category : 'session archive' }
+RwSession >> isArchived [
+    ^ archivedAt notNil
 ]
 
 { #category : 'session control' }
@@ -425,6 +456,17 @@ RwSession >> pause [
     ^ self invocationRelay setPaused: true for: self
 ]
 
+{ #category : 'session pinning' }
+RwSession >> pinBinding [
+    "Pinning never invalidates chat, context, or execution bindings."
+    ^ id asString, '/p', (pinVersion ifNil: [ 0 ]) asString
+]
+
+{ #category : 'session pinning' }
+RwSession >> pinOrder [
+    ^ pinOrder ifNil: [ 0 ]
+]
+
 { #category : 'rewire-codex' }
 RwSession >> printOn: stream [
  stream nextPutAll:'RwSession('; print: id; nextPutAll:' · '; nextPutAll: name; nextPut:$)
@@ -458,6 +500,8 @@ RwSession >> remember: aCall [
 
 { #category : 'history' }
 RwSession >> remember: aCall request: requestId [
+    "Some older relays append the turn before queue insertion."
+    self isArchived ifTrue: [ self error: '会话已归档' ].
     lastCall := aCall.
     history add: { 'id' -> aCall id copy. 'request' -> requestId copy.
        'question' -> aCall question copy. 'state' -> 'queued'. 'answer' -> ''.
@@ -487,6 +531,24 @@ RwSession >> revision [
 RwSession >> sessionStatus [
     "One coherent observation for business programs and inspectors."
     ^ self invocationRelay sessionStatusFor: self
+]
+
+{ #category : 'private' }
+RwSession >> setArchivedUnderLock: flag [
+    "RwRelay checks idleness and membership before changing this state.
+    Neither the transcript nor the executor thread is replaced."
+    flag ifTrue: [ self setPinnedUnderLock: false ].
+    archivedAt := flag ifTrue: [ DateAndTime now asUnixTime ].
+    historyRevision := historyRevision + 1.
+    archiveVersion := historyRevision
+]
+
+{ #category : 'private' }
+RwSession >> setPinnedUnderLock: flag [
+    "Use this node's order under the relay lock. No ties on quick successive clicks."
+    pinOrder := flag ifTrue: [
+        (homeNode sessions inject: 0 into: [ :highest :each | highest max: each pinOrder ]) + 1 ].
+    pinVersion := (pinVersion ifNil: [ 0 ]) + 1
 ]
 
 { #category : 'session control' }

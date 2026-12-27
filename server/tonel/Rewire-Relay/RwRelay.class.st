@@ -259,6 +259,10 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
     ^ lock critical: [ | configure creating writable targetId page view session profile issue |
         writable := self writableWebPeer: peer.
         (packet notNil and: [ writable not ]) ifTrue: [ ^ self reject: 'restricted' ].
+        (#('pin' 'unpin') includes: op) ifTrue: [
+            ^ self webPin: packet session: selectedId ].
+        (#('archive' 'unarchive') includes: op) ifTrue: [
+            ^ self webArchive: packet session: selectedId ].
         op = 'cancel-call' ifTrue: [
             packet keys asSet = #('op' 'binding' 'controlVersion' 'callId') asSet
                 ifFalse: [ ^ self reject: 'invalid-request' ].
@@ -282,6 +286,7 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
         page := self webSessionsFor: peer select: targetId since: (creating ifFalse: [ known ])
             sending: ((configure or: [ creating ]) ifFalse: [ packet ]).
         (page includesKey: 'reason') ifTrue: [ ^ page ].
+        self addWebPinsTo: page writable: writable.
         writable ifTrue: [ self addCreateBindingsTo: page ].
         view := page at: 'view'.
         view ifNil: [ ^ configure ifTrue: [ self reject: 'missing' ] ifFalse: [ page ] ].
@@ -532,7 +537,7 @@ RwRelay >> desktopPage: data record: record [
         issue := self sendMain: packet session: session record: record.
         issue ifNotNil: [ ^ self reject: issue ] ].
     version := (record at: #binding), '/', key, '/', session revision asString.
-    keys := (node sessions collect: #key) reject: [ :name | name = 'main' ].
+    keys := ((node sessions reject: #isArchived) collect: #key) reject: [ :name | name = 'main' ].
     page := { 'ok' -> true. 'key' -> key. 'sessions' -> (#('main'), keys sorted).
         'revision' -> version. 'pending' -> session isPending. 'stored' -> true } asDictionary.
     version = (data at: 'revision' ifAbsent: [ nil ]) ifFalse: [ page at: 'turns' put: session displayTurns ].
@@ -818,7 +823,7 @@ RwRelay >> permitsSettings: settings on: record [
 RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     "Recheck ownership on each poll. An outstanding take must not survive an exit or upgrade."
     | current result |
-    (#('browse' 'configure' 'new-context' 'pause' 'resume' 'cancel-call' 'appearance' 'create-session' 'voice-block') includes: op) ifTrue: [ self expire ].
+    (#('browse' 'configure' 'new-context' 'pause' 'resume' 'cancel-call' 'appearance' 'create-session' 'voice-block' 'archive' 'unarchive' 'pin' 'unpin') includes: op) ifTrue: [ self expire ].
     current := online detect: [ :entry | (entry at: #instance) = instance ]
         ifNone: [ ^ self reject: 'register' ].
     ((current at: #peer) = peer and: [ (current at: #name) = agent ])
@@ -831,6 +836,10 @@ RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     op = 'media' ifTrue: [ ^ self media: data ].
     op = 'retry-speech' ifTrue: [ self expire. ^ self retrySpeech: data record: current ].
     op = 'browse' ifTrue: [ ^ self browse: data record: current ].
+    (#('pin' 'unpin') includes: op) ifTrue: [
+        (current at: #sessionPin ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'invalid-op' ].
+        ^ self desktopPin: data ].
+    (#('archive' 'unarchive') includes: op) ifTrue: [ ^ self desktopArchive: data ].
     op = 'appearance' ifTrue: [ ^ self desktopAppearance: data record: current ].
     op = 'create-session' ifTrue: [ ^ self desktopCreate: data record: current ].
     op = 'new-context' ifTrue: [ ^ self desktopContext: data record: current ].
@@ -902,6 +911,9 @@ RwRelay >> queryString: fields [
 { #category : 'session control' }
 RwRelay >> queue: call onNode: nodeId [
     | job now |
+    "Last admission check for every caller, including held Smalltalk references.
+    Archiving and queue insertion share the relay lock."
+    call session isArchived ifTrue: [ self error: '会话已归档' ].
     now := Time millisecondClockValue.
     job := { #call -> call. #nodeId -> nodeId. #queued -> now } asDictionary.
     call session isPaused ifTrue: [ job at: #pausedAt put: now ].
@@ -962,6 +974,7 @@ RwRelay >> register: data agent: agent from: peer [
         online at: nodeId put: current ].
     (current at: #node) displayName: agent.
     current at: #controls put: ((data at: 'sessionControl' ifAbsent: [ nil ]) = 1).
+    current at: #sessionPin put: ((data at: 'sessionPin' ifAbsent: [ nil ]) = 1).
     current at: #hostVersion put: ((data at: 'hostVersion' ifAbsent: [ nil ]) = 1).
     current at: #activity put: ((data at: 'activityVersion' ifAbsent: [ nil ]) = 1).
     current at: #peer put: peer; at: #last put: Time millisecondClockValue;
@@ -1072,6 +1085,7 @@ RwRelay >> retrySpeech: data record: caller [
     | session record row call |
     session := self publishedSessionAt: (data at: 'id' ifAbsent: [nil]).
     session ifNil: [ ^ self reject: 'missing' ].
+    session isArchived ifTrue: [ ^ self reject: 'archived' ].
     record := self directoryEntries detect: [ :entry | (entry at: #node) == session node ] ifNone: [ ^ self reject: 'missing' ].
     (session contextBinding: (record at: #binding), '/', session id asString) = (data at: 'binding' ifAbsent: [nil])
         ifFalse: [ ^ self reject: 'reconnected' ].
@@ -1154,6 +1168,7 @@ RwRelay >> runMixed: call row: row [
 RwRelay >> sendMain: packet session: session record: record [
     "The page provides plain text only. Never interpret it as Smalltalk. Do not wait here."
     | text nonce call |
+    session isArchived ifTrue: [ ^ 'archived' ].
     ((packet isKindOf: Dictionary) and: [ packet includesKey: 'parts' ]) ifTrue: [
         ^ self submitMixed: packet session: session record: record ].
     ((packet isKindOf: Dictionary) and: [ packet size = 3 ]) ifFalse: [ ^ 'invalid-message' ].
@@ -1346,6 +1361,7 @@ RwRelay >> submit: call [
 { #category : 'mixed messages' }
 RwRelay >> submitMixed: packet session: session record: record [
     | blobs parts nonce call voice row |
+    session isArchived ifTrue: [ ^ 'archived' ].
     (((record at: #source ifAbsent: [ nil ]) = '桌面对话' or: [
         (record at: #webMedia ifAbsent: [ false ]) == true ]) and: [ packet size = 4 ])
         ifFalse: [ ^ 'invalid-message' ].
@@ -1618,6 +1634,7 @@ RwRelay >> voiceBlock: data record: caller [
     session := self publishedSessionAt: id.
     record := self recordForSessionId: id.
     record ifNil: [ ^ self reject: 'invalid-session' ].
+    session isArchived ifTrue: [ ^ self reject: 'archived' ].
     binding := session contextBinding: (record at: #binding), '/', id.
     binding = (data at: 'binding' ifAbsent: [ nil ]) ifFalse: [ ^ self reject: 'reconnected' ].
     pos := data at: 'position' ifAbsent: [ nil ].
@@ -1664,6 +1681,76 @@ RwRelay >> voiceBlock: data record: caller [
 { #category : 'session control' }
 RwRelay >> waitingCallsFor: session [
     ^ (self sessionStatusFor: session) at: #waitingCalls
+]
+
+{ #category : 'session pinning' }
+RwRelay >> addWebPinsTo: page writable: writable [
+    "Web and opted-in desktops sort a copy of each group, preserving the original order."
+    (page at: 'groups' ifAbsent: [ #() ]) do: [ :group |
+        (group at: 'sessions') do: [ :row |
+            (row at: 'main') ifFalse: [
+                (self publishedSessionAt: (row at: 'id')) ifNotNil: [ :session |
+                    row at: 'pinOrder' put: session pinOrder.
+                    writable ifTrue: [ row at: 'pinBinding' put: session pinBinding ] ] ] ] ]
+]
+
+{ #category : 'session pinning' }
+RwRelay >> webPin: packet session: id [
+    "Under the relay lock after the web write or agent registration check. Busy and
+    offline sessions can be organized without touching their workers."
+    | session pin |
+    (packet keys asSet = #('op' 'binding') asSet and: [ #('pin' 'unpin') includes: (packet at: 'op') ])
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    session := self publishedSessionAt: id.
+    session ifNil: [ ^ self reject: 'missing' ].
+    session key = 'main' ifTrue: [ ^ self reject: 'main-session' ].
+    session isArchived ifTrue: [ ^ self reject: 'archived' ].
+    pin := (packet at: 'op') = 'pin'.
+    ((packet at: 'binding') = session pinBinding and: [ pin ~= (session pinOrder > 0) ])
+        ifFalse: [ ^ self reject: 'stale-pin' ].
+    session setPinnedUnderLock: pin.
+    ^ { 'ok' -> true. 'id' -> id. 'pinOrder' -> session pinOrder.
+        'pinBinding' -> session pinBinding } asDictionary
+]
+
+{ #category : 'session pinning' }
+RwRelay >> desktopPin: data [
+    (data keys asSet = #('agent' 'instance' 'op' 'id' 'binding') asSet)
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    (data at: 'id') isString ifFalse: [ ^ self reject: 'invalid-session' ].
+    ^ self webPin: { 'op' -> (data at: 'op'). 'binding' -> (data at: 'binding') } asDictionary
+        session: (data at: 'id')
+]
+
+{ #category : 'session archive' }
+RwRelay >> desktopArchive: data [
+    "The registered desktop can organize a row other than the open conversation.
+    Return just its receipt, without switching the selected session."
+    (data keys asSet = #('agent' 'instance' 'op' 'id' 'binding') asSet)
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    (data at: 'id') isString ifFalse: [ ^ self reject: 'invalid-session' ].
+    ^ self webArchive: { 'op' -> (data at: 'op'). 'binding' -> (data at: 'binding') } asDictionary
+        session: (data at: 'id')
+]
+
+{ #category : 'session archive' }
+RwRelay >> webArchive: packet session: id [
+    "Under the relay lock after the web write or agent registration check. An offline
+    computer can still have its directory organized. Never cancel work."
+    | session flag |
+    (packet keys asSet = #('op' 'binding') asSet and: [ #('archive' 'unarchive') includes: (packet at: 'op') ])
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    self expire.
+    session := self publishedSessionAt: id.
+    session ifNil: [ ^ self reject: 'missing' ].
+    session key = 'main' ifTrue: [ ^ self reject: 'main-session' ].
+    flag := (packet at: 'op') = 'archive'.
+    (self contextIdle: session) ifFalse: [ ^ self reject: 'busy' ].
+    ((packet at: 'binding') = session archiveBinding and: [ flag ~= session isArchived ])
+        ifFalse: [ ^ self reject: 'stale-archive' ].
+    session setArchivedUnderLock: flag.
+    ^ { 'ok' -> true. 'id' -> id. 'archivedAt' -> session archivedAt.
+        'archiveBinding' -> session archiveBinding } asDictionary
 ]
 
 { #category : 'web mixed messages' }
@@ -1746,19 +1833,23 @@ RwRelay >> webCommit: packet tracks: state session: session record: record [
 
 { #category : 'web sessions' }
 RwRelay >> webGroupsFor: peer [
-    "Return stable session IDs and safe scalar metadata, never machine or thread identifiers."
-    ^ self directoryEntries collect: [ :record | | sessions |
+    "Older clients continue to see only the active directory. Both lists
+    refer to the original sessions and never expose a model thread."
+    ^ self directoryEntries collect: [ :record | | sessions entries |
         sessions := (record at: #node) sessions sorted: [ :a :b |
             a key = 'main' or: [ b key ~= 'main' and: [ a key < b key ] ] ].
-        { 'agent' -> (record at: #name). 'local' -> ((record at: #peer) = peer).
-          'ready' -> (record at: #ready).
-          'sessions' -> (sessions collect: [ :each | | state |
+        entries := sessions collect: [ :each | | state |
              state := self statusFor: each connection: record presenting: [ :job | job at: #call ].
              { 'id' -> each id asString. 'name' -> each name. 'main' -> (each key = 'main').
                'key' -> each key. 'icon' -> each icon. 'appearanceVersion' -> each appearanceVersion.
+               'archivedAt' -> each archivedAt. 'archiveBinding' -> each archiveBinding.
                'online' -> (state at: #online). 'paused' -> (state at: #paused).
                'busy' -> (state at: #busy). 'waiting' -> (state at: #waitingCalls) size.
-               'pending' -> each isPending } asDictionary ]) } asDictionary ]
+               'pending' -> each isPending } asDictionary ].
+        { 'agent' -> (record at: #name). 'local' -> ((record at: #peer) = peer).
+          'ready' -> (record at: #ready).
+          'sessions' -> (entries select: [ :entry | (entry at: 'archivedAt') isNil ]).
+          'archivedSessions' -> (entries reject: [ :entry | (entry at: 'archivedAt') isNil ]) } asDictionary ]
 ]
 
 { #category : 'web mixed messages' }
@@ -1771,6 +1862,7 @@ RwRelay >> webMedia: packet from: peer session: id [
     session := self publishedSessionAt: id.
     session ifNil: [ ^ self reject: 'missing' ].
     op := packet at: 'op'.
+    (session isArchived and: [ op ~= 'web-media' ]) ifTrue: [ ^ self reject: 'archived' ].
     record := self recordForSessionId: id.
     binding := session contextBinding: (record ifNil: [ 'offline' ] ifNotNil: [ record at: #binding ]), '/', id.
     (packet at: 'binding' ifAbsent: [ nil ]) = binding ifFalse: [ ^ self reject: 'reconnected' ].
@@ -1831,6 +1923,7 @@ RwRelay >> webSessionsFor: peer select: selectedId since: known sending: packet 
         record ifNil: [ packet ifNotNil: [ ^ self reject: 'missing' ] ] ifNotNil: [
             binding := selected contextBinding: (record at: #binding), '/', selectedId.
             packet ifNotNil: [
+                selected isArchived ifTrue: [ ^ self reject: 'archived' ].
                 (packet isKindOf: Dictionary) ifFalse: [ ^ self reject: 'invalid-message' ].
                 op := packet at: 'op' ifAbsent: [ nil ].
                 op = 'appearance'
@@ -1866,6 +1959,8 @@ RwRelay >> withExecution: page [
 RwRelay >> withExecution: page viewer: caller [
     | view session profile |
     self addCreateBindingsTo: page includeAgentVersions: true.
+    (caller at: #sessionPin ifAbsent: [ false ]) ifTrue: [
+        self addWebPinsTo: page writable: true ].
     view := page at: 'view' ifAbsent: [ nil ].
     view ifNil: [ ^ page ].
     self markCancellable: view.

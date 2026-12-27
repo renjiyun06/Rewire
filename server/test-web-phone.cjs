@@ -72,7 +72,7 @@ async function run(browser,engine,width,height,phone){
           if(!item.getClientRects().length ||(document.querySelector("dialog[open]")&&!item.closest("dialog")))continue;
           const r=item.getBoundingClientRect();
           if(r.x< -1||r.right>vw+1||item.scrollWidth>item.clientWidth+2)problems.push([item.id||item.className,r.x,r.right,item.scrollWidth,item.clientWidth]);
-          if(item.matches("dialog,.writebox,.reserved,#caption,#send,#question,#show-calls,#toggle-pause,#phone-usage,#phone-model,#hide-calls")&&(r.top< -1||r.bottom>vh+1))problems.push([item.id,r.y,r.bottom,vh]);
+          if(item.matches("dialog,.writebox,.media-tool,#caption,#send,#question,#show-calls,#toggle-pause,#phone-usage,#phone-model,#hide-calls")&&(r.top< -1||r.bottom>vh+1))problems.push([item.id,r.y,r.bottom,vh]);
         }
         return problems;
       });
@@ -93,17 +93,18 @@ async function run(browser,engine,width,height,phone){
     for(const [left,right,top,w] of mixed.parts)assert.ok(left>=-1&&right<=1&&top>=-1&&w>10,JSON.stringify(mixed.parts));
     assert.ok(mixed.parts[2][2]>mixed.parts[1][2]);
     assert.equal(await visible("phone-session"),phone);
-    assert.equal(await page.locator("a[download]").count(),phone?0:2);
+    assert.equal(await page.locator("a[download]").count(),phone?0:1);
+    if(!phone)assert.equal(await page.locator(".picker-foot a[download]").count(),1);
     assert.equal(await visible("phone-config"),phone);
     assert.equal(await page.locator(".privacy").count(),0);
     assert.doesNotMatch(await loc("session").innerText(),/局域网内|请勿发送密码或密钥/);
-    const tools=page.locator(".send-row button.reserved");
+    const tools=page.locator(".send-row button.media-tool");
     assert.equal(await tools.count(),2);
     for(const [i,glyph] of ["#rw-add","#rw-mic"].entries()){
       const tool=tools.nth(i);
       assert.ok(await tool.isVisible());
-      assert.equal(await tool.isDisabled(),!phone);
-      assert.equal(/暂未开放/.test(await tool.getAttribute("aria-label")),!phone);
+      assert.equal(await tool.isDisabled(),false);
+      assert.equal(await tool.getAttribute("aria-label"),i?"语音输入":"添加附件");
       assert.equal(await tool.locator("use").getAttribute("href"),glyph);
       assert.ok(await tool.locator("svg").evaluate(icon=>icon.getBBox().width>0&&icon.getBBox().height>0));
     }
@@ -215,14 +216,58 @@ async function run(browser,engine,width,height,phone){
       assert.deepEqual(errors,[]);
     };
     if(!phone){
-      assert.ok(await visible("session-tools")&&await visible("room-title")&&await visible("model"));
-      assert.ok(await visible("presence"));
+      assert.equal(await page.locator("#caption details").count(),0);
+      assert.ok(await visible("picker-open")&&await visible("room-title")&&await visible("model"));
+      assert.ok(!await visible("presence"));
+      const header=async()=>{
+        const boxes=await page.evaluate(()=>{
+          const rect=s=>document.querySelector(s).getBoundingClientRect().toJSON();
+          return [".room-head","#room-title","#edit-session","#model","#usage","#toggle-pause","#history"].map(rect);
+        });
+        const [bar,title,pencil,model,usage,pause,history]=boxes;
+        assert.equal(bar.top,0);
+        assert.equal(bar.height,40);
+        assert.ok(await loc("picker-open").evaluate(button=>{
+          const rect=s=>document.querySelector(s).getBoundingClientRect();
+          const b=button.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;
+          const rail=rect(".picker-head"),open=rail.width>0;
+          return button.getAttribute("aria-expanded")===String(open)&&
+            button.contains(document.elementFromPoint(x,y))&&Math.abs(y-rect(".room-head").height/2)<=1&&
+            (open?rect(".picker-head h2").right<b.left&&b.right<rail.right:b.left>=0&&b.right<rect(".room-head").left);
+        }),"sidebar toggle is reachable beside the wordmark or before the conversation title");
+        assert.equal(history.top,bar.bottom);
+        for(const r of [title,pencil,model,usage,pause]){
+          assert.ok(r.width>10&&r.left>=bar.left-1&&r.right<=bar.right+1&&r.top>=bar.top&&r.bottom<=bar.bottom,JSON.stringify(boxes));
+        }
+        assert.ok(title.right<=pencil.left&&pencil.right<=model.left&&model.right<=usage.left&&usage.right<=pause.left);
+        assert.ok(pencil.left-title.right<=5);
+      };
+      await header();
+      if(width>=740){
+        await loc("rail-width").press("Home");await header();
+        await loc("rail-width").press("End");await header();
+        await loc("rail-width").press("Enter");
+        await click("picker-open");await header();
+        assert.equal(await loc("header-waiting").innerText(),"排队 1");
+        await loc("picker-open").press("Enter");await header();
+        assert.ok(!await visible("header-waiting"));
+      }else{
+        await click("picker-open");
+        assert.ok(await visible("picker-close")&&!await visible("caption"));
+        await page.keyboard.press("Escape");
+        assert.ok(await loc("picker-open").evaluate(b=>document.activeElement===b));
+        await header();
+      }
+      await click("model");
+      const panel=await loc("model-panel").boundingBox();
+      assert.ok(panel.x>=0&&panel.x+panel.width<=width&&panel.y+panel.height<=height);
+      await page.keyboard.press("Escape");
       await loc("question").fill("  桌面消息  \n");await loc("question").press("Enter");
       assert.equal(await page.evaluate(()=>requests[0].text),"  桌面消息  \n");
       await manage();
       console.log("PASS desktop",engine,width,height);return;
     }
-    assert.ok(!await visible("room-title")&&!await visible("session-tools")&&!await visible("model"));
+    assert.ok(!await visible("room-title")&&!await visible("model"));
     await check("header");
     const caption=await loc("caption").innerText();
     assert.doesNotMatch(caption,/处理中/);
@@ -270,7 +315,7 @@ async function run(browser,engine,width,height,phone){
     assert.deepEqual(await page.locator(".send-row button").evaluateAll(items=>items.map(b=>b.id)),["attach","voice","send"]);
     assert.ok(await page.evaluate(()=>{
       const box=key=>document.getElementById(key).getBoundingClientRect();
-      const [add,mic]=Array.from(document.querySelectorAll(".send-row .reserved"),b=>b.getBoundingClientRect());
+      const [add,mic]=Array.from(document.querySelectorAll(".send-row .media-tool"),b=>b.getBoundingClientRect());
       const grip=box("show-calls"),more=box("phone-more"),send=box("send");
       const editor=document.querySelector(".writebox").getBoundingClientRect();
       const bar=getComputedStyle(document.getElementById("show-calls"),"::before");
@@ -342,7 +387,10 @@ async function run(browser,engine,width,height,phone){
     assert.ok(await visible("phone-processing"));
     await click("phone-more");await check("actions");
     assert.deepEqual(await loc("phone-actions").locator("button,a").evaluateAll(rows=>rows.map(item=>item.id)),["toggle-pause","menu-appearance","install"]);
-    await click("sheet-close");
+    await click("install");
+    assert.ok(await visible("install-help")&&!await visible("phone-sheet"));
+    await loc("install-help").locator("button").tap();
+    assert.ok(!await visible("install-help"));
     await click("picker-open");await check("picker");assert.ok(!await visible("caption"));
     await click("picker-close");
     const field=loc("question");
@@ -413,7 +461,7 @@ if(require.main===module)(async()=>{
   for(const engine of process.argv.length>2?process.argv.slice(2):["chromium","webkit"]){
     const browser=await pw[engine].launch({headless:true});
     try{
-      for(const [width,height,phone] of [[320,568,true],[390,844,true],[844,390,true],[430,932,true],[390,844,false],[1280,768,false]]){
+      for(const [width,height,phone] of [[320,568,true],[390,844,true],[844,390,true],[430,932,true],[390,844,false],[740,535,false],[1280,768,false]]){
         try{await run(browser,engine,width,height,phone)}catch(e){console.error(engine,width,height);throw e}
       }
     }finally{await browser.close()}

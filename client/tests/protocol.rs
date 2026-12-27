@@ -175,6 +175,237 @@ fn failed_voice_calls_report_http_status_and_do_not_commit() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn pin_requests_check_both_directory_and_receipt() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let viewer = wire::local(listener.local_addr()?);
+    let mut groups: [wire::Group; 1] = serde_json::from_value(json!([{
+        "agent":"Other", "local":false,"ready":false,
+        "sessions":[
+            {"id":"main","name":"主会话","main":true,"pending":false,"pinBinding":"m"},
+            {"id":"s","name":"项目","main":false,"pending":true,"paused":true,"waiting":2,
+             "pinBinding":"s/p0","pinOrder":0},
+            {"id":"old","name":"旧版本","main":false,"pending":false}],
+        "archivedSessions":[{"id":"a","name":"归档","main":false,"pending":false,
+            "archivedAt":1,"pinBinding":"a/p0"}]
+    }]))?;
+    let row = |id| wire::locate(&groups, id).unwrap().1.pin_request();
+    assert!(row("main").is_none() && row("a").is_none() && row("old").is_none());
+    let pin = row("s").unwrap();
+    assert!(pin.pin);
+    pin.check(&groups)?;
+    let mock = std::thread::spawn(move || -> Result<()> {
+        for (op, binding, body) in [
+            (
+                "pin",
+                "s/p0",
+                json!({"ok":true,"id":"s","pinOrder":2,"pinBinding":"s/p1"}),
+            ),
+            (
+                "unpin",
+                "s/p1",
+                json!({"ok":true,"id":"s","pinOrder":0,"pinBinding":"s/p2"}),
+            ),
+            (
+                "unpin",
+                "s/p1",
+                json!({"ok":true,"id":"x","pinOrder":0,"pinBinding":"s/p2"}),
+            ),
+            (
+                "unpin",
+                "s/p1",
+                json!({"ok":true,"id":"s","pinOrder":0,"pinBinding":"s/p1"}),
+            ),
+            (
+                "unpin",
+                "s/p1",
+                json!({"ok":true,"id":"s","pinOrder":2,"pinBinding":"s/p2"}),
+            ),
+            (
+                "unpin",
+                "s/p1",
+                json!({"ok":true,"id":"s","pinBinding":"s/p2"}),
+            ),
+            ("unpin", "s/p1", json!({"ok":false,"reason":"stale-pin"})),
+        ] {
+            let (socket, r) = receive(&listener, "/agent")?;
+            assert_eq!(
+                r,
+                json!({"agent":"LocalProbe","instance":r["instance"],
+                "op":op,"id":"s","binding":binding})
+            );
+            respond(socket, body.to_string())?;
+        }
+        Ok(())
+    });
+    viewer.set_pinned(&pin)?;
+    groups[0].sessions[1].pin_order = 2;
+    groups[0].sessions[1].pin_binding = "s/p1".into();
+    assert!(pin.check(&groups).is_err());
+    let undo = groups[0].sessions[1].pin_request().unwrap();
+    assert!(!undo.pin);
+    undo.check(&groups)?;
+    viewer.set_pinned(&undo)?;
+    for _ in 0..5 {
+        assert!(viewer.set_pinned(&undo).is_err());
+    }
+    mock.join().unwrap()
+}
+
+#[test]
+fn archive_requests_check_both_directory_and_receipt() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let viewer = wire::local(listener.local_addr()?);
+    let group: wire::Group = serde_json::from_value(json!({
+        "agent":"Other", "local":false,"ready":false,
+        "sessions":[{"id":"main","name":"主会话","main":true,"pending":false,"archiveBinding":"m"}],
+        "archivedSessions":[{"id":"s","name":"项目","main":false,"pending":false,
+            "archivedAt":42,"archiveBinding":"s/1"}]
+    }))?;
+    assert!(group.sessions[0].archive_request().is_none());
+    let groups = [group];
+    let undo = wire::locate(&groups, "s")
+        .unwrap()
+        .1
+        .archive_request()
+        .unwrap();
+    assert!(!undo.archive);
+    undo.check(&groups)?;
+    let mock = std::thread::spawn(move || -> Result<()> {
+        for body in [
+            json!({"ok":true,"id":"s","archivedAt":null,"archiveBinding":"s/2"}),
+            json!({"ok":true,"id":"x","archivedAt":null,"archiveBinding":"s/2"}),
+            json!({"ok":true,"id":"s","archivedAt":null,"archiveBinding":"s/1"}),
+            json!({"ok":true,"id":"s","archivedAt":42,"archiveBinding":"s/2"}),
+            json!({"ok":true,"id":"s","archiveBinding":"s/2"}),
+            json!({"ok":false,"reason":"stale-archive"}),
+        ] {
+            let (socket, r) = receive(&listener, "/agent")?;
+            assert_eq!(
+                r,
+                json!({"agent":"LocalProbe","instance":r["instance"],
+                "op":"unarchive","id":"s","binding":"s/1"})
+            );
+            respond(socket, body.to_string())?;
+        }
+        Ok(())
+    });
+    viewer.set_archived(&undo)?;
+    for _ in 0..5 {
+        assert!(viewer.set_archived(&undo).is_err());
+    }
+    mock.join().unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn desktop_pin_and_archive_never_redirect_the_chat_poller() -> Result<()> {
+    use agent::{Action, Control, Event};
+    use std::sync::{Arc, mpsc};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let wire = wire::local(listener.local_addr()?);
+    let instance = wire.instance.clone();
+    let mock = std::thread::spawn(move || -> Result<()> {
+        for step in 0..5 {
+            let (socket, r) = receive(&listener, "/agent")?;
+            assert_eq!(r["instance"], instance);
+            if step == 1 {
+                assert_eq!(
+                    r,
+                    json!({"agent":"LocalProbe","instance":instance,"op":"pin","id":"b","binding":"b/p0"})
+                );
+                respond(
+                    socket,
+                    json!({"ok":true,"id":"b","pinOrder":1,"pinBinding":"b/p1"}).to_string(),
+                )?;
+                continue;
+            }
+            if step == 3 {
+                assert_eq!(
+                    r,
+                    json!({"agent":"LocalProbe","instance":instance,"op":"archive","id":"b","binding":"b/1"})
+                );
+                respond(
+                    socket,
+                    json!({"ok":true,"id":"b","archivedAt":42,"archiveBinding":"b/2"}).to_string(),
+                )?;
+                continue;
+            }
+            assert_eq!(r["op"], "browse");
+            if step > 0 {
+                assert_eq!(r["id"], "a");
+                assert_eq!(r["revision"], "");
+            }
+            let mut remote = json!({"agent":"Other","local":false,"ready":true,"sessions":[],
+                "archivedSessions":[]});
+            if step < 4 {
+                remote["sessions"] = json!([{
+                    "id":"b","name":"项目","main":false,"pending":step==0,
+                    "archiveBinding":"b/1","pinOrder":step/2,"pinBinding":if step==0 {"b/p0"} else {"b/p1"}
+                }]);
+            } else {
+                remote["archivedSessions"] = json!([{
+                    "id":"b","name":"项目","main":false,"pending":false,
+                    "archiveBinding":"b/2","archivedAt":42
+                }]);
+            }
+            respond(
+                socket,
+                json!({"ok":true,"groups":[{"agent":"LocalProbe","local":true,"ready":true,
+                "sessions":[{"id":"a","name":"当前","main":true,"pending":false}]},remote],
+                "view":{"id":"a","revision":"1","binding":"A/a","pending":false,
+                    "stored":true,"turns":[]}})
+                .to_string(),
+            )?;
+        }
+        Ok(())
+    });
+    let (ctl, rx) = Control::new(
+        config::Config {
+            name: "LocalProbe".into(),
+            workspace: std::env::current_dir()?,
+        },
+        true,
+    );
+    let (tx, events) = mpsc::channel();
+    let panel = ctl.start_panel_fixture(wire, rx, Arc::new(move |event| tx.send(event).unwrap()));
+    let next = || events.recv_timeout(std::time::Duration::from_secs(5));
+    let Event::Chat(page, None, false) = next()? else {
+        panic!("initial page")
+    };
+    ctl.request(Action::Pin(
+        wire::locate(&page.groups, "b")
+            .unwrap()
+            .1
+            .pin_request()
+            .unwrap(),
+    ));
+    let Event::Chat(page, None, true) = next()? else {
+        panic!("page after pin")
+    };
+    assert_eq!(page.view.unwrap().id, "a");
+    assert_eq!(wire::locate(&page.groups, "b").unwrap().1.pin_order, 1);
+    ctl.request(Action::Archive(
+        wire::locate(&page.groups, "b")
+            .unwrap()
+            .1
+            .archive_request()
+            .unwrap(),
+    ));
+    let Event::Chat(page, None, true) = next()? else {
+        panic!("refreshed page")
+    };
+    assert_eq!(page.view.unwrap().id, "a");
+    assert_eq!(
+        wire::locate(&page.groups, "b").unwrap().1.archived_at,
+        Some(42)
+    );
+    ctl.stop_fixture();
+    ctl.request(Action::Refresh);
+    panel.join().unwrap();
+    mock.join().unwrap()
+}
+
 #[cfg(windows)]
 #[test]
 fn desktop_calls_route_over_the_local_registration() -> Result<()> {

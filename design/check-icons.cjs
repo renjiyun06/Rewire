@@ -20,6 +20,9 @@ assert.deepEqual(JSON.parse(read("design/session-icons.json")),data.sessions);
 assert.ok(read("client/apps/windows/src/desktop.rs").includes('include!("../../../../design/generated/action-icons.rs")'));
 assert.ok(read("client/apps/windows/src/desktop/session_editor.rs").includes('include!("../../../../../design/generated/session-icons.rs")'));
 const src=path.join(__dirname,"../client/apps/windows/src");
+for(const file of ["archive_ui.rs","caption.rs"]){
+  assert.match(read("client/apps/windows/src/desktop/"+file),/&SETTINGS\b/,file+" settings icon");
+}
 for(const file of fs.readdirSync(src,{recursive:true}).filter(n=>n.endsWith(".rs")&&n.startsWith("desktop"))){
   const s=fs.readFileSync(path.join(src,file),"utf8");
   assert.doesNotMatch(s,/\bsymbol!\(|<path\s/,file);
@@ -41,10 +44,12 @@ function check(doc,name,chat){
       const svg=doc.getElementById("session-icon-"+key);
       compare(svg,d,key);assert.equal(svg.dataset.title,label);
     }
-    // Native disabled controls must remain inert, including keyboard activation.
-    assert.deepEqual([...doc.querySelectorAll(".reserved")].map(b=>[
-      b.matches("button:disabled"),b.querySelector("use")?.getAttribute("href")
-    ]),[[true,"#rw-add"],[true,"#rw-mic"]]);
+    // Media controls start disabled until the chat enables them.
+    for(const [id,key] of [["attach","add"],["voice","mic"]]){
+      const button=doc.getElementById(id);
+      assert.ok(button?.matches("button:disabled"),name+" "+id);
+      assert.equal(button.querySelector("use")?.getAttribute("href"),"#rw-"+key,name+" "+id);
+    }
     const mark=fs.readFileSync(path.join(__dirname,"../client/assets/rewire.png"));
     assert.ok(doc.querySelector("#mark image")?.getAttribute("href")==="data:image/png;base64,"+mark.toString("base64"),name+" 42C");
     assert.equal(doc.querySelectorAll('svg.brand-icon use[href="#mark"]').length,2);

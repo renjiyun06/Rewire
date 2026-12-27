@@ -58,25 +58,32 @@ class LanTests(unittest.TestCase):
             tokens = (generated / "rewire.css").read_text("utf-8").rstrip()
             logo = (generated / "rewire.svg").read_text("utf-8").rstrip().replace(
                 "<svg ", '<svg class="wordmark" aria-hidden="true" ', 1)
-            normalized = body.replace("\r\n", "\n")
+            normalized = body.replace("\r\n", "\n").replace("\r", "\n")
             self.assertEqual(normalized.count(tokens), 1, "Check generated web tokens")
             self.assertEqual(normalized.count(logo), 1, "Check generated Rewire wordmark")
             names = set(re.findall(r"(--rw-[\w-]+)\s*:", tokens))
-            for asset in ("web-home.css", "web-chat.css", "web-home.js", "web-chat.js"):
-                source = (root / "server" / asset).read_text("utf-8").rstrip()
-                self.assertTrue(source in normalized, f"Check deployed {asset}")
-                if asset.endswith(".css"):
+            # Compare the bundled scripts (including host and phone controls) and styles
+            # to the checked-in Pharo methods. Raw JS still contains build placeholders.
+            home = (root / "server/tonel/Rewire-Home/RwHomePage.class.st").read_text("utf-8")
+            for asset in ("styles", "chatStyles", "script", "chatScript"):
+                start = f"RwHomePage class >> {asset} [\n    ^ '"
+                source = home.split(start, 1)[1].split("'\n]\n\n{ #category", 1)[0].replace("''", "'")
+                self.assertEqual(normalized.count(source), 1, f"Check deployed {asset}")
+                if asset in ("styles", "chatStyles"):
+                    source = source.removeprefix(tokens)
                     refs = set(re.findall(r"var\((--rw-[\w-]+)", source))
                     self.assertTrue(refs, asset)
                     self.assertFalse(refs - names, f"Unknown tokens in {asset}: {refs - names}")
-                    self.assertNotRegex(source, r"(?i)#[0-9a-f]{3,8}(?![\w-])|(?:rgb|hsl)a?\(")
+                    with self.subTest(css=asset):
+                        self.assertNotRegex(source, r"(?i)#[0-9a-f]{3,8}(?![\w-])|(?:rgb|hsl)a?\(")
             self.assertNotIn("--blue:", body)
             self.assertNotIn("@WORDMARK@", body)
-            self.assertIn('id="menu-context"', body)
+            for menu in ("session-tools", "view-tools", "help-tools", "menu-context"):
+                self.assertNotIn(f'id="{menu}"', body)
             self.assertIn('id="new-context"', body)
             self.assertIn('id="rw-tip"', body)
             self.assertIn('aria-keyshortcuts="Enter"', body)
-            self.assertIn("请勿发送密码或密钥", body)
+            self.assertIn("此设备仅可查看会话", body)
             self.assertIn('rel="manifest" href="/manifest.webmanifest"', body)
             self.assertIn('rel="apple-touch-icon"', body)
             self.assertIn('id="install"', body)
@@ -115,8 +122,8 @@ class LanTests(unittest.TestCase):
         try:
             conn.request("GET", "/")
             home = conn.getresponse().read().decode("utf-8")
-            self.assertEqual(home.count(f'href="{path}"'), 2)
-            self.assertEqual(home.count(f'download="{name}"'), 2)
+            self.assertEqual(home.count(f'href="{path}"'), 1)
+            self.assertEqual(home.count(f'download="{name}"'), 1)
             self.assertNotIn("Rewire-Agent-Windows-x64.zip", home)
             for method in ("HEAD", "GET"):
                 conn.request(method, path)

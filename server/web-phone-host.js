@@ -1,10 +1,31 @@
 // Host reads are independent of chat selection, drafts and the call queue.
-function createPhoneHost(){
+function createHostPage(){
   const sheet=el("host-dialog"),body=el("host-body"),state=el("host-state"),version=el("host-version");
   const note=el("host-note"),resources=el("host-resources");
   const charts=el("host-charts"),disks=el("host-disks"),quota=el("host-quota");
   const links=[el("phone-host-open"),el("sheet-host-open")];
   let page=null;
+  const chat=room.querySelector(".conversation");
+  if(!handset){
+    // Desktop uses an in-place page. Keep the picker usable and the chat mounted.
+    chat.append(sheet);
+    el("host-foot").hidden=false;
+    sheet.querySelector(".sheet-head").append(sheet.querySelector(".host-identity"));
+    el("host-back").addEventListener("click",close);
+  }
+  function selectHost(){
+    if(handset)return;
+    for(const link of picker.querySelectorAll("[data-host]")){
+      if(link.dataset.host===page?.id)link.setAttribute("aria-current","page");
+      else link.removeAttribute("aria-current");
+    }
+  }
+  function switchPage(active){
+    room.classList.toggle("viewing-host",active);
+    for(const node of chat.children)if(node!==sheet)node.inert=active;
+    selectHost();
+    progress.update();
+  }
 
   function capacity([used,total]){
     const unit=total>=2**40?["TB",2**40]:total>=2**30?["GB",2**30]:["MB",2**20];
@@ -66,7 +87,10 @@ function createPhoneHost(){
       segment=[];
     });
     block.append(svg);
-    if(space?.[1])block.append(label("div",capacity(space),"host-detail"));
+    if(space?.[1]){
+      const size=label("span",capacity(space),"host-detail");
+      if(handset)block.append(size);else block.firstChild.lastChild.before(size);
+    }
     return block;
   }
   function time(seconds,date=false){
@@ -155,7 +179,7 @@ function createPhoneHost(){
     if(!page||!sheet.open||document.hidden)return;
     const group=groups.find(g=>hostId(g)===page.id);
     if(group){
-      const name=agentTitle(group);
+      const name=headerAgent(group);
       if(el("host-name").textContent!==name)el("host-name").textContent=name;
     }
     const key=JSON.stringify([canWrite,!!group,group?.createBinding,group?.ready]);
@@ -166,18 +190,34 @@ function createPhoneHost(){
     message("","正在读取主机状态…");read(page);
   }
   function show(id){
-    if(!id||sheet.open||!groups.some(g=>hostId(g)===id))return;
+    if(!id||page?.id===id||!groups.some(g=>hostId(g)===id))return;
+    stop();
     page={id};
-    sheet.showModal();body.scrollTop=0;refresh();
+    if(handset)sheet.showModal();
+    else{
+      closePanel();
+      if(fullPicker())toggle(false);
+      media.leave();
+      switchPage(true);
+      if(!sheet.open)sheet.show();
+      el("host-title").focus({preventScroll:true});
+    }
+    body.scrollTop=0;refresh();
   }
   function close(){
+    if(!page)return;
     stop();page=null;
     sheet.close();el("host-name").textContent="";message("","");
+    if(!handset){
+      switchPage(false);
+      title.focus({preventScroll:true});
+    }
   }
   function hide(){
     if(page){stop();page.key=null;message("","正在读取主机状态…")}
   }
   function update(){
+    if(!handset){if(page){selectHost();refresh()}return}
     for(const link of links){
       link.disabled=!view||view.id!==id||!hostId(target?.group);
       if(link.disabled)link.removeAttribute("aria-label");
@@ -192,5 +232,5 @@ function createPhoneHost(){
   document.addEventListener("visibilitychange",()=>document.hidden?hide():refresh());
   window.addEventListener("pagehide",hide);
   window.addEventListener("pageshow",refresh);
-  return {show,update};
+  return {show,update,close};
 }

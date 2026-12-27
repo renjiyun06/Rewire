@@ -51,12 +51,13 @@ impl Panel {
 impl Desktop {
     pub(super) fn local_transcript(&self) -> bool {
         self.in_chat()
+            && !self.archived()
             && self.binding.is_some()
             && locate(&self.groups, &self.selected).is_some_and(|(g, _)| g.local)
     }
 
     fn has_queue(&self) -> bool {
-        self.in_chat() && self.binding.is_some() && self.control.is_some()
+        self.in_chat() && !self.archived() && self.binding.is_some() && self.control.is_some()
     }
 
     pub(super) fn has_drawer(&self) -> bool {

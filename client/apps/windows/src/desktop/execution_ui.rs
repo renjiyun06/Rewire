@@ -45,6 +45,9 @@ fn title(s: &str) -> String {
 }
 
 pub(super) fn open(s: &mut Desktop) {
+    if s.archived() {
+        return;
+    }
     s.menu = None;
     s.usage_open = false;
     if s.working {

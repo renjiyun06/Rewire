@@ -36,6 +36,7 @@ const WHITE: &str = COLOR_CANVAS;
 const DANGER: &str = COLOR_ERROR;
 include!("../../../../design/generated/action-icons.rs");
 mod activity_ui;
+mod archive_ui;
 mod caption;
 mod composer;
 mod context_ui;
@@ -134,6 +135,7 @@ struct Desktop {
     selected: String,
     heading: String,
     groups: Vec<Group>,
+    archive: archive_ui::Archive,
     session_images: HashMap<String, Pixels>,
     binding: Option<String>,
     revision: String,
@@ -183,6 +185,7 @@ impl Desktop {
             detail: "正在连接".into(),
             selected: String::new(),
             groups: Vec::new(),
+            archive: Default::default(),
             session_images: HashMap::new(),
             binding: None,
             revision: String::new(),
@@ -286,6 +289,10 @@ impl Desktop {
                     self.working = false;
                 }
             }
+            Event::DirectoryError(reason) => {
+                self.archive.issue = Some(reason);
+                self.working = false;
+            }
             Event::SyncError(error, explicit) => {
                 self.activity.bind(None);
                 self.ctl.watch(None);
@@ -317,6 +324,14 @@ impl Desktop {
                 }
                 let watch = crate::activity::remote::Watch::for_page(&page);
                 self.groups = page.groups;
+                if self.archive.menu.as_ref().is_some_and(|r| {
+                    locate(&self.groups, &r.archive.id)
+                        .and_then(|(_, row)| archive_ui::RowMenu::for_session(row))
+                        .as_ref()
+                        != Some(r)
+                }) {
+                    self.archive.menu = None;
+                }
                 session_editor::refresh_images(self);
                 self.binding = None;
                 if let Some(view) = page.view {
@@ -333,6 +348,11 @@ impl Desktop {
                     self.bind_transcript(view.local_thread_id);
                     self.revision = view.revision;
                     self.can_start_context = view.can_start_context;
+                    if self.archived() {
+                        self.profile = None;
+                        self.control = None;
+                        self.can_start_context = false;
+                    }
                     // A lost final HTTP response can still be confirmed by the
                     // next full history read. Never match on text or duration.
                     let confirmed = self.sent.get(&self.selected).is_some_and(|submission| {
@@ -396,11 +416,25 @@ impl Desktop {
         };
         // Cache the visible target so losing a peer never relabels its draft.
         self.heading = format!("{} · {}", agent_title(&self.groups, group), session.name);
+        let archived = session.archived_at.is_some();
+        let pending = session.pending;
+        if self.selected == id && archived && !self.archived() {
+            self.media.suspend();
+            self.editor = None;
+            self.context = None;
+            self.usage_open = false;
+            self.show_transcript(false);
+        }
+        if self.selected == id && !archived && self.archived() {
+            self.archive.showing = false;
+        }
+        self.archive.read_only = archived;
         if self.selected != id {
             self.activity.bind(None);
             self.ctl.watch(None);
             self.activity.reset_headline();
-            let pending = session.pending;
+            self.archive.showing = archived;
+            self.archive.issue = None;
             self.show_transcript(false);
             self.transcript.thread = None;
             // Text typed before the first directory response is for local main.
@@ -448,6 +482,7 @@ impl Desktop {
     }
     fn session_ready(&self) -> bool {
         self.in_chat()
+            && !self.archived()
             && matches!(self.state, State::Ready | State::Busy | State::Setup)
             && self.binding.is_some()
             && locate(&self.groups, &self.selected)
@@ -557,6 +592,9 @@ fn agent_title(groups: &[Group], g: &Group) -> String {
 fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
     let mut list = col().w_full().gap(CHAT_GROUP_GAP);
     for group in &s.groups {
+        if s.archive.showing && group.archived_sessions.is_empty() {
+            continue;
+        }
         let title = agent_title(&s.groups, group);
         let id = agent_id(group).to_owned();
         let selected_host = s.host.as_ref().is_some_and(|p| p.id.as_ref() == id);
@@ -611,7 +649,9 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
             .pr(SPACE_XS)
             .items_center()
             .child(host);
-        if let Some(target) = group.create_target() {
+        if !s.archive.showing
+            && let Some(target) = group.create_target()
+        {
             let (key, hint) = if group.local {
                 ("new".to_owned(), "新建本机会话".to_owned())
             } else {
@@ -642,21 +682,59 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
         let mut section = col()
             .w_full()
             .child(row().w_full().hover_group_pointer().child(header));
-        for session in &group.sessions {
+        let mut entries: Vec<_> = if s.archive.showing {
+            group.archived_sessions.iter().collect()
+        } else {
+            group.sessions.iter().collect()
+        };
+        if s.archive.showing {
+            entries.sort_by_key(|e| std::cmp::Reverse(e.archived_at));
+        } else {
+            // Keep the server's relative order for all unpinned rows.
+            entries.sort_by_key(|e| std::cmp::Reverse(e.pin_order));
+        }
+        for session in entries {
             let chosen = s.in_chat() && session.id == s.selected;
             let id = session.id.clone();
             let has_draft = s
                 .drafts
                 .get(&id)
                 .is_some_and(|d| !d.edit.text.trim().is_empty() || d.media.inserting());
+            let pinned = session.pin_order > 0;
+            let name = label(
+                &session.name,
+                TYPE_UI,
+                if chosen { WEIGHT_SELECTED } else { WEIGHT_UI },
+                if chosen { INK } else { SUB },
+            )
+            .help_when_truncated(&session.name)
+            .min_w(0.)
+            .max_lines(1);
+            let name = if pinned {
+                row()
+                    .grow(1.)
+                    .min_w(0.)
+                    .items_center()
+                    .gap(SPACE_XS)
+                    .child(name.shrink())
+                    .child(
+                        icon(session_editor::pin_icon(), TYPE_NOTE)
+                            .key(format!("session-pin-{id}"))
+                            .color(c(SUB))
+                            .help("已置顶"),
+                    )
+            } else {
+                name.grow(1.)
+            };
             let mut item = row()
                 .key(format!("item-{id}"))
                 .role("button")
                 .focusable(true)
                 .label(format!(
-                    "{} · {}{}{}",
+                    "{} · {}{}{}{}",
                     title,
                     session.name,
+                    if pinned { "，已置顶" } else { "" },
                     if has_draft { "，有草稿" } else { "" },
                     if session.paused {
                         "，已暂停"
@@ -668,36 +746,27 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                         "，空闲"
                     }
                 ))
-                .w_full()
+                .min_w(0.)
                 .h(CHAT_NAV_HEIGHT)
                 .items_center()
                 .pl(CHAT_NAV_INDENT - CONTROL_ICON)
-                .pr(SPACE_MD)
                 .gap(SPACE_SM)
                 .radius(RADIUS_ROW)
-                .fill(c(if chosen { CHAT_NAV_FILL } else { SIDEBAR }))
-                .hover(c(if chosen { CHAT_NAV_FILL } else { COLOR_HOVER }))
                 .child(session_editor::glyph(
                     s,
                     &session.icon,
                     if chosen { INK } else { SUB },
                 ))
-                .child(
-                    label(
-                        &session.name,
-                        TYPE_UI,
-                        if chosen { WEIGHT_SELECTED } else { WEIGHT_UI },
-                        if chosen { INK } else { SUB },
-                    )
-                    .help_when_truncated(&session.name)
-                    .grow(1.)
-                    .min_w(0.)
-                    .max_lines(1),
-                );
+                .child(name);
             if has_draft {
-                item = item.child(
-                    label("草稿", TYPE_NOTE, WEIGHT_NOTE, SUB).key(format!("has-draft-{id}")),
-                );
+                let compact = width < 200.
+                    && (pinned || session.paused || !group.ready || session.waiting > 0);
+                let marker = if compact {
+                    el().size(6., 6.).radius(3.).fill(c(SUB)).help("有草稿")
+                } else {
+                    label("草稿", TYPE_NOTE, WEIGHT_NOTE, SUB)
+                };
+                item = item.child(marker.key(format!("has-draft-{id}")));
             }
             if session.paused || !group.ready || session.waiting > 0 {
                 let mut tag = if session.paused {
@@ -712,41 +781,28 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 }
                 item = item.child(label(tag, TYPE_NOTE, WEIGHT_NOTE, SUB));
             } else if session.busy || session.pending {
-                item = item.child(spinner(TYPE_UI, SUB).help("正在处理"));
+                item = item.child(
+                    spinner(TYPE_UI, SUB)
+                        .key(format!("session-spinner-{id}"))
+                        .help("正在处理"),
+                );
             }
-            section = section.child(item.on_press(move |s: &mut Desktop, tx: &mut Tx| {
+            let item = item.on_press(move |s: &mut Desktop, tx: &mut Tx| {
                 s.navigate(Destination::Session(id.clone()), tx)
-            }));
+            });
+            section = section.child(archive_ui::session_row(s, session, item, chosen));
         }
         list = list.child(section);
     }
-    let mut options = row()
-        .key("settings")
-        .role("button")
-        .focusable(true)
-        .label("本机设置")
-        .w_full()
-        .h(CONTROL_NORMAL)
-        .px(SPACE_SM)
-        .items_center()
-        .gap(SPACE_SM)
-        .radius(RADIUS_ROW)
-        .hover(c(COLOR_HOVER))
-        .fill(c(if s.settings { TINT } else { SIDEBAR }))
-        .child(icon(&SETTINGS, CONTROL_ICON).color(c(SUB)))
-        .child(label(
-            "本机设置",
-            TYPE_UI,
-            WEIGHT_UI,
-            if s.settings { INK } else { SUB },
-        ));
-    if !matches!(s.state, State::Ready | State::Busy) {
-        let (badge, color) = s.badge();
-        options = options
-            .child(space())
-            .child(label(badge, TYPE_NOTE, WEIGHT_NOTE, color));
+    if s.archive.showing && archive_ui::count(s) == 0 {
+        list = list.child(
+            label("暂无已归档的会话", TYPE_UI, WEIGHT_UI, QUIET)
+                .key("archive-empty")
+                .px(SPACE_SM)
+                .wrap(),
+        );
     }
-    col()
+    let mut rail = col()
         .key("sidebar")
         .w(width)
         .h_full()
@@ -763,19 +819,26 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .h(CHAT_HEADER)
                 .child(s.logo.view(SPACE_XXL, scale).key("brand-mark"))
                 .child(s.logo.wordmark()),
-        )
-        .child(
-            col()
-                .key("list")
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(list),
-        )
-        .child(options.on_press(Desktop::enter_settings))
+        );
+    if s.archive.showing {
+        rail = rail.child(row().w_full().child(archive_ui::navigation(s, true)));
+    }
+    rail.child(
+        col()
+            .key(if s.archive.showing {
+                "archived-list"
+            } else {
+                "list"
+            })
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(list),
+    )
+    .child(archive_ui::footer(s))
 }
 // A single in-app tooltip style for the caption, toolbar and model picker.
 // Rune handles pointer rest, focus, screen-edge clamping and reduced motion.
@@ -924,63 +987,7 @@ fn assistant_message(key: String, value: &str, at: &MessageTime) -> El {
     dated_message(key, body, at, false)
 }
 
-fn chat(s: &Desktop, scale: f32, height: f32) -> El {
-    let mut content = col()
-        .key("history")
-        .w_full()
-        .gap(CHAT_TURN_GAP)
-        .py(SPACE_SM);
-    for (i, turn) in s.turns.iter().enumerate() {
-        let mut pair = col()
-            .w_full()
-            .gap(CHAT_PAIR_GAP)
-            .child(composer::incoming(s, i, turn));
-        if !turn.answer.is_empty() && turn.state != "cancelled" {
-            let key = format!("reply-{i}");
-            let reply = if turn.state == "completed" {
-                assistant_message(key, &turn.answer, &turn.answered_at)
-            } else {
-                // Keep diagnostics literal, including paths, punctuation and stack traces.
-                let color = if turn.state == "failed" {
-                    DANGER
-                } else {
-                    COLOR_READING
-                };
-                let body = text(turn.answer.clone())
-                    .color(c(color))
-                    .font(TextStyle::new(CHAT_REPLY_SIZE, CHAT_REPLY_WEIGHT).lh(CHAT_REPLY_LEADING))
-                    .w_full()
-                    .wrap()
-                    .selectable(true)
-                    .selection_color(c(COLOR_SELECTION));
-                dated_message(key, body, &turn.answered_at, false)
-            };
-            pair = pair.child(reply);
-        }
-        content = content.child(pair);
-        if turn.context_after {
-            content = content.child(context_ui::divider(i));
-        }
-    }
-    let history = if s.turns.is_empty() {
-        col()
-            .key("empty")
-            .w_full()
-            .grow(1.)
-            .min_h(0.)
-            .center()
-            .gap(SPACE_MD)
-            .child(s.logo.view(SPACE_SECTION, scale))
-            .child(label("开始新对话", TYPE_TITLE, WEIGHT_TITLE, INK))
-    } else {
-        col()
-            .key(format!("turns-{}", s.selected))
-            .grow(1.)
-            .min_h(0.)
-            .w_full()
-            .scroll(ScrollSpec { stick_bottom: true })
-            .child(content)
-    };
+fn compose(s: &Desktop, height: f32) -> El {
     let ready = s.can_send();
     let edit_session = s.selected.clone();
     let submit_session = s.selected.clone();
@@ -1085,6 +1092,80 @@ fn chat(s: &Desktop, scale: f32, height: f32) -> El {
             )
             .child(composer_tools(s, ready)),
     );
+    form
+}
+
+fn chat(s: &Desktop, scale: f32, height: f32) -> El {
+    let mut content = col()
+        .key("history")
+        .w_full()
+        .gap(CHAT_TURN_GAP)
+        .py(SPACE_SM);
+    for (i, turn) in s.turns.iter().enumerate() {
+        let mut pair = col()
+            .w_full()
+            .gap(CHAT_PAIR_GAP)
+            .child(composer::incoming(s, i, turn));
+        if !turn.answer.is_empty() && turn.state != "cancelled" {
+            let key = format!("reply-{i}");
+            let reply = if turn.state == "completed" {
+                assistant_message(key, &turn.answer, &turn.answered_at)
+            } else {
+                // Keep diagnostics literal, including paths, punctuation and stack traces.
+                let color = if turn.state == "failed" {
+                    DANGER
+                } else {
+                    COLOR_READING
+                };
+                let body = text(turn.answer.clone())
+                    .color(c(color))
+                    .font(TextStyle::new(CHAT_REPLY_SIZE, CHAT_REPLY_WEIGHT).lh(CHAT_REPLY_LEADING))
+                    .w_full()
+                    .wrap()
+                    .selectable(true)
+                    .selection_color(c(COLOR_SELECTION));
+                dated_message(key, body, &turn.answered_at, false)
+            };
+            pair = pair.child(reply);
+        }
+        content = content.child(pair);
+        if turn.context_after {
+            content = content.child(context_ui::divider(i));
+        }
+    }
+    let history = if s.turns.is_empty() {
+        col()
+            .key("empty")
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .center()
+            .gap(SPACE_MD)
+            .child(s.logo.view(SPACE_SECTION, scale))
+            .child(label(
+                if s.archived() {
+                    "暂无消息"
+                } else {
+                    "开始新对话"
+                },
+                TYPE_TITLE,
+                WEIGHT_TITLE,
+                INK,
+            ))
+    } else {
+        col()
+            .key(format!("turns-{}", s.selected))
+            .grow(1.)
+            .min_h(0.)
+            .w_full()
+            .scroll(ScrollSpec { stick_bottom: true })
+            .child(content)
+    };
+    let form = if s.archived() {
+        archive_ui::read_only(s)
+    } else {
+        compose(s, height)
+    };
     let mut stack = col()
         .w_full()
         .max_w(CHAT_COLUMN)
@@ -1092,7 +1173,7 @@ fn chat(s: &Desktop, scale: f32, height: f32) -> El {
         .min_h(0.)
         .gap(SPACE_SM)
         .child(history);
-    if s.transcript.open && has_panel {
+    if s.transcript.open && s.has_drawer() {
         stack = stack.child(transcript_ui::drawer(s));
     }
     col()
@@ -1252,7 +1333,11 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
             .gap(gap)
             .label(&s.heading)
             .child(session_identity(s, agent_min))
-            .child(queue_ui::actions(s, compact, scale).max_w(actions_width));
+            .child(if s.archived() {
+                label("已归档", TYPE_NOTE, WEIGHT_NOTE, SUB).key("header-archive")
+            } else {
+                queue_ui::actions(s, compact, scale).max_w(actions_width)
+            });
         col()
             .w_full()
             .px(gutter)
@@ -1310,6 +1395,9 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     }
     if s.in_chat() && s.usage_open {
         return root.child(context_ui::panel(s));
+    }
+    if let Some(request) = &s.archive.menu {
+        return root.child(archive_ui::menu(s, request));
     }
     if let Some(menu) = s.menu {
         return root.child(caption::panel(s, menu));
@@ -1516,7 +1604,7 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
                         tx.request_poll();
                     }
                     let saved = matches!(event, Event::Saved(_, None));
-                    s.receive(event);
+                    s.receive_directory(event, tx);
                     if s.media.inserting() {
                         tx.request_poll();
                     }
@@ -1582,10 +1670,15 @@ mod tests {
             local: true,
             ready: true,
             create_binding: None,
+            archived_sessions: vec![],
             sessions: vec![Session {
                 key: None,
                 icon: "chat".into(),
                 appearance_version: Some(0),
+                archive_binding: String::new(),
+                pin_binding: String::new(),
+                pin_order: 0,
+                archived_at: None,
                 paused: false,
                 busy: false,
                 waiting: 0,
@@ -1602,10 +1695,15 @@ mod tests {
                 local: false,
                 ready: true,
                 create_binding: Some("remote-b".into()),
+                archived_sessions: vec![],
                 sessions: vec![Session {
                     key: None,
                     icon: "chat".into(),
                     appearance_version: Some(0),
+                    archive_binding: String::new(),
+                    pin_binding: String::new(),
+                    pin_order: 0,
+                    archived_at: None,
                     paused: false,
                     busy: false,
                     waiting: 0,
@@ -2452,6 +2550,10 @@ mod tests {
             key: None,
             icon: "chat".into(),
             appearance_version: Some(0),
+            archive_binding: String::new(),
+            pin_binding: String::new(),
+            pin_order: 0,
+            archived_at: None,
             paused: false,
             busy: false,
             waiting: 0,
@@ -2465,6 +2567,10 @@ mod tests {
             key: None,
             icon: "chat".into(),
             appearance_version: Some(0),
+            archive_binding: String::new(),
+            pin_binding: String::new(),
+            pin_order: 0,
+            archived_at: None,
             paused: false,
             busy: false,
             waiting: 0,
@@ -2498,6 +2604,10 @@ mod tests {
         assert!(!s.too_long() && s.can_send());
     }
 
+    mod archive_tests {
+        use super::*;
+        include!("desktop/archive_tests.rs");
+    }
     mod create_tests {
         use super::*;
         include!("desktop/session_create_tests.rs");

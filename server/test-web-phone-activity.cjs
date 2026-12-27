@@ -1,4 +1,4 @@
-// Offline phone tests. The fixture deliberately reports local=true for the first host.
+// Offline phone and desktop tests. The fixture deliberately reports local=true for the first host.
 const assert=require("node:assert/strict"),path=require("node:path");
 const pw=require("playwright-core");
 const {html,fixture}=require("./test-web-phone.cjs");
@@ -44,9 +44,9 @@ function progressFixture(){
   };
 }
 
-async function run(browser,engine,width,height){
-  const context=await browser.newContext({viewport:{width,height},screen:{width,height},hasTouch:true,
-    isMobile:true,userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1) AppleWebKit/605.1.15 Mobile/15E148",
+async function run(browser,engine,width,height,desktop=false){
+  const context=await browser.newContext({viewport:{width,height},screen:{width,height},hasTouch:!desktop,
+    isMobile:!desktop,userAgent:desktop?undefined:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1) AppleWebKit/605.1.15 Mobile/15E148",
     serviceWorkers:"block",reducedMotion:width===320?"reduce":"no-preference"});
   try{
     const page=await context.newPage(),errors=[];
@@ -55,7 +55,7 @@ async function run(browser,engine,width,height){
     await page.route("**/*",r=>r.request().isNavigationRequest()?r.fulfill({contentType:"text/html",body:html}):r.abort());
     await page.addInitScript("("+fixture.toString()+")();("+progressFixture.toString()+")()");
     await page.goto("https://rewire.invalid/");
-    const $=selector=>page.locator(selector),tap=selector=>$(selector).tap();
+    const $=selector=>page.locator(selector),tap=selector=>desktop?$(selector).click():$(selector).tap();
     const strip="#phone-progress-toggle",cancel="#phone-progress .phone-cancel",steps="#phone-steps";
     const proof=async name=>{
       if(process.env.REWIRE_ACTIVITY_PROOF)await page.screenshot({path:path.join(process.env.REWIRE_ACTIVITY_PROOF,engine+"-"+width+"-"+name+".png")});
@@ -81,10 +81,10 @@ async function run(browser,engine,width,height){
       });
       assert.deepEqual(issues,[]);
     };
-    await $("#phone-elapsed").waitFor();
+    await page.waitForFunction(()=>document.getElementById("phone-elapsed").textContent==="00:42");
     assert.equal(await $("#phone-elapsed").innerText(),"00:42");
     assert.match(await $("#phone-headline").innerText(),/检查手机横屏/);
-    assert.doesNotMatch(await $("#session").innerText(),/本机/);
+    if(!desktop)assert.doesNotMatch(await $("#session").innerText(),/本机/);
     assert.equal(await $(cancel).innerText(),"取消本次");
     await page.waitForFunction(()=>demo.reads.some(r=>r.after===7));
     await layout();await proof("strip");
@@ -114,14 +114,15 @@ async function run(browser,engine,width,height){
     assert.match(await $("#phone-headline").innerText(),/搜索 <img>/);
     await $("#question").fill("保留草稿\n第二行");
     await tap(strip);
-    for(const h of [300,265]){
+    for(const h of desktop?[400,340]:[300,265]){
       await page.setViewportSize({width,height:h});
-      await page.waitForFunction(h=>document.documentElement.style.getPropertyValue("--phone-height")===h+"px",h);
+      if(desktop)await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+      else await page.waitForFunction(h=>document.documentElement.style.getPropertyValue("--phone-height")===h+"px",h);
       await layout();await proof("keyboard"+h);
       assert.ok(await $(steps).evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop<3));
     }
     await page.setViewportSize({width,height});
-    await page.waitForFunction(h=>document.documentElement.style.getPropertyValue("--phone-height")===h+"px",height);
+    if(!desktop)await page.waitForFunction(h=>document.documentElement.style.getPropertyValue("--phone-height")===h+"px",height);
     await page.keyboard.press("Escape");
     assert.equal(await $(steps).isVisible(),false);
     await page.evaluate(()=>{demo.hold=true});
@@ -154,13 +155,14 @@ async function run(browser,engine,width,height){
     assert.equal(await $("#phone-processing").isVisible(),false);
     assert.equal(await $("#question").inputValue(),"保留草稿\n第二行");
     assert.deepEqual(errors,[]);
-    console.log("PASS phone activity",engine,width,height);
+    console.log("PASS",desktop?"desktop activity":"phone activity",engine,width,height);
   }finally{await context.close()}
 }
 (async()=>{
   for(const engine of process.argv.length>2?process.argv.slice(2):["chromium","webkit"]){
     const browser=await pw[engine].launch({headless:true});
     try{
+      await run(browser,engine,740,535,true);
       for(const [width,height] of [[390,844],[320,568],[844,390]])await run(browser,engine,width,height);
     }finally{await browser.close()}
   }

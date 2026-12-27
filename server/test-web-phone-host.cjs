@@ -1,4 +1,4 @@
-// Offline mobile regressions. Resources and quota are generated, never fetched from a real agent.
+// Offline desktop and mobile regressions. Resources and quota are generated, never fetched from a real agent.
 const {fixture,html}=require("./test-web-phone.cjs");
 const pw=require("playwright-core"),path=require("node:path"),assert=require("node:assert/strict");
 
@@ -38,9 +38,9 @@ function hostFixture(){
   };
 }
 
-async function run(browser,engine,width,height){
-  const context=await browser.newContext({viewport:{width,height},screen:{width,height},isMobile:true,hasTouch:true,
-    userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1) AppleWebKit/605.1.15 Mobile/15E148",serviceWorkers:"block"});
+async function run(browser,engine,width,height,desktop=false){
+  const context=await browser.newContext({viewport:{width,height},screen:{width,height},isMobile:!desktop,hasTouch:!desktop,
+    userAgent:desktop?undefined:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1) AppleWebKit/605.1.15 Mobile/15E148",serviceWorkers:"block"});
   try{
     const page=await context.newPage(),errors=[];
     page.setDefaultTimeout(4500);
@@ -68,6 +68,51 @@ async function run(browser,engine,width,height){
       });
       assert.deepEqual(issues,[]);assert.deepEqual(errors,[]);
     };
+    if(desktop){
+      const first=$(".host-link").first(),second=$(".host-link").nth(1);
+      await $("#question").fill("保留桌面草稿");
+      const bounds=await $(".conversation").boundingBox();
+      assert.equal(await page.evaluate(()=>demo.reads.length),0);
+      await first.click();await $("#host-resources").waitFor();
+      assert.deepEqual(await $("#host-dialog").boundingBox(),bounds);
+      assert.ok(await visible("#session-list"));
+      assert.equal(await $("#host-charts svg").count(),2);
+      assert.match(await $("#host-quota").innerText(),/68%/);
+      await proof("host");
+      await $("#picker-open").click();
+      assert.ok(!await visible("#session-list")&&await visible("#host-resources"));
+      const toggle=await $("#picker-open").boundingBox(),title=await $("#host-title").boundingBox();
+      assert.ok(toggle.x+toggle.width<title.x&&Math.abs(toggle.y+toggle.height/2-title.y-title.height/2)<=1);
+      await $("#picker-open").click();
+      assert.deepEqual(await $("#host-dialog").boundingBox(),bounds);
+      await $("#host-back").click();
+      assert.equal(await $("#question").inputValue(),"保留桌面草稿");
+      await page.evaluate(()=>{sample.extra=true;demo.mode="late";dispatchEvent(new Event("online"))});
+      await second.waitFor();await first.click();
+      await page.waitForFunction(()=>!!demo.release);
+      await page.evaluate(()=>demo.mode="online");
+      await second.click();await $("#host-resources").waitFor();
+      await page.evaluate(()=>demo.release());
+      assert.ok(await page.evaluate(()=>demo.aborted));
+      assert.match(await $("#host-version").innerText(),/Windows/);
+      assert.doesNotMatch(await $("#host-body").innerText(),/AC42E358/);
+      await page.keyboard.press("Escape");
+      assert.ok(!await visible("#host-dialog"));
+      await first.click();await $("#host-resources").waitFor();
+      await $(".session-item").nth(1).click();
+      await $("#question:enabled").waitFor();assert.ok(!await visible("#host-dialog"));
+      assert.equal(await $("#question").inputValue(),"");
+      await $(".session-item").first().click();await $("#question:enabled").waitFor();
+      assert.equal(await $("#question").inputValue(),"保留桌面草稿");
+      await page.evaluate(()=>{sample.access="read";dispatchEvent(new Event("online"))});
+      await $("#question:disabled").waitFor();
+      const count=await page.evaluate(()=>demo.reads.length);
+      await first.click();assert.match(await $("#host-note").innerText(),/权限/);
+      await $("#host-back").click();
+      assert.equal(await page.evaluate(()=>demo.reads.length),count);
+      assert.deepEqual(errors,[]);console.log("PASS desktop host",engine,width,height);
+      return;
+    }
     await $("#phone-name .session-symbol").waitFor();
     await $("#question").fill("保留当前草稿");
     await $("#history").evaluate(node=>node.scrollTop=250);
@@ -162,6 +207,7 @@ async function run(browser,engine,width,height){
   for(const engine of process.argv.length>2?process.argv.slice(2):["chromium","webkit"]){
     const browser=await pw[engine].launch();
     try{
+      await run(browser,engine,940,680,true);
       for(const [w,h] of [[390,844],[320,568],[844,390]])await run(browser,engine,w,h);
     }finally{await browser.close()}
   }

@@ -17,7 +17,7 @@ pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx, target: Crea
         return;
     };
     let mut taken = HashSet::new();
-    for entry in &group.sessions {
+    for entry in group.directory() {
         taken.insert(entry.name.as_str());
         if let Some(k) = &entry.key {
             taken.insert(k.as_str());
@@ -62,7 +62,7 @@ pub(super) fn intent<'a>(s: &'a Desktop, target: &'a CreateTarget, title: &str) 
     if let Some(error) = title_problem(title) {
         return Intent::Problem(error);
     }
-    let mut matches = group.sessions.iter().filter(|t| {
+    let mut matches = group.directory().filter(|t| {
         t.name == title || t.key.as_deref() == Some(title) || (t.main && title == "main")
     });
     match (matches.next(), matches.next()) {

@@ -33,6 +33,7 @@ impl Menu {
 
 pub(super) fn toggle_sidebar(s: &mut Desktop) {
     s.menu = None;
+    s.archive.menu = None;
     s.sidebar_collapsed = !s.sidebar_collapsed;
 }
 
@@ -85,7 +86,7 @@ pub(super) fn bar(s: &Desktop) -> El {
     bar
 }
 
-fn command(
+pub(super) fn command(
     key: &'static str,
     glyph: &'static Icon,
     title: &'static str,
@@ -215,7 +216,11 @@ pub(super) fn panel(s: &Desktop, tab: Menu) -> El {
                 "menu-model",
                 &MODEL,
                 "执行器与模型",
-                s.in_chat() && !s.working && s.profile.is_some() && s.binding.is_some(),
+                s.in_chat()
+                    && !s.archived()
+                    && !s.working
+                    && s.profile.is_some()
+                    && s.binding.is_some(),
                 |s, _| execution_ui::open(s),
             )),
         Menu::View => panel
@@ -233,6 +238,21 @@ pub(super) fn panel(s: &Desktop, tab: Menu) -> El {
                 },
                 true,
                 |s, _| toggle_sidebar(s),
+            ))
+            .child(command(
+                "menu-archive",
+                if s.archive.showing {
+                    &ARROW_LEFT
+                } else {
+                    &ARCHIVE
+                },
+                if s.archive.showing {
+                    "返回会话列表"
+                } else {
+                    "已归档"
+                },
+                archive_ui::supported(s),
+                |s, tx| s.show_archive(!s.archive.showing, tx),
             ))
             .child(command(
                 "menu-settings",

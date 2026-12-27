@@ -96,6 +96,14 @@ pub struct Turn {
 }
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Session {
+    #[serde(default, rename = "archivedAt")]
+    pub archived_at: Option<u64>,
+    #[serde(default, rename = "archiveBinding")]
+    pub archive_binding: String,
+    #[serde(default, rename = "pinOrder")]
+    pub pin_order: u64,
+    #[serde(default, rename = "pinBinding")]
+    pub pin_binding: String,
     // A creation key is stable even after editing the display name.
     #[serde(default)]
     pub key: Option<String>,
@@ -124,6 +132,77 @@ pub struct Group {
     #[serde(default, rename = "createBinding")]
     pub create_binding: Option<String>,
     pub sessions: Vec<Session>,
+    #[serde(default, rename = "archivedSessions")]
+    pub archived_sessions: Vec<Session>,
+}
+
+// A row menu stays bound to the version seen when it was opened, even if
+// another session is selected or another client moves this one in the meantime.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveRequest {
+    pub id: String,
+    pub binding: String,
+    pub archive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinRequest {
+    pub id: String,
+    pub binding: String,
+    pub pin: bool,
+}
+
+impl Session {
+    pub fn pin_request(&self) -> Option<PinRequest> {
+        if self.main
+            || self.archived_at.is_some()
+            || self.pin_binding.is_empty()
+            || self.id.is_empty()
+        {
+            return None;
+        }
+        Some(PinRequest {
+            id: self.id.clone(),
+            binding: self.pin_binding.clone(),
+            pin: self.pin_order == 0,
+        })
+    }
+
+    pub fn archive_request(&self) -> Option<ArchiveRequest> {
+        (!self.main && !self.archive_binding.is_empty() && !self.id.is_empty()).then(|| {
+            ArchiveRequest {
+                id: self.id.clone(),
+                binding: self.archive_binding.clone(),
+                archive: self.archived_at.is_none(),
+            }
+        })
+    }
+}
+
+impl PinRequest {
+    pub fn check(&self, groups: &[Group]) -> Result<()> {
+        let (_, row) = locate(groups, &self.id).context("找不到这个会话，请重新选择")?;
+        ensure!(
+            row.pin_request().as_ref() == Some(self),
+            "置顶状态已变化，请重新选择"
+        );
+        Ok(())
+    }
+}
+
+impl ArchiveRequest {
+    pub fn check(&self, groups: &[Group]) -> Result<()> {
+        let (_, row) = locate(groups, &self.id).context("找不到这个会话，请重新选择")?;
+        ensure!(
+            row.archive_request().as_ref() == Some(self),
+            "会话已变化，请重新选择"
+        );
+        ensure!(
+            !row.busy && !row.pending && row.waiting == 0,
+            "请等任务结束后再归档"
+        );
+        Ok(())
+    }
 }
 // Keep the selected registration through the dialog, including directory refreshes.
 // The original local request is independent of whether its executor is ready.
@@ -133,6 +212,10 @@ pub struct CreateTarget {
     pub remote_binding: Option<String>,
 }
 impl Group {
+    pub fn directory(&self) -> impl Iterator<Item = &Session> {
+        self.sessions.iter().chain(&self.archived_sessions)
+    }
+
     pub fn create_target(&self) -> Option<CreateTarget> {
         let main = self.sessions.iter().find(|s| s.main && !s.id.is_empty())?;
         let remote_binding = if self.local {
@@ -154,7 +237,7 @@ impl Group {
 pub fn locate<'a>(groups: &'a [Group], id: &str) -> Option<(&'a Group, &'a Session)> {
     groups
         .iter()
-        .find_map(|g| g.sessions.iter().find(|s| s.id == id).map(|s| (g, s)))
+        .find_map(|g| g.directory().find(|s| s.id == id).map(|s| (g, s)))
 }
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct CallInfo {
@@ -618,6 +701,14 @@ impl Wire {
                     "invalid-op" if op == "new-context" =>
                         "请升级 Rewire 服务端至 v0.9.7 或更高版本",
                     "busy" => "会话还有调用未结束",
+                    "archived" => "会话已归档，移回列表后可以继续",
+                    "main-session" if matches!(op, "pin" | "unpin") => "主会话不能置顶",
+                    "main-session" => "主会话不能归档",
+                    "stale-pin" => "置顶状态已变化，请重新选择",
+                    "invalid-op" if matches!(op, "pin" | "unpin") => "服务端尚未启用会话置顶",
+                    "stale-archive" => "会话已变化，请重新选择",
+                    "invalid-op" if matches!(op, "archive" | "unarchive") =>
+                        "服务端尚未启用桌面归档",
                     "queue-full" => "等待的调用过多，请稍后发送",
                     "stale-control" => "会话暂停状态已变化，请刷新后重试",
                     "stale-call" => "本次调用已结束或已切换，请核对最新状态",
@@ -655,7 +746,10 @@ impl Wire {
 
         let response = self.op(
             "hello",
-            json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,"executionVersion":1,"executorVersion":1,"sessionControl":1,"activityVersion":1,"hostVersion":1,"models":codex,"piModels":pi}),
+            json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,
+                "executionVersion":1,"executorVersion":1,"sessionControl":1,
+                "sessionPin":u8::from(cfg!(feature = "desktop")),"activityVersion":1,"hostVersion":1,
+                "models":codex,"piModels":pi}),
         )?;
         if response["protocol"] != PROTOCOL || response["executionVersion"] != 1 {
             self.leave();
@@ -712,6 +806,48 @@ impl Wire {
     pub fn report(&self, l: &Lease, op: &str, data: Value) -> Result<()> {
         self.checkpoint(l, op, data).map(|_| ())
     }
+    pub fn set_pinned(&self, request: &PinRequest) -> Result<()> {
+        let receipt = self.op(
+            if request.pin { "pin" } else { "unpin" },
+            json!({"id": request.id, "binding": request.binding}),
+        )?;
+        ensure!(
+            receipt["id"] == request.id
+                && receipt["pinBinding"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && v != request.binding)
+                && receipt["pinOrder"]
+                    .as_u64()
+                    .is_some_and(|order| (order > 0) == request.pin),
+            "置顶状态未确认，请核对列表"
+        );
+        Ok(())
+    }
+
+    pub fn set_archived(&self, request: &ArchiveRequest) -> Result<()> {
+        let receipt = self.op(
+            if request.archive {
+                "archive"
+            } else {
+                "unarchive"
+            },
+            json!({"id": request.id, "binding": request.binding}),
+        )?;
+        ensure!(
+            receipt["id"] == request.id
+                && receipt["archiveBinding"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && v != request.binding)
+                && if request.archive {
+                    receipt["archivedAt"].is_u64()
+                } else {
+                    receipt.get("archivedAt").is_some_and(Value::is_null)
+                },
+            "归档状态未确认，请核对列表"
+        );
+        Ok(())
+    }
+
     pub fn set_paused(&self, id: &str, binding: &str, version: &str, pause: bool) -> Result<Page> {
         ensure!(
             !id.is_empty() && !binding.is_empty() && !version.is_empty(),

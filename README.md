@@ -95,10 +95,10 @@ python3 -B server/test-image-storage.py . --test-snapshot
 | 版本来源 | 版本与核对方式 |
 | --- | --- |
 | 公开镜像内置的 Windows 代理 | **0.21.5**，随 [`workbench/clean/`](workbench/clean/) 分发 |
-| 当前代理源码 | **0.24.3**，见 [`client/VERSION`](client/VERSION) |
+| 当前代理源码 | **0.26.0**，见 [`client/VERSION`](client/VERSION) |
 | 局域网页提供的 Windows 代理 | 由运行中的镜像提供，版本和 SHA-256 记录在 [`agent/lan.json`](agent/lan.json) |
 
-安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.24.3/index.html` 即可查看两端的安装包和校验清单。
+安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.26.0/index.html` 即可查看两端的安装包和校验清单。
 
 ### 桌面功能
 
@@ -121,6 +121,7 @@ python3 -B server/test-image-storage.py . --test-snapshot
 3. [`server/install-web-activity.st`](server/install-web-activity.st) 加载手机网页的[主机状态](server/web-https.md#手机查看主机状态)、[远程活动](server/web-https.md#手机活动条)和取消操作。
 4. [`server/install-executors.st`](server/install-executors.st) 加载执行器设置、代理能力协商和网页选项。更新网页后请刷新页面。
 5. [`server/install-agent-reconnect.st`](server/install-agent-reconnect.st) 更新代理接入和注册超时处理。已安装前四项的镜像可直接执行第五项，运行中的代理会在下次连接时使用新设置。
+6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.26.0 起与网页共享[置顶顺序](Windows.md#置顶会话)。已安装归档或网页置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第六项后再开放服务。
 
 以上脚本共享最新源码，旧镜像请依次执行完再接入客户端。脚本都不会保存镜像。下面的回环测试使用临时镜像。第二项还需要本机 Pi、Node.js 和构建后的 Linux 代理，模型由本机模拟，无需密钥。
 
@@ -128,7 +129,10 @@ python3 -B server/test-image-storage.py . --test-snapshot
 python3 -B server/test-remote-activity.py
 python3 -B server/test-pi.py /path/to/rewire-agent
 python3 -B server/test-agent-reconnect.py
+python3 -B server/test-session-archive.py
 ```
+
+归档测试加上 `--browser` 会用 Playwright Core 的 Chromium 和 WebKit 访问同一个临时镜像，检查按主机置顶、长列表定位、跨标签页同步、草稿、归档撤销和恢复。
 
 测试使用独立镜像，覆盖单机状态、并发查看、活动转发、暂停与继续、旧版兼容、跨主机新建、重名、重连和并发提交。取消测试还覆盖过期点击、结果先返回、暂停后取消和程序调用。
 

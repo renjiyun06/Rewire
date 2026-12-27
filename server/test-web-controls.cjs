@@ -62,14 +62,13 @@ const fixture=async narrow=>{
     w.eval(embedded("chatScript"));await tick();
     assert.deepEqual(errors,[]);
     assert.equal($("room-title").textContent,"会话 01");
-    assert.equal($("room-sub").textContent.includes("本机"),!narrow);
+    assert.equal($("room-sub").textContent,"工作电脑");
     assert.equal($("presence").textContent,"处理中");
     assert.equal($("percent").textContent,"9.5%");
     assert.equal($("used-count").textContent,"24,499");
     assert.equal($("model-title").textContent,"6.3 Astra");
-    const statusId=narrow?"phone-processing":"activity";
+    const statusId="phone-processing";
     assert.equal($(statusId).hidden,false);
-    assert.equal($(narrow?"activity":"phone-processing").hidden,true);
     click("show-calls");assert.equal($("call-count").textContent,"1");
     assert.equal($("queue-rows").children.length,2);
     assert.match($("queue-rows").textContent,/排队 1.*second/);
@@ -96,14 +95,18 @@ const fixture=async narrow=>{
     control.busy=false;control.currentCall=null;control.waitingCalls=[];await refresh();
     assert.equal($("presence").textContent,"空闲");
     click("usage");click("new-context");assert.equal($("context-dialog").open,true);click("context-cancel");
-    $("session-tools").querySelector("summary").click();
-    key($("session-tools").querySelector("summary"),"ArrowRight");
-    assert.equal($("view-tools").open,true);
-    key($("view-tools").querySelector("summary"),"Escape");
-    assert.equal($("view-tools").open,false);
+    assert.equal(d.querySelector("#caption details,#session-tools,#view-tools,#help-tools"),null);
+    const toggle=$("picker-open");
+    assert.equal(toggle.getAttribute("aria-expanded"),String(!narrow));
+    assert.equal(toggle.getAttribute("aria-label"),narrow?"切换会话":"收起侧边栏");
+    checkGlyph("#picker-open",narrow?"expand-sidebar":"collapse-sidebar");
     click("picker-open");
     assert.equal($("session").classList.contains(narrow?"choosing":"collapsed"),true);
-    click("picker-open");
+    assert.equal(toggle.getAttribute("aria-expanded"),String(narrow));
+    if(!narrow)assert.equal(toggle.getAttribute("aria-label"),"展开侧边栏");
+    checkGlyph("#picker-open",narrow?"collapse-sidebar":"expand-sidebar");
+    click(narrow?"picker-close":"picker-open");
+    assert.equal(toggle.getAttribute("aria-expanded"),String(!narrow));
     const input=$("question"),type=value=>{input.value=value;input.dispatchEvent(new w.Event("input"))};
     input.setSelectionRange(1,3,"backward");
     let done;hold=new Promise(r=>done=r);await refresh();
@@ -147,6 +150,15 @@ const fixture=async narrow=>{
       {executor:"pi",id:"openrouter/auto-beta",efforts:["off"],fast:false});
     await refresh();click("model");click("executors");
     assert.equal($("option-1").textContent,"Pi");click("option-1");
+    if(!narrow){
+      assert.equal($("back-options").textContent,"厂商");
+      assert.equal($("option-0").textContent,"路由");click("option-0");
+      assert.equal($("option-0"),null);
+      click("back-options");click("option-1");
+      assert.equal($("option-0").textContent,"alpha");
+      assert.equal($("option-1"),null);
+      click("back-options");click("option-0");
+    }
     assert.equal($("back-options").textContent,"模型");
     assert.equal($("option-1").textContent,"auto-beta");
     const search=$("model-search");search.value="BETA";search.dispatchEvent(new w.Event("input"));
@@ -174,4 +186,4 @@ const fixture=async narrow=>{
     assert.equal(epoch,2);assert.deepEqual(post.at(-1).settings,current);assert.deepEqual(errors,[]);
   }finally{w.close()}
 };
-(async()=>{await fixture(false);await fixture(true);console.log("PASS desktop and mobile chat controls, queue, menus, capability changes, draft isolation, late poll and read-only mode")})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{await fixture(false);await fixture(true);console.log("PASS desktop and mobile chat controls, queue, sidebar, capability changes, draft isolation, late poll and read-only mode")})().catch(e=>{console.error(e);process.exitCode=1});

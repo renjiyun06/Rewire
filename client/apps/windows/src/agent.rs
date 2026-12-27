@@ -3,7 +3,7 @@ use crate::{
     activity::remote::Watch,
     config::Config,
     execution::Settings,
-    wire::{CreateTarget, Message, Page, Target, Wire},
+    wire::{ArchiveRequest, CreateTarget, Message, Page, PinRequest, Target, Wire},
 };
 pub use rewire_core::worker::State;
 use rewire_core::worker::{Event as WorkerEvent, Worker};
@@ -26,6 +26,7 @@ pub enum Event {
     #[cfg(feature = "desktop")]
     Delivery(String, crate::wire::Delivery),
     Chat(Page, Option<Message>, bool),
+    DirectoryError(String),
     SyncError(String, bool),
     Problem(String, bool),
     Saved(Config, Option<String>),
@@ -34,6 +35,8 @@ pub enum Event {
 }
 pub enum Action {
     Open(String),
+    Pin(PinRequest),
+    Archive(ArchiveRequest),
     CreateSession {
         target: CreateTarget,
         name: String,
@@ -330,7 +333,17 @@ impl Control {
             let mut context = None;
             let mut toggle = None;
             let mut cancel = None;
+            let mut archive = None;
+            let mut pin = None;
             let (create, message, explicit) = match action {
+                Action::Pin(request) => {
+                    pin = Some(request);
+                    (None, None, true)
+                }
+                Action::Archive(request) => {
+                    archive = Some(request);
+                    (None, None, true)
+                }
                 Action::Cancel {
                     id,
                     binding: expected,
@@ -448,12 +461,37 @@ impl Control {
                 Action::Refresh => (None, None, false),
             };
             let Some(wire) = self.connection.lock().unwrap().clone() else {
-                if explicit {
+                if archive.is_some() || pin.is_some() {
+                    notify(Event::DirectoryError("本机暂时离线，请重连后再试".into()));
+                } else if explicit {
                     notify(Event::SyncError("暂时离线，草稿已保留".into(), true))
                 }
                 revision.clear();
                 continue;
             };
+            // The row need not be the open conversation. Refresh the original
+            // selection without replaying a directory change on a lost response.
+            let directory = if let Some(request) = pin {
+                Some(
+                    request
+                        .check(&groups)
+                        .and_then(|_| wire.set_pinned(&request)),
+                )
+            } else {
+                archive.map(|request| {
+                    request
+                        .check(&groups)
+                        .and_then(|_| wire.set_archived(&request))
+                })
+            };
+            if let Some(result) = directory {
+                revision.clear();
+                if let Err(err) = result {
+                    notify(Event::DirectoryError(err.to_string()));
+                    self.request(Action::Refresh);
+                    continue;
+                }
+            }
             let target = match &create {
                 Some((target, name, icon)) => Target::NewSession { target, name, icon },
                 None if selected.is_empty() => Target::LocalMain,

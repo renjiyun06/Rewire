@@ -1,6 +1,20 @@
 // Included in desktop::tests only when the ui-preview feature is enabled.
 // Use the real application view with isolated local fixtures and no worker.
 #[test]
+#[ignore = "render the desktop archive directory and footer without a worker"]
+fn archive_reference() {
+    std::fs::create_dir_all("../../out/design-proof").unwrap();
+    render_reference("archive-footer", (740., 535.), "1", false, false);
+    render_reference("archive-busy", (740., 535.), "1.25", false, false);
+    render_reference("archive-hover", (740., 535.), "1.25", false, false);
+    render_reference("archive-menu", (740., 535.), "1.25", false, false);
+    render_reference("archive-pinned", (740., 535.), "1.25", false, false);
+    render_reference("archive-unpin", (664., 535.), "1.5", false, false);
+    render_reference("archive-history", (740., 535.), "1.5", false, false);
+    render_reference("archive-offline", (664., 535.), "1", false, false);
+}
+
+#[test]
 #[ignore = "run design/native/render.ps1 for the reference screenshot"]
 fn compact_reference() {
     for target in [
@@ -171,12 +185,18 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
         group.agent = if i == 0 { "办公室" } else { "笔记本" }.into();
         group.sessions[0].pending = i == 0;
         group.sessions[0].main = false;
+        group.sessions[0].archive_binding = format!("row-{i}");
+        group.sessions[0].pin_binding = format!("row-{i}/p0");
         group.sessions.insert(
             0,
             Session {
                 key: None,
                 icon: "chat".into(),
                 appearance_version: Some(0),
+                archive_binding: format!("main-{i}"),
+                pin_binding: String::new(),
+                pin_order: 0,
+                archived_at: None,
                 id: format!("m{i}"),
                 name: "会话 01".into(),
                 main: true,
@@ -305,6 +325,36 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     }
     s.sidebar_collapsed = collapsed;
     s.settings = settings;
+    if name.starts_with("archive-") {
+        let mut old = s.groups[1].sessions[1].clone();
+        old.id = "previous".into();
+        old.name = "上周简报".into();
+        old.archive_binding = "previous/1".into();
+        old.archived_at = Some(1);
+        s.groups[1].archived_sessions.push(old);
+        if name == "archive-history" {
+            let mut t = s.groups[1].sessions.remove(1);
+            t.archived_at = Some(2);
+            s.groups[1].archived_sessions.push(t);
+            s.select("b");
+            s.archive.showing = true;
+        } else if name == "archive-offline" {
+            s.state = State::Offline;
+            s.detail = "本机连接断开".into();
+        } else if name == "archive-menu" {
+            s.archive.menu = archive_ui::RowMenu::for_session(&s.groups[1].sessions[1]);
+        } else if matches!(name, "archive-pinned" | "archive-unpin") {
+            s.groups[0].sessions[1].pin_order = 1;
+            s.groups[0].sessions[0].busy = true;
+            s.groups[1].sessions[1].pin_order = 1;
+            if name == "archive-unpin" {
+                s.groups[0].sessions[1].name = "一个非常长的会话名称".into();
+                s.archive.menu = archive_ui::RowMenu::for_session(&s.groups[0].sessions[1]);
+            }
+        } else if matches!(name, "archive-busy" | "archive-hover") {
+            s.groups[0].sessions[0].busy = true;
+        }
+    }
     if name.starts_with("header-") {
         let queue = name == "header-queue";
         let paused = queue || name == "header-paused";
@@ -398,6 +448,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     }
     let spec = AppSpec::<Desktop> {
         scenes: &[
+            ("archive-hover", |_| rune::scene_hover("item-a")),
             ("header-hover", |_| rune::scene_hover("session-toggle")),
             ("host-hover-name", |_| rune::scene_hover("host-m0")),
             ("host-hover-add", |_| rune::scene_hover("new-m1")),
@@ -436,7 +487,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     if name.starts_with("tip-")
         || name.starts_with("host-hover-")
         || name.starts_with("options-hover-")
-        || matches!(name, "draft-select" | "header-hover")
+        || matches!(name, "draft-select" | "header-hover" | "archive-hover")
     {
         args.extend(["--scene", name]);
     }

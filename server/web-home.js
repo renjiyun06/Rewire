@@ -38,15 +38,18 @@
   const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
   const mobile=ios||navigator.userAgentData?.mobile||/Android|Mobile/i.test(navigator.userAgent);
   let installPrompt=null;
-  const display=()=>{button.hidden=!!navigator.standalone||standalone.matches||!mobile};
+  const standaloneApp=()=>!!navigator.standalone||standalone.matches;
+  const display=()=>{button.hidden=standaloneApp()||(!mobile&&!installPrompt)};
   if(window.isSecureContext&&"serviceWorker" in navigator)
     navigator.serviceWorker.register("/sw.js",{scope:"/",updateViaCache:"none"}).catch(()=>{});
-  window.addEventListener("beforeinstallprompt",e=>{if(mobile&&!ios){e.preventDefault();installPrompt=e;display()}});
+  window.addEventListener("beforeinstallprompt",e=>{
+    if(ios||standaloneApp()||typeof e.prompt!=="function")return;
+    e.preventDefault();installPrompt=e;display();
+  });
   window.addEventListener("appinstalled",()=>{installPrompt=null;button.hidden=true;if(help.open)help.close()});
   standalone.addEventListener("change",display);
   display();
   button.addEventListener("click",async()=>{
-    document.getElementById("session-tools").open=false;
     if(!ios&&installPrompt){
       const pending=installPrompt;installPrompt=null;display();
       try{await pending.prompt();return}catch{}
@@ -54,7 +57,8 @@
     document.getElementById("install-secure").hidden=window.isSecureContext;
     document.getElementById("install-note").textContent=ios
       ?"用 Safari 打开，点「分享」→「添加到主屏幕」，如有「作为网页 App 打开」请开启，然后点「添加」。"
-      :"用 Chrome 打开，点右上角菜单，选择「添加到主屏幕」或「安装应用」，按提示确认。";
+      :mobile?"用 Chrome 打开，点右上角菜单，选择「添加到主屏幕」或「安装应用」，按提示确认。"
+      :"请在浏览器地址栏或菜单中选择安装应用，按提示确认。";
     help.showModal();
   });
 })();

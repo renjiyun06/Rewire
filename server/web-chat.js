@@ -7,16 +7,15 @@ const phone=!!navigator.userAgentData?.mobile||/Android|iPhone|iPad|iPod|Mobile/
   (navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 let canWrite=null;
 const narrow=matchMedia("(max-width:739px)");
-// A resized desktop window keeps its menus and keyboard shortcuts.
+// Keep desktop keyboard shortcuts when the window is narrow.
 const handset=phone&&(narrow.matches||Math.min(screen.width||innerWidth,screen.height||innerHeight)<740);
 const fullPicker=()=>handset||narrow.matches;
-const menuStart=el("menu-context");
 const template=el("context-template");
 template.replaceWith(template.content.cloneNode(true));
 const start=el("new-context"),dialog=el("context-dialog");
 let confirmation=null;
 function available(){
-  return canWrite&&!posting&&view?.id===id&&target?.group.ready&&!view.pending&&!view.control?.busy&&view.stored
+  return canWrite&&!isArchived()&&!posting&&view?.id===id&&target?.group.ready&&!view.pending&&!view.control?.busy&&view.stored
     &&!!view.binding&&!!view.revision&&view.canStartContext===true;
 }
 function targetName(){return agentTitle(target.group)+" · "+target.entry.name}
@@ -31,11 +30,10 @@ function openContext(){
   if(!available()||dialog.open)return;
   confirmation={id,binding:view.binding,revision:view.revision,name:targetName()};
   el("context-target").textContent=confirmation.name;
-  mobile?.close();closeMenu();closePanel();
+  mobile?.close();closePanel();
   dialog.showModal();
 }
 start.addEventListener("click",openContext);
-menuStart.addEventListener("click",openContext);
 el("context-cancel").addEventListener("click",dismiss);
 dialog.addEventListener("cancel",()=>{confirmation=null});
 el("context-confirm").addEventListener("click",()=>{
@@ -49,6 +47,119 @@ const storageKey="rewire.tab.session.v1";
 const drafts=new Map(),unconfirmed=new Map(),labels=new Map();
 let id="",view=null,groups=[],target=null,posting=false,issue="",cycle=0,poll;
 let autoChoose=true,signature="",focusPicker=false;
+const archiveOpen=el("archive-open"),archiveBack=el("archive-back"),restore=el("archive-restore");
+const archiveMenu=el("archive-menu"),archiveAction=el("archive-action"),archiveNotice=el("archive-notice");
+const pinAction=el("pin-action");
+const appMore=el("app-more"),appMenu=el("app-menu");
+let inArchive=false,menuEntry=null,undoEntry=null,noticeTimer;
+function isArchived(entry=target?.entry){return entry?.archivedAt!=null}
+function directory(group){return group.sessions.concat(group.archivedSessions||[])}
+function movable(entry){return !phone&&canWrite&&entry&&!entry.main&&!!entry.archiveBinding}
+function pinnable(entry){return canWrite&&entry&&!entry.main&&!isArchived(entry)&&!!entry.pinBinding}
+function hasActions(entry){return movable(entry)||pinnable(entry)}
+function working(entry){return entry.busy||entry.waiting||entry.pending}
+function showArchive(open){
+  hideActions();
+  inArchive=open;
+  picker.scrollTop=0;
+  drawPicker();
+  (open?archiveBack:archiveOpen).focus({preventScroll:true});
+}
+function hideAppMenu(refocus=false){
+  if(appMenu.hidden)return;
+  appMenu.hidden=true;
+  appMore.setAttribute("aria-expanded","false");
+  if(refocus)appMore.focus({preventScroll:true});
+}
+function menuItems(menu){return [...menu.querySelectorAll('[role="menuitem"]:not([hidden]):not(:disabled)')]}
+function openAppMenu(last=false){
+  hideActions();
+  appMenu.hidden=false;
+  appMore.setAttribute("aria-expanded","true");
+  menuItems(appMenu).at(last?-1:0).focus({preventScroll:true});
+}
+appMore.addEventListener("click",()=>appMenu.hidden?openAppMenu():hideAppMenu(true));
+appMore.addEventListener("keydown",e=>{
+  if(e.key!=="ArrowDown"&&e.key!=="ArrowUp")return;
+  e.preventDefault();openAppMenu(e.key==="ArrowUp");
+});
+function menuKeys(e,close){
+  if(e.key==="Tab"){close(true);return}
+  if(e.key===" "&&e.target.matches("a")){e.preventDefault();e.target.click();return}
+  if(!["ArrowUp","ArrowDown","Home","End"].includes(e.key))return;
+  e.preventDefault();
+  const items=menuItems(e.currentTarget),step=e.key==="ArrowUp"?-1:1;
+  if(!items.length)return;
+  const index=e.key==="Home"?0:e.key==="End"?items.length-1:(items.indexOf(e.target)+step+items.length)%items.length;
+  items[index].focus({preventScroll:true});
+}
+appMenu.addEventListener("keydown",e=>menuKeys(e,hideAppMenu));
+archiveMenu.addEventListener("keydown",e=>menuKeys(e,hideActions));
+appMenu.addEventListener("click",e=>{
+  if(e.target.closest('[role="menuitem"]'))hideAppMenu(true);
+},true);
+function hideActions(refocus=false){
+  if(!menuEntry)return;
+  const button=picker.querySelector('.session-more[aria-expanded="true"]');
+  menuEntry=null;archiveMenu.hidden=true;
+  button?.setAttribute("aria-expanded","false");
+  button?.parentNode.classList.remove("menu-open");
+  if(refocus)button?.focus({preventScroll:true});
+}
+function openActions(button,last=false){
+  const entry=find(button.dataset.actions)?.entry;
+  const same=menuEntry?.id===entry?.id;
+  hideActions();
+  if(same||!hasActions(entry)||posting)return;
+  menuEntry=entry;
+  button.setAttribute("aria-expanded","true");
+  button.parentNode.classList.add("menu-open");
+  const archived=isArchived(entry);
+  pinAction.hidden=!pinnable(entry);
+  if(!pinAction.hidden)pinAction.replaceChildren(svgIcon("session-icon-pin"),entry.pinOrder>0?"取消置顶":"置顶会话");
+  archiveAction.hidden=!movable(entry);
+  archiveAction.replaceChildren(actionIcon(archived?"reset":"archive"),archived?"移回列表":"归档会话");
+  archiveAction.disabled=!!working(entry);
+  el("archive-hint").hidden=archiveAction.hidden||!archiveAction.disabled;
+  archiveMenu.hidden=false;
+  const rect=button.getBoundingClientRect(),width=archiveMenu.offsetWidth,height=archiveMenu.offsetHeight;
+  archiveMenu.style.left=Math.max(6,Math.min(rect.left,innerWidth-width-6))+"px";
+  archiveMenu.style.top=Math.max(6,rect.bottom+height+10>innerHeight?rect.top-height-4:rect.bottom+4)+"px";
+  menuItems(archiveMenu).at(last?-1:0)?.focus({preventScroll:true});
+}
+function notice(message,undo=null){
+  clearTimeout(noticeTimer);
+  undoEntry=undo;
+  archiveNotice.querySelector("span").textContent=message;
+  el("archive-undo").hidden=!undo;
+  archiveNotice.hidden=false;
+  noticeTimer=setTimeout(()=>{archiveNotice.hidden=true;undoEntry=null},6500);
+}
+function moveSession(entry){
+  hideActions();
+  if(!movable(entry)||posting)return;
+  const latest=find(entry.id)?.entry;
+  // The user may press Undo before the first directory refresh returns.
+  if(!latest||(entry!==undoEntry&&latest.archiveBinding!==entry.archiveBinding)){
+    notice("会话已变化，请重新选择");return;
+  }
+  if(working(latest)){notice("请等任务结束后再归档");return}
+  archiveNotice.hidden=true;
+  sync({op:isArchived(entry)?"unarchive":"archive",binding:entry.archiveBinding},entry.id);
+}
+archiveOpen.addEventListener("click",()=>showArchive(true));
+archiveBack.addEventListener("click",()=>showArchive(false));
+pinAction.addEventListener("click",()=>{
+  const entry=menuEntry;
+  hideActions(true);
+  if(!pinnable(entry)||posting)return;
+  sync({op:entry.pinOrder>0?"unpin":"pin",binding:entry.pinBinding},entry.id);
+});
+archiveAction.addEventListener("click",()=>moveSession(menuEntry));
+el("archive-undo").addEventListener("click",()=>moveSession(undoEntry));
+restore.addEventListener("click",()=>{if(isArchived())moveSession(target.entry)});
+picker.addEventListener("scroll",()=>hideActions(),{passive:true});
+window.addEventListener("resize",()=>hideActions());
 const editSession=el("edit-session"),menuAppearance=el("menu-appearance");
 const appearance=el("appearance-dialog"),nameField=el("appearance-name"),iconGrid=el("appearance-icons");
 const symbols=new Map([...document.querySelectorAll("symbol[data-icon]")].map(s=>[s.dataset.icon,s]));
@@ -86,7 +197,7 @@ function svgIcon(id,cls){
 }
 function actionIcon(key,cls){return svgIcon("rw-"+key,cls)}
 function editable(){
-  return !!(canWrite&&!posting&&view?.id===id&&view.binding&&Number.isSafeInteger(target?.entry.appearanceVersion));
+  return !!(canWrite&&!isArchived()&&!posting&&view?.id===id&&view.binding&&Number.isSafeInteger(target?.entry.appearanceVersion));
 }
 function matchesName(entry,name){return entry.name===name||entry.key===name}
 function checkAppearance(){
@@ -95,14 +206,14 @@ function checkAppearance(){
   const group=c.owner&&find(c.owner)?.group,creating=posting==="create";
   const stale=c.owner?(!canWrite||!group?.ready||group.createBinding!==c.binding)
     :!editable()||id!==c.id||view.binding!==c.binding||target.entry.appearanceVersion!==c.version;
-  const matches=group?group.sessions.filter(item=>matchesName(item,name)):[];
+  const matches=group?directory(group).filter(item=>matchesName(item,name)):[];
   c.existing=matches.length===1?matches[0]:null;
   const count=[...name].length;
   el("appearance-count").textContent=count+" / 64";
   const invalid=!name||count>64||/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/u.test(name);
   const note=el("appearance-note");
   note.textContent=creating?"正在新建会话…":stale?"连接或会话已变化，请取消后重新打开。":!name?"请输入会话名称。":invalid?"请使用不超过 64 个字符的单行名称。":
-    c.loading?"正在处理图片…":c.existing?"已存在「"+c.existing.name+"」，可直接打开，原图标不变。":
+    c.loading?"正在处理图片…":isArchived(c.existing)?"「"+c.existing.name+"」已归档，可打开查看。":c.existing?"已存在「"+c.existing.name+"」，可直接打开，原图标不变。":
     matches.length?"有多个同名会话，请换个名称。":c.error||"";
   nameField.setAttribute("aria-invalid",String(invalid));
   nameField.disabled=el("appearance-close").disabled=el("appearance-cancel").disabled=creating;
@@ -213,7 +324,7 @@ function openCreate(owner){
   const group=find(owner)?.group;
   if(!canWrite||posting||appearance.open||!group?.ready||!group.createBinding)return;
   let n=2,name;
-  do{name="会话 "+String(n++).padStart(2,"0")}while(group.sessions.some(item=>matchesName(item,name)));
+  do{name="会话 "+String(n++).padStart(2,"0")}while(directory(group).some(item=>matchesName(item,name)));
   openIdentity(group,{owner,binding:group.createBinding,name,icon:"chat"});
 }
 function openIdentity(group,draft){
@@ -227,7 +338,7 @@ function openIdentity(group,draft){
   setCustom(isPhoto(icon)?icon:null);
   drawIcons();
   selectIcon(icon);
-  mobile?.close();closeMenu();closePanel();
+  mobile?.close();closePanel();
   appearance.showModal();
   el("appearance-body").scrollTop=0;
   el("appearance-title").focus({preventScroll:true});
@@ -257,7 +368,7 @@ el("appearance-form").addEventListener("submit",event=>{
   if(!appearance.open||!checkAppearance())return;
   const {binding,version,icon,owner,existing}=editing;
   const name=nameField.value.trim();
-  if(existing){appearance.close();choose(existing.id);return}
+  if(existing){appearance.close();inArchive=!phone&&isArchived(existing);drawPicker();choose(existing.id);return}
   if(owner){sync({op:"create-session",binding,name,icon},owner);return}
   editing=null;appearance.close();
   sync({op:"appearance",binding,appearanceVersion:version,name,icon});
@@ -271,7 +382,7 @@ function readChoice(){
 function rememberDraft(edited=false){
   if(!id)return;
   const value=input.value;
-  const mixed=media?.snapshot();
+  const mixed=media.snapshot();
   if(!value&&!mixed){drafts.delete(id);return}
   // Keep the same object when only the selection moves. A fresh edit, even
   // of the same text, must survive a late acknowledgement for an old send.
@@ -286,15 +397,15 @@ function rememberDraft(edited=false){
   return draft;
 }
 function setChoice(value){
-  progress?.clear();
-  media?.leave();rememberDraft();
+  progress.clear();
+  media.leave();rememberDraft();
   mobile?.close();dismiss();closePanel();
   if(appearance.open)appearance.close();
   id=value;view=null;posting=false;issue="";
   expandQueue(false);lastQueue="";queueRows.replaceChildren();
   const draft=drafts.get(id);
   input.value=draft?.value||"";
-  media?.restore(draft);
+  media.restore(draft);
   clearTimeout(poll);cycle++;
   list.replaceChildren();
   size();
@@ -314,22 +425,51 @@ function setChoice(value){
 }
 function find(key){
   for(const group of groups){
-    const entry=group.sessions.find(row=>row.id===key);
+    const entry=directory(group).find(row=>row.id===key);
     if(entry)return {group,entry};
   }
   return null;
 }
+// Preserve both ends of long host names, including the distinguishing suffix.
+// Keep the natural flex basis independent of the shortened visible text.
+let hostLabel="",measure;
+function fitHostLabel(){
+  if(handset||!hostLabel||!sub.clientWidth)return;
+  measure??=document.createElement("canvas").getContext("2d");
+  if(!measure)return;
+  measure.font=getComputedStyle(sub).font;
+  const width=Math.ceil(measure.measureText(hostLabel).width)+1;
+  if(sub.style.getPropertyValue("--host-width")!==width+"px")sub.style.setProperty("--host-width",width+"px");
+  const available=sub.clientWidth+.5;
+  const fits=text=>measure.measureText(text).width<=available;
+  let text=hostLabel;
+  if(!fits(text)){
+    const letters=Array.from(text);
+    for(let n=Math.min(letters.length-1,64);n>1;n--){
+      text=letters.slice(0,n>>1).join("")+"…"+letters.slice(-Math.ceil(n/2)).join("");
+      if(fits(text))break;
+    }
+  }
+  if(sub.textContent!==text)sub.textContent=text;
+}
+if(!handset&&typeof ResizeObserver!=="undefined")new ResizeObserver(fitHostLabel).observe(sub);
 function heading(name,detail,status=""){
   el("room-status").textContent=status;
   title.textContent=title.dataset.tip=name;
+  title.classList.toggle("selected",target?.entry.id===id);
   const label=handset?el("phone-name"):title;
   if(handset)label.textContent=name;
   if(target?.entry.id===id)label.prepend(sessionIcon(target.entry.icon));
-  sub.textContent=sub.dataset.tip=detail;
+  if(hostLabel!==detail){
+    sub.textContent=hostLabel=detail;
+    sub.setAttribute("aria-label",detail);
+    fitHostLabel();
+  }
+  sub.dataset.tip=detail;
   document.title="Rewire · "+name;
 }
 const strip=el("session-control"),togglePause=el("toggle-pause"),queue=el("call-queue"),showCalls=el("show-calls");
-const queueRows=el("queue-rows"),queueMenu=el("menu-queue"),activity=el(handset?"phone-processing":"activity");
+const queueRows=el("queue-rows"),activity=el("phone-processing");
 let lastQueue="";
 function keepBottom(change){
   const pinned=list.scrollHeight-list.scrollTop-list.clientHeight<32;
@@ -339,9 +479,8 @@ function keepBottom(change){
 function expandQueue(open){
   open=!!(open&&view?.control);
   keepBottom(()=>{
-    if(open)progress?.collapse();
+    if(open)progress.collapse();
     queue.hidden=!open;
-    if(!handset)activity.setAttribute("aria-expanded",String(open));
     showCalls.setAttribute("aria-expanded",String(open));
     showCalls.setAttribute("aria-label",open?"收起调用队列":"展开调用队列");
     showCalls.dataset.tip=open?"收起调用队列":"调用队列";
@@ -371,8 +510,6 @@ function collapseQueue(){
   showCalls.focus({preventScroll:true});
 }
 grip(el("hide-calls"),1,collapseQueue);
-queueMenu.addEventListener("click",()=>{closeMenu();expandQueue(true);queueRows.focus({preventScroll:true})});
-if(!handset)activity.addEventListener("click",()=>expandQueue(queue.hidden));
 togglePause.addEventListener("click",()=>{
   if(!view?.control||view.id!==id||posting||togglePause.disabled||!canWrite)return;
   sync({op:view.control.paused?"resume":"pause",binding:view.binding,controlVersion:view.control.version});
@@ -385,7 +522,7 @@ function phase(call,paused){
   return {pausing:"正在暂停",suspended:paused?"等待继续":"等待接续",connecting:"正在启动",finishing:"正在收尾",queued:"排队中"}[call.state]||"正在处理";
 }
 function cancelButton(call){
-  if(!handset||!canWrite||!call?.canCancel||!view.control.online||!target?.group.ready)return null;
+  if(!canWrite||!call?.canCancel||!view.control.online||!target?.group.ready)return null;
   const session=id,binding=view.binding,controlVersion=view.control.version,callId=call.id;
   const pending=posting==="cancel";
   const button=label("button",pending?"正在取消…":"取消本次","phone-cancel");
@@ -419,7 +556,7 @@ function drawQueue(){
   }
   lastQueue=stamp;
   const top=queueRows.scrollTop,current=c.currentCall,rows=document.createDocumentFragment();
-  if(handset&&!current&&!c.waitingCalls.length){
+  if(!current&&!c.waitingCalls.length){
     rows.append(label("p","没有正在处理或排队的调用。","call-empty"));
   }else{
     rows.append(current?callItem(current,phase(current,c.paused),true):label("p","暂无当前调用","call-empty"));
@@ -429,9 +566,9 @@ function drawQueue(){
   queueRows.replaceChildren(rows);queueRows.scrollTop=top;
 }
 function sessionControls(){
-  const c=view?.control;
-  strip.hidden=showCalls.disabled=queueMenu.disabled=!c;
-  if(!c){progress?.clear();activity.hidden=true;expandQueue(false);closePanel();return}
+  const c=isArchived()?null:view?.control;
+  strip.hidden=showCalls.disabled=!c;
+  if(!c){el("header-waiting").textContent="";progress.clear();expandQueue(false);closePanel();return}
   const call=c.currentCall,state=call?.state,waiting=c.waitingCalls.length,pausing=state==="pausing";
   let text=state==="finishing"?"收尾中":state==="suspended"?"待续":state==="queued"?"排队中":call?"处理中":waiting||c.busy?"排队中":"空闲";
   let color=c.busy?"active":"idle";
@@ -443,36 +580,32 @@ function sessionControls(){
   if(presence.textContent!==text)presence.textContent=text;
   presence.title=text;
   el("call-count").textContent=String(waiting);
-  if(handset){
-    progress.update();
-    el("call-count").hidden=!waiting;
-  }else if(call&&color==="active"){
-    activity.hidden=false;
-    el("activity-text").textContent=phase(call,c.paused)+"…";
-    el("activity-time").textContent=elapsed(call.at);
-    activity.dataset.tip="查看当前调用和排队顺序";
-  }else activity.hidden=true;
+  el("call-count").hidden=!waiting;
+  el("header-waiting").textContent=waiting?"排队 "+waiting:"";
+  if(!handset)el("room-status").textContent=color==="offline"?"离线":"";
+  progress.update();
   togglePause.classList.toggle("resume",c.paused&&!pausing);
-  togglePause.disabled=!canWrite||!!posting||pausing||(!c.supported&&!c.paused);
+  togglePause.disabled=!canWrite||!c.online||!target.group.ready||!!posting||pausing||(!c.supported&&!c.paused);
   const caption=pausing?"正在暂停…":c.paused?"继续":!c.supported?"需升级":"暂停";
-  if(handset){
-    const name=pausing?"正在暂停会话":c.paused?"继续会话":c.supported?"暂停会话":caption;
-    if(togglePause.getAttribute("aria-label")!==name){
-      togglePause.setAttribute("aria-label",name);
-      togglePause.replaceChildren(actionIcon(pausing?"spinner":c.paused?"play":"pause",pausing?"spinner":""),name);
-    }
-  }else togglePause.textContent=caption;
-  togglePause.dataset.tip=!canWrite?"此设备仅可查看会话":!c.supported&&!c.paused?"请更新执行电脑上的 Rewire":c.paused?"继续原调用，再按顺序处理队列":"暂停处理，保留当前调用和队列";
+  const name=pausing?"正在暂停会话":c.paused?"继续会话":c.supported?"暂停会话":caption;
+  if(togglePause.getAttribute("aria-label")!==name){
+    togglePause.setAttribute("aria-label",name);
+    const icon=actionIcon(pausing?"spinner":c.paused?"play":"pause",pausing?"spinner":"");
+    const upgrade=!c.supported&&!c.paused&&!pausing;
+    togglePause.classList.toggle("upgrade",upgrade);
+    togglePause.replaceChildren(...(handset?[icon,name]:upgrade?[caption]:[icon]));
+  }
+  togglePause.dataset.tip=!canWrite?"此设备仅可查看会话":color==="offline"?"会话已离线":!c.supported&&!c.paused?"请更新执行电脑上的 Rewire":c.paused?"继续原调用，再按顺序处理队列":"暂停处理，保留当前调用和队列";
   drawQueue();
   syncPanels();
 }
 const model=el("model"),usage=el("usage"),modelPanel=el("model-panel"),usagePanel=el("usage-panel");
-const menuModel=el("menu-model");
 let editor=null;
 const executorOf=setting=>setting.executor||"codex";
 const executorName=value=>value==="pi"?"Pi":"Codex";
 const piLabel=id=>id.replace(/^openrouter\//,"");
 const piModelName=id=>id.split("/").at(-1);
+const publisher=id=>id.includes("/")?id.split("/")[0]:"其他";
 function pretty(name){
   if(name==="xhigh")return "XHigh";
   if(name.startsWith("gpt-")){
@@ -493,14 +626,14 @@ function placePanel(){
   if(handset)return;
   for(const [panel,button] of [[modelPanel,model],[usagePanel,usage]]){
     if(panel.hidden)continue;
-    const anchor=button.getBoundingClientRect(),container=strip.getBoundingClientRect();
+    const anchor=button.getBoundingClientRect(),container=strip.parentElement.getBoundingClientRect();
     panel.style.left=Math.max(0,Math.min(anchor.left-container.left,container.width-panel.offsetWidth))+"px";
     panel.style.maxHeight=Math.max(88,window.innerHeight-container.bottom-16)+"px";
   }
 }
 function syncPanels(){
   const p=view.execution;
-  model.hidden=!p;menuModel.disabled=!p||!!posting;
+  model.hidden=!p;
   usage.disabled=!view.binding;
   const u=view.contextUsage;
   const ratio=u&&u.window>0?100*u.used/u.window:null;
@@ -550,28 +683,36 @@ function drawModel(focus){
   const kind=executorOf(d),pi=kind==="pi",switching=kind!==executorOf(p.current);
   const options=p.options.filter(o=>executorOf(o)===kind);
   const selected=options.find(item=>item.id===d.model);
+  const grouped=pi&&!handset;
   const valid=selected?.efforts.includes(d.effort)&&(!d.fast||selected.fast)&&!(switching&&editor.busy);
   const body=document.createDocumentFragment();
   const focused=focus||document.activeElement?.id;
   function go(page,key){editor.page=page;drawModel(key)}
   if(page!=="overview"){
-    const models=page==="models",executors=page==="executors";
-    const caption=executors?"执行器":models?"模型":"思考强度";
-    const back=panelButton("back-options",caption,()=>go("overview",page));
+    const models=page==="models",executors=page==="executors",vendors=page==="publishers";
+    const caption=executors?"执行器":vendors?"厂商":models?"模型":"思考强度";
+    const back=panelButton("back-options",caption,()=>{
+      if(models&&grouped)go("publishers","back-options");
+      else go("overview",vendors?"models":page);
+    });
     back.prepend(actionIcon("chevron-left"));body.append(back);
     const items=label("div","","option-list");
-    const choices=executors?[...new Set(p.options.map(executorOf))]:models?options.map(o=>o.id):selected?.efforts||[];
+    const choices=executors?[...new Set(p.options.map(executorOf))]:
+      vendors?[...new Set(options.map(o=>publisher(o.id)))].sort():models?options.map(o=>o.id):selected?.efforts||[];
     const render=query=>{
       const nodes=[];
       choices.forEach((choice,i)=>{
-        const title=executors?executorName(choice):pi&&models?piLabel(choice):pretty(choice);
-        if(query&&!choice.toLowerCase().includes(query))return;
+        if(models&&grouped&&publisher(choice)!==editor.publisher)return;
+        const title=executors?executorName(choice):vendors?(choice==="openrouter"?"路由":pretty(choice)):
+          pi&&models?(grouped?piModelName(choice):piLabel(choice)):pretty(choice);
+        if(query&&!choice.toLowerCase().includes(query)&&!title.toLowerCase().includes(query))return;
         const button=panelButton("option-"+i,title,()=>{
+          if(vendors){editor.publisher=choice;return go("models","back-options")}
           if(executors&&choice!==kind){
             if(editor.busy)return;
             editor.draft=choice===executorOf(p.current)?{...p.current}:
               {...(choice==="pi"?{executor:"pi"}:{}),model:"",effort:"high",fast:false};
-            if(!editor.draft.model)return go("models");
+            if(!editor.draft.model)return go(choice==="pi"&&!handset?"publishers":"models","back-options");
           }else if(models){
             const option=options[i];
             d.model=option.id;
@@ -580,18 +721,18 @@ function drawModel(focus){
           }else if(!executors)d.effort=choice;
           go("overview",page);
         });
-        const checked=choice===(executors?kind:models?d.model:d.effort);
+        const checked=choice===(executors?kind:vendors?d.model&&publisher(d.model):models?d.model:d.effort);
         button.disabled=executors&&editor.busy&&!checked;
         button.setAttribute("aria-pressed",String(checked));
         if(checked)button.append(actionIcon("check"));
         nodes.push(button);
       });
-      items.replaceChildren(...(nodes.length?nodes:[label("p","没有匹配的模型","option-note")]));
+      items.replaceChildren(...(nodes.length?nodes:[label("p",vendors?"没有匹配的厂商":"没有匹配的模型","option-note")]));
       items.scrollTop=0;
     };
-    if(pi&&models){
+    if(pi&&(models||vendors)){
       const search=document.createElement("input");
-      search.type="search";search.id="model-search";search.placeholder="搜索模型或厂商";
+      search.type="search";search.id="model-search";search.placeholder=vendors?"搜索厂商":grouped?"搜索模型":"搜索模型或厂商";
       search.setAttribute("aria-label",search.placeholder);
       search.addEventListener("input",()=>render(search.value.trim().toLowerCase()));
       body.append(search);
@@ -603,7 +744,7 @@ function drawModel(focus){
       ["models","model","模型",d.model?(pi?piLabel(d.model):pretty(d.model)):"请选择模型"],
       ["efforts","effort","思考强度",selected?pretty(d.effort):"—"]];
     for(const [key,glyph,caption,value] of rows){
-      const button=panelButton(key,caption,()=>go(key,"back-options"));
+      const button=panelButton(key,caption,()=>go(grouped&&key==="models"?"publishers":key,"back-options"));
       button.prepend(actionIcon(glyph));
       button.append(label("span",value),actionIcon("chevron-right","next"));
       button.title=value;
@@ -653,7 +794,7 @@ function drawModel(focus){
 }
 function openPanel(button,panel){
   const open=panel.hidden;
-  closeMenu();closePanel();
+  closePanel();
   if(!open||button.disabled||button.hidden||!view?.binding)return;
   panel.hidden=false;button.setAttribute("aria-expanded","true");
   mobile?.showInfo();
@@ -666,7 +807,6 @@ function openPanel(button,panel){
   placePanel();panel.focus({preventScroll:true});
 }
 model.addEventListener("click",()=>openPanel(model,modelPanel));
-menuModel.addEventListener("click",()=>openPanel(model,modelPanel));
 usage.addEventListener("click",()=>openPanel(usage,usagePanel));
 function controls(){keepBottom(updateControls)}
 function sendIndicator(sending){
@@ -677,33 +817,40 @@ function sendIndicator(sending){
   send.setAttribute("aria-label",sending?"发送中":"发送");
 }
 function updateControls(){
+  const archived=isArchived();
+  room.classList.toggle("archived",archived);
+  el("archive-bar").hidden=!archived;
+  restore.hidden=!archived||!movable(target.entry);
+  restore.disabled=!!posting;
+  el("archive-undo").disabled=!canWrite||!!posting;
   sessionControls();
   sendIndicator(posting===true);
   editSession.disabled=menuAppearance.disabled=!editable();
+  editSession.hidden=!handset&&(!view||!canWrite||archived);
   if(appearance.open)checkAppearance();
-  const active=canWrite&&view?.id===id&&target?.group.ready;
+  const active=canWrite&&!archived&&view?.id===id&&target?.group.ready;
   const enabled=available();
-  start.disabled=menuStart.disabled=!enabled;
-  start.dataset.tip=menuStart.dataset.tip=canWrite===false?"此设备仅可查看会话":enabled?"保留聊天记录，从下一条消息开始使用新上下文"
+  start.disabled=!enabled;
+  start.dataset.tip=canWrite===false?"此设备仅可查看会话":enabled?"保留聊天记录，从下一条消息开始使用新上下文"
     :posting||view?.pending?"请等待当前任务结束":!active?"请先选择可用的会话"
     :!view.stored?"请等待聊天记录保存":"当前已是新上下文";
-  const empty=!input.value.trim()&&!media?.hasParts();
+  const empty=!input.value.trim()&&!media.hasParts();
   send.dataset.tip=posting===true?"":canWrite===false?"此设备仅可查看会话":!active?"会话上线后可发送":posting?"正在提交请求":view?.control?.busy||view?.control?.paused?"发送并排队"
     :empty?"输入消息后即可发送":handset?"发送":"发送  Enter · Shift + Enter 换行";
   if(confirmation&&!current(confirmation)){
     dismiss();issue="会话状态已变化，请核对后再开启新上下文。";
   }
-  input.disabled=!canWrite||view?.id!==id||!!posting;
+  input.disabled=!canWrite||archived||view?.id!==id||!!posting;
   const queued=view?.control?.paused||view?.control?.busy||view?.control?.waitingCalls.length;
   input.placeholder=handset&&queued?"输入消息，发送后排队":view?.control?.paused?"会话已暂停，发送后将排队":view?.control?.busy?"输入下一条消息，发送后排队":"输入消息…";
   send.disabled=!active||posting||(!view?.control&&!!view?.pending)||empty||input.value.length>8000;
   note.textContent=canWrite===false?"此设备仅可查看":posting==="new-context"?"正在开启新上下文…":posting==="appearance"?"正在保存名称和图标…":posting==="control"?"正在更新…":posting==="configure"?"正在保存模型设置…":posting==="create"?"正在创建会话…":posting?"":!view?(id?"等待会话连接":"选定会话后即可发送"):!active?"重新上线后可发送":
-    !handset&&queued?(view.control.waitingCalls.length?"排队 "+view.control.waitingCalls.length+" 条":"发送后排队"):
     input.value.length>7500?input.value.length+" / 8000":handset&&view.control?.paused?"会话已暂停":"";
   warn.textContent=issue||(view?.stored===false?"记录暂未写入磁盘，重启服务后可能丢失。":"");
   warn.hidden=!warn.textContent;
   if(!warn.hidden)warn.prepend(actionIcon("warn","warning-icon"));
-  media?.update();
+  media.update();
+  hostPage.update();
   mobile?.update();
 }
 function welcome(title,body,help=false){
@@ -868,13 +1015,13 @@ function render(turns,force){
   const rows=document.createDocumentFragment();
   const boundary=turns.reduce((n,t,i)=>t.contextAfter?i:n,-1);
   for(const [index,t] of turns.entries()){
-    const mine=bubble("你",t.question,"mine",t.at,t.parts,media?.bind);
-    media?.retry(mine,t,index>boundary);
+    const mine=bubble("你",t.question,"mine",t.at,t.parts,media.bind);
+    media.retry(mine,t,!isArchived()&&index>boundary);
     rows.append(mine);
-    if(handset&&t.state==="cancelled"){
+    if(t.state==="cancelled"){
       const time=mine.querySelector("time")||mine.appendChild(label("span","","cancel-info"));
       time.append(label("span","已取消","cancelled"));
-    }else if(["completed","failed","cancelled"].includes(t.state)){
+    }else if(["completed","failed"].includes(t.state)){
       rows.append(bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt));
     }
     if(t.contextAfter===true)rows.append(label("div","新上下文从这里开始","context-after"));
@@ -912,32 +1059,47 @@ function agentTitle(group){
   const tag=agentTag(group);
   return tag?group.agent+" · "+tag:group.agent;
 }
+function headerAgent(group){
+  const unique=!groups.some(g=>g!==group&&g.agent===group.agent);
+  return !handset&&unique?group.agent:agentTitle(group);
+}
 function drawPicker(){
-  const stamp=JSON.stringify([groups,id,canWrite]);
+  const stamp=JSON.stringify([groups,id,canWrite,inArchive]);
   if(stamp===signature)return;
   signature=stamp;
   const focused=document.activeElement?.dataset;
+  hideActions();
   const top=picker.scrollTop,frag=document.createDocumentFragment();
-  el("agent-count").textContent=groups.reduce((n,g)=>n+g.sessions.length,0)+" 个会话";
+  const count=groups.reduce((n,g)=>n+(g.archivedSessions?.length||0),0);
+  archiveOpen.hidden=phone||inArchive||!groups.some(g=>Array.isArray(g.archivedSessions));
+  archiveBack.hidden=!inArchive;
+  archiveOpen.querySelector("span").textContent=archiveBack.querySelector("span").textContent=count?String(count):"";
+  el("agent-count").textContent=(inArchive?count:groups.reduce((n,g)=>n+g.sessions.length,0))+" 个会话";
   if(!groups.length)frag.append(label("p","暂无会话。连接第一台电脑后会自动显示。","directory-note"));
+  else if(inArchive&&!count)frag.append(label("p","暂无已归档的会话","directory-note"));
   for(const group of groups){
+    // Sort a copy per host. Stable ties keep the original order after unpinning.
+    const entries=inArchive?[...(group.archivedSessions||[])].sort((a,b)=>b.archivedAt-a.archivedAt)
+      :[...group.sessions].sort((a,b)=>(b.pinOrder||0)-(a.pinOrder||0));
+    if(!entries.length)continue;
     const block=document.createElement("div"),by=document.createElement("div");
     block.className="agent-block";block.setAttribute("role","group");
     const tag=agentTag(group),name=agentTitle(group);
     block.setAttribute("aria-label","代理 "+name);
     by.className="node-label"+(group.ready?"":" wait");
     by.dataset.tip="代理 "+name;
-    const owner=hostId(group),link=handset&&owner?document.createElement("button"):by;
+    const owner=hostId(group),link=owner?document.createElement("button"):by;
     if(link!==by){
       link.type="button";link.className="host-link";link.dataset.host=owner;
       link.setAttribute("aria-label","查看主机状态 · "+name);
-      link.setAttribute("aria-haspopup","dialog");link.setAttribute("aria-controls","host-dialog");
+      if(handset)link.setAttribute("aria-haspopup","dialog");
+      link.setAttribute("aria-controls","host-dialog");
       by.append(link);
     }
     link.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
     if(tag)link.append(label("small",tag));
-    if(link!==by)link.append(actionIcon("chevron-right"));
-    if(canWrite&&group.ready&&group.createBinding&&owner){
+    if(handset&&link!==by)link.append(actionIcon("chevron-right"));
+    if(!inArchive&&canWrite&&group.ready&&group.createBinding&&owner){
       const add=document.createElement("button");
       add.type="button";add.className="create-session";add.dataset.owner=owner;
       add.dataset.tip="在 "+name+" 新建会话";
@@ -948,26 +1110,37 @@ function drawPicker(){
     }
 
     block.append(by);
-    for(const item of group.sessions){
+    for(const item of entries){
       const button=document.createElement("button");
       button.type="button";button.className="session-item";button.dataset.session=item.id;
-      button.dataset.tip=name+" / "+item.name;
+      const pinned=!inArchive&&item.pinOrder>0;
+      button.dataset.tip=name+" / "+item.name+(pinned?" · 已置顶":"");
       const status=[item.online===false?"离线":"",item.paused?"暂停":!item.waiting&&(item.busy||item.pending)?"忙":"",item.waiting?"排队 "+item.waiting:""].filter(Boolean).join(" · ");
       const hasDraft=item.id!==id&&!!(drafts.get(item.id)?.parts||drafts.get(item.id)?.value.trim());
       button.setAttribute("aria-label",button.dataset.tip+(hasDraft?"，有草稿":"")+"，"+(status||"空闲"));
       if(item.id===id)button.setAttribute("aria-current","true");
       button.append(sessionIcon(item.icon),label("span",item.name,"pick-name"));
+      if(pinned)button.append(svgIcon("session-icon-pin","pin-mark"));
       if(hasDraft)button.append(label("small","草稿","draft-flag"));
       if(item.paused||!group.ready||item.online===false||item.waiting){
         const tag=item.paused?"暂停":!group.ready||item.online===false?"离线":"排队";
         button.append(label("small",tag+(item.waiting?" "+item.waiting:"")));
       }else if(item.busy||item.pending)button.append(actionIcon("spinner","spinner"));
-      block.append(button);
+      if(hasActions(item)){
+        const row=label("div","","session-row"+(item.id===id?" selected":""));
+        const more=label("button","","session-more");
+        more.type="button";more.dataset.actions=item.id;
+        more.setAttribute("aria-label",item.name+" 的更多操作");
+        more.setAttribute("aria-haspopup","menu");
+        more.setAttribute("aria-controls","archive-menu");more.setAttribute("aria-expanded","false");
+        more.dataset.tip="更多操作";
+        row.append(button,more);block.append(row);
+      }else block.append(button);
     }
     frag.append(block);
   }
   picker.replaceChildren(frag);picker.scrollTop=top;
-  const old=[...picker.querySelectorAll("button")].find(row=>focused?.session?row.dataset.session===focused.session:
+  const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
   if(focusPicker&&groups.length)focusList();
@@ -978,51 +1151,20 @@ function focusList(){
     focusPicker=false;item.focus({preventScroll:true});item.scrollIntoView({block:"nearest"});
   }
 }
-const caption=el("caption"),menus=[...caption.querySelectorAll("details")],rail=el("rail-width"),railAction=el("menu-rail");
-function closeMenu(keep=null){
-  for(const item of menus){
-    if(item===keep||!item.open)continue;
-    item.open=false;
-    if(item.contains(document.activeElement))item.querySelector("summary").focus({preventScroll:true});
-  }
-}
-for(const item of menus){
-  const summary=item.querySelector("summary");
-  summary.addEventListener("click",()=>{closePanel();closeMenu(item)});
-  summary.addEventListener("pointerenter",e=>{
-    if(e.pointerType==="mouse"&&menus.some(m=>m.open&&m!==item)){
-      closeMenu(item);item.open=true;summary.focus({preventScroll:true});
-    }
-  });
-}
-caption.addEventListener("keydown",e=>{
-  const item=e.target.closest("details");
-  if(!item||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
-  e.preventDefault();
-  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
-    const next=menus[(menus.indexOf(item)+(e.key==="ArrowLeft"?-1:1)+menus.length)%menus.length];
-    const expanded=item.open;closeMenu();next.open=expanded;next.querySelector("summary").focus();return;
-  }
-  closeMenu(item);item.open=true;
-  const rows=[...item.querySelectorAll("button:enabled,a")].filter(n=>n.getClientRects().length);
-  if(!rows.length)return;
-  const i=rows.indexOf(e.target),step=e.key==="ArrowUp"?-1:1;
-  rows[(i<0?(step<0?rows.length-1:0):(i+step+rows.length)%rows.length)].focus();
-});
+const rail=el("rail-width");
 function toggle(open){
-  mobile?.close();closeMenu();closePanel();
+  hideActions();hideAppMenu();
+  mobile?.close();closePanel();
   const full=fullPicker();
   room.classList.toggle("choosing",open&&full);
-  progress?.update();
+  progress.update();
   if(open&&!full)room.classList.remove("collapsed");
   const visible=full?open:!room.classList.contains("collapsed");
   opener.setAttribute("aria-expanded",String(visible));
   const glyph=visible?"#rw-collapse-sidebar":"#rw-expand-sidebar";
   opener.querySelector("use").setAttribute("href",glyph);
-  railAction.querySelector("use").setAttribute("href",glyph);
   opener.dataset.tip=full?"切换会话":visible?"收起侧边栏":"展开侧边栏";
   opener.setAttribute("aria-label",opener.dataset.tip);
-  railAction.querySelector("span").textContent=opener.dataset.tip;
   focusPicker=open;
   layout();
   if(open)focusList();
@@ -1032,25 +1174,28 @@ function toggleRail(){
   else{room.classList.toggle("collapsed");toggle(false)}
 }
 opener.addEventListener("click",toggleRail);
-railAction.addEventListener("click",toggleRail);
-el("menu-picker").addEventListener("click",()=>toggle(true));
 el("connect-help").addEventListener("click",()=>toggle(true));
 function closePicker(){
   toggle(false);opener.focus({preventScroll:true});
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
-  if(appearance.open||dialog.open||el("host-dialog").open||e.key!=="Escape")return;
+  if(appearance.open||dialog.open||e.key!=="Escape")return;
+  if(!appMenu.hidden){e.preventDefault();hideAppMenu(true);return}
+  if(menuEntry){e.preventDefault();hideActions(true);return}
+  if(inArchive&&el("picker").contains(e.target)){e.preventDefault();showArchive(false);return}
+  if(handset&&el("host-dialog").open)return;
   if(mobile?.isOpen()){e.preventDefault();mobile.close();return}
-  if(menus.some(item=>item.open))closeMenu();
-  else if(!usagePanel.hidden||!modelPanel.hidden)closePanel(true);
+  if(!usagePanel.hidden||!modelPanel.hidden)closePanel(true);
   else if(room.classList.contains("choosing"))closePicker();
+  else if(el("host-dialog").open){e.preventDefault();hostPage.close()}
   else if(!queue.hidden)collapseQueue();
-  else progress?.collapse();
+  else progress.collapse();
 });
 function outside(e){
+  if(!e.target.closest("#app-menu,#app-more"))hideAppMenu();
+  if(!e.target.closest("#archive-menu,.session-more"))hideActions();
   if(mobile?.isOpen())return;
-  if(!caption.contains(e.target))closeMenu();
   if(!e.target.closest("#model,#usage,#model-panel,#usage-panel"))closePanel();
 }
 document.addEventListener("pointerdown",outside);
@@ -1063,7 +1208,7 @@ function layout(requested=preferred){
   const value=Math.max(168,Math.min(max,Math.round(requested)));
   rail.setAttribute("aria-valuemax",String(max));
   rail.setAttribute("aria-valuenow",String(value));
-  keepBottom(()=>{room.style.setProperty("--rail-width",value+"px");size()});
+  keepBottom(()=>{room.style.setProperty("--rail-width",value+"px");size();progress.fit()});
   placePanel();
   return value;
 }
@@ -1091,6 +1236,7 @@ rail.addEventListener("keydown",e=>{
 if(!handset)narrow.addEventListener("change",()=>toggle(false));
 window.addEventListener("resize",()=>layout());
 function choose(key,close=true){
+  if(!handset)hostPage.close();
   autoChoose=false;
   if(close){
     if(fullPicker())closePicker();else toggle(false);
@@ -1103,15 +1249,23 @@ function choose(key,close=true){
   welcome("正在读取会话","");controls();
   sync();
 }
+picker.addEventListener("keydown",e=>{
+  const more=e.target.closest(".session-more");
+  if(!more||!["ArrowDown","ArrowUp"].includes(e.key))return;
+  e.preventDefault();openActions(more,e.key==="ArrowUp");
+});
 picker.addEventListener("click",e=>{
+  const more=e.target.closest("button[data-actions]");
+  if(more){openActions(more);return}
   const host=e.target.closest("button[data-host]");
   if(host){hostPage.show(host.dataset.host);return}
   const add=e.target.closest("button[data-owner]");
-  if(add){openCreate(add.dataset.owner);return}
+  if(add){if(!handset)hostPage.close();openCreate(add.dataset.owner);return}
   const button=e.target.closest("button[data-session]");
   if(button)choose(button.dataset.session);
 });
 function apply(data){
+  const wasArchived=isArchived();
   groups=data.groups;
   // Preserve an explicit target even if it has gone offline.
   if(!id&&autoChoose){
@@ -1121,6 +1275,11 @@ function apply(data){
     if(groups.length)autoChoose=false;
   }
   target=find(id);
+  if(!wasArchived&&isArchived()){
+    media.leave();rememberDraft();
+    if(editing?.id===id)appearance.close();
+    mobile?.close();dismiss();closePanel();
+  }
   drawPicker();
   if(!target||!data.view){
     view=null;list.replaceChildren();
@@ -1147,18 +1306,19 @@ function apply(data){
   const received=pending&&view.turns?.some(t=>t.request===pending.request);
   if(received){
     if(drafts.get(id)===pending.draft&&input.value===pending.text){
-      input.value="";media?.clear();drafts.delete(id);size();
+      input.value="";media.clear();drafts.delete(id);size();
     }
     unconfirmed.delete(id);issue="";
   }else if(pending&&view.turns){
     issue="尚未查到发送记录。重发相同内容会沿用原请求编号。";
   }
-  const status=!group.ready?"未就绪":view.pending?"处理中":"已就绪";
-  heading(entry.name,name,view.control||status==="已就绪"?"":status);
+  const status=isArchived()?"已归档":!group.ready?"未就绪":view.pending?"处理中":"已就绪";
+  heading(entry.name,headerAgent(group),view.control||status==="已就绪"?"":status);
   sub.dataset.tip="代理 "+name+" · "+status;
   list.setAttribute("aria-label",name+" / "+entry.name+" 的消息");
   if(view.turns)render(view.turns,fresh||received);
-  welcome(group.ready?"开始新对话":"会话离线",group.ready?"":"仍可查看记录和编辑草稿，重新上线后即可发送。");
+  if(isArchived())welcome("暂无消息","此会话已归档。");
+  else welcome(group.ready?"开始新对话":"会话离线",group.ready?"":"仍可查看记录和编辑草稿，重新上线后即可发送。");
   controls();
 }
 // A connection is shared by the directory, independent of the active session.
@@ -1218,9 +1378,12 @@ async function sync(packet,owner,parts){
   const ac=new AbortController();
   let timeout;
   const changing=packet?.op==="new-context";
+  const moving=packet?.op==="archive"||packet?.op==="unarchive";
+  const pinning=packet?.op==="pin"||packet?.op==="unpin";
+  const organizing=moving||pinning;
   const controlling=packet?.op==="pause"||packet?.op==="resume",cancelling=packet?.op==="cancel-call";
   const styling=packet?.op==="appearance",configuring=packet?.op==="configure";
-  if(packet){posting=creating?"create":configuring?"configure":styling?"appearance":changing?"new-context":controlling?"control":cancelling?"cancel":true;issue="";controls()}
+  if(packet){posting=organizing?"directory":creating?"create":configuring?"configure":styling?"appearance":changing?"new-context":controlling?"control":cancelling?"cancel":true;issue="";controls()}
   try{
     if(parts){
       try{await media.upload(packet,parts,()=>seq===cycle&&id===key)}
@@ -1240,8 +1403,34 @@ async function sync(packet,owner,parts){
     // Ignore late reads and POST replies from a session that is no longer displayed.
     if(seq!==cycle||key!==id)return;
     canWrite=res.headers.get("X-Rewire-Access")==="write";
+    if(organizing){
+      if(!res.ok){
+        notice(({busy:"请等任务结束后再归档","main-session":"主会话不支持该操作","stale-archive":"会话已变化，请核对列表",
+          "stale-pin":"置顶状态已变化，请核对列表",archived:"会话已归档",restricted:"此设备仅可查看会话"})[data.reason]||"操作未生效，请核对会话列表");
+        return;
+      }
+      if(pinning){
+        const entry=find(owner)?.entry,pin=packet.op==="pin";
+        if(!data.ok||data.id!==owner||!data.pinBinding||!Number.isSafeInteger(data.pinOrder)
+          ||(data.pinOrder>0)!==pin||entry?.pinBinding!==packet.binding)throw Error();
+        entry.pinOrder=data.pinOrder;entry.pinBinding=data.pinBinding;
+        drawPicker();
+        notice(pin?"会话已置顶":"已取消置顶");
+        const row=[...picker.querySelectorAll("[data-session]")].find(b=>b.dataset.session===owner);
+        row?.scrollIntoView({block:"nearest"});
+        return;
+      }
+      const archiving=packet.op==="archive";
+      if(!data.ok||data.id!==owner||!data.archiveBinding||isArchived(data)!==archiving)throw Error();
+      if(!archiving)inArchive=false;
+      notice(archiving?"会话已归档":"已移回会话列表",archiving?data:null);
+      return;
+    }
     if(!res.ok){
       if(!packet||!data.reason)throw Error();
+      if(data.reason==="archived"){
+        unconfirmed.delete(key);issue="会话已归档，本次操作未执行。";view=null;return;
+      }
       if(creating){
         editing.error=({"session-exists":"名称已被使用，请换个名称或打开已有会话。","invalid-appearance":"请核对会话名称和图标。",
           reconnected:"电脑已重新连接，请重新打开新建窗口。",missing:"电脑已离线。","not-ready":"代理还未就绪。"})[data.reason]||"未能新建会话，请核对电脑状态。";
@@ -1279,6 +1468,7 @@ async function sync(packet,owner,parts){
     if(parts&&(data.view?.id!==key||data.view.binding!==packet.binding||
         !data.view.turns?.some(t=>t.request===packet.request)))throw Error();
     if(creating){
+      if(!handset)hostPage.close();
       const group=data.groups.find(g=>g.sessions.some(s=>s.main&&s.id===owner));
       const created=group?.sessions.find(s=>s.id===data.view?.id);
       if(group?.createBinding!==packet.binding||!created||created.main||find(created.id)||
@@ -1306,6 +1496,7 @@ async function sync(packet,owner,parts){
     connection(data.groups.some(g=>g.ready&&g.sessions.some(s=>s.online!==false)));
   }catch{
     if(seq!==cycle)return;
+    if(organizing){notice("结果暂未确认，请核对会话列表");return}
     if(!packet)connection(false);
     if(creating&&editing){
       editing.error="尚未确认创建结果，请先核对会话列表。";
@@ -1318,20 +1509,20 @@ async function sync(packet,owner,parts){
     else if(controlling)issue="操作结果暂未确认，请核对会话状态。";
     else if(packet)issue="发送结果暂未确认，正在核对记录。";
     view=null;
-    sub.textContent=sub.dataset.tip="服务暂不可用，正在重试";
+    heading(title.textContent,"服务暂不可用，正在重试");
     el("room-status").textContent="";
     welcome("正在重连","请检查与 Rewire 服务的连接。");
   }finally{
     clearTimeout(timeout);
     if(seq===cycle){
       posting=false;controls();
-      if(packet&&!controlling&&!cancelling&&!styling&&!configuring&&!appearance.open&&view&&target?.group.ready&&!matchMedia("(pointer: coarse)").matches)input.focus({preventScroll:true});
-      if(!document.hidden)poll=setTimeout(()=>sync(),view?.pending||packet||(handset&&view?.control?.currentCall)?1100:3000);
+      if(packet&&!organizing&&!controlling&&!cancelling&&!styling&&!configuring&&!appearance.open&&view&&target?.group.ready&&!matchMedia("(pointer: coarse)").matches)input.focus({preventScroll:true});
+      if(!document.hidden)poll=setTimeout(()=>sync(),organizing?0:view?.pending||packet||view?.control?.currentCall?1100:3000);
     }
   }
 }
 function submit(){
-  if(appearance.open||dialog.open||mobile?.isOpen()||editor||send.disabled||!view||view.id!==id)return;
+  if(isArchived()||appearance.open||dialog.open||el("host-dialog").open||mobile?.isOpen()||editor||send.disabled||!view||view.id!==id)return;
   const text=input.value,draft=rememberDraft();
   let pending=unconfirmed.get(id);
   if(!pending||pending.text!==text||((pending.draft?.parts||draft?.parts)&&pending.draft!==draft)){
@@ -1348,16 +1539,21 @@ input.addEventListener("input",()=>{
   rememberDraft(true);
   size();issue="";controls();
 });
-input.addEventListener("keydown",e=>{
-  if(!handset&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();submit()}
-});
+// Keep desktop Enter semantics when the textarea becomes a mixed draft.
+// Buttons embedded in chips and IME candidate confirmation own their Enter key.
+function sendOnEnter(e){
+  if(handset||e.target!==e.currentTarget||e.defaultPrevented||e.key!=="Enter"||e.shiftKey||e.isComposing||e.keyCode===229)return;
+  e.preventDefault();
+  if(!e.repeat)submit();
+}
+input.addEventListener("keydown",sendOnEnter);
 send.addEventListener("click",submit);
 function resume(){
-  if(document.hidden){clearTimeout(poll);progress?.clear();return}
+  if(document.hidden){clearTimeout(poll);progress.clear();return}
   if(!posting)sync();
 }
 document.addEventListener("visibilitychange",resume);
-window.addEventListener("pagehide",()=>progress?.clear());
+window.addEventListener("pagehide",()=>progress.clear());
 window.addEventListener("pageshow",event=>{if(event.persisted)resume()});
 window.addEventListener("online",resume);
 if(location.hash&&["#session","#glossary","#updates","#top"].includes(location.hash))
@@ -1371,11 +1567,12 @@ function setupPhone(){
   const viewport=window.visualViewport;
   root.classList.add("handset");
   bar.hidden=false;
-  caption.setAttribute("aria-label","当前会话");
+  el("caption").setAttribute("aria-label","当前会话");
   info.querySelector(".sheet-identity").append(state);
   info.append(strip);
-  actions.prepend(togglePause,menuAppearance,el("install"));
-  el("menu-download").remove();
+  actions.prepend(togglePause);
+  el("install").removeAttribute("role");
+  menuAppearance.after(el("install"));
   room.querySelector(".picker-foot").remove();
   quickModel.addEventListener("click",()=>openPanel(model,modelPanel));
   quickUsage.addEventListener("click",()=>openPanel(usage,usagePanel));
@@ -1383,7 +1580,7 @@ function setupPhone(){
   send.removeAttribute("aria-keyshortcuts");
   // Preserve the draft selection without cancelling WebKit's synthesized tap.
   for(const surface of [send,activity])surface.addEventListener("mousedown",e=>{
-    if(e.target.closest("button")&&(document.activeElement===input||document.activeElement===media?.box))e.preventDefault();
+    if(e.target.closest("button")&&(document.activeElement===input||document.activeElement===media.box))e.preventDefault();
   });
 
   // A shortcut opens the requested panel directly. Save/cancel returns to chat.
@@ -1402,7 +1599,6 @@ function setupPhone(){
     sheet.querySelector(".sheet-body").scrollTop=0;
   }
   function show(section){
-    closeMenu();
     if(!sheet.open)direct=!modelPanel.hidden||!usagePanel.hidden;
     info.hidden=section!==info;
     actions.hidden=section!==actions;
@@ -1429,20 +1625,18 @@ function setupPhone(){
     if(e.target.closest("button"))close();
   },true);
   function update(){
-    const c=view?.control,device=sub.textContent;
+    const c=isArchived()?null:view?.control,device=sub.textContent;
     details.disabled=!view||view.id!==id;
     if(info.hidden===false&&details.disabled)close();
     if(!c){
       state.dataset.state="offline";
       state.textContent=el("room-status").textContent;
       state.title=state.textContent;
-      menuModel.disabled=true;
     }
     state.hidden=!state.textContent;
     el("phone-agent").textContent=device;
     el("sheet-name").textContent=title.textContent;
     el("sheet-agent").textContent=device;
-    hostPage.update();
     togglePause.hidden=!c||!canWrite;
     config.hidden=!c;
     if(!c)return;
@@ -1496,9 +1690,10 @@ function setupPhone(){
 /* @PHONE_MEDIA@ */
 /* @PHONE_ACTIVITY@ */
 /* @PHONE_HOST@ */
-const progress=handset?createPhoneActivity():null;
-const media=handset?createPhoneMedia():null;
-const hostPage=handset?createPhoneHost():null;
+const progress=createActivity();
+const media=createMedia();
+media.box.addEventListener("keydown",sendOnEnter);
+const hostPage=createHostPage();
 const mobile=handset?setupPhone():null;
 setChoice(readChoice());
 autoChoose=!id;

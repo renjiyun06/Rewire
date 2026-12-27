@@ -9,6 +9,10 @@ pub(super) use create::new_session;
 pub(super) use dialog::panel;
 include!("../../../../../design/generated/session-icons.rs");
 
+pub(super) fn pin_icon() -> &'static Icon {
+    &SESSION_PIN
+}
+
 enum Mode {
     Existing {
         id: String,
@@ -41,7 +45,7 @@ fn choice(key: &str) -> (&'static str, &'static str, &'static Icon) {
 // Reuse the same pixel handles across refreshes and release images when no session references them.
 pub(super) fn refresh_images(s: &mut Desktop) {
     let mut previous = std::mem::take(&mut s.session_images);
-    for t in s.groups.iter().flat_map(|g| &g.sessions) {
+    for t in s.groups.iter().flat_map(Group::directory) {
         if t.icon.starts_with(photo::PREFIX)
             && !s.session_images.contains_key(&t.icon)
             && let Some(image) = previous.remove(&t.icon).or_else(|| photo::pixels(&t.icon))
@@ -137,6 +141,7 @@ pub(super) fn poll(s: &mut Desktop, tx: &mut Tx) -> bool {
 }
 pub(super) fn available(s: &Desktop) -> bool {
     s.in_chat()
+        && !s.archived()
         && !s.working
         && s.binding.is_some()
         && locate(&s.groups, &s.selected).is_some_and(|(_, t)| t.appearance_version.is_some())
@@ -261,6 +266,7 @@ fn intent<'a>(s: &'a Desktop, edit: &'a Editor) -> Intent<'a> {
         } => {
             let entry = locate(&s.groups, id).map(|(_, t)| t);
             if id != &s.selected
+                || s.archived()
                 || s.binding.as_ref() != Some(binding)
                 || entry.and_then(|t| t.appearance_version) != Some(*version)
             {

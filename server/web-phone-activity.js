@@ -1,5 +1,5 @@
-// Only the selected call's remote summaries. A phone never owns a local transcript.
-function createPhoneActivity(){
+// Web clients only receive remote summaries for the selected call.
+function createActivity(){
   const row=el("phone-progress"),toggle=el("phone-progress-toggle"),title=el("phone-headline");
   const clock=el("phone-elapsed"),steps=el("phone-steps"),latest=el("phone-latest");
   const glyph={read:"file",edit:"edit",search:"search",command:"shell",tool:"tool",note:"note",plan:"plan",context:"context",think:"brain"};
@@ -66,7 +66,8 @@ function createPhoneActivity(){
     const free=compose.parentElement.clientHeight-compose.offsetHeight+steps.offsetHeight;
     const height=steps.firstElementChild.offsetHeight;
     if(!height)return;
-    steps.style.maxHeight=Math.max(1,Math.min(5,Math.floor((free-48)/height)))*height+"px";
+    const reserve=handset?48:room.querySelector(".room-head").offsetHeight+32;
+    steps.style.maxHeight=Math.max(1,Math.min(5,Math.floor((free-reserve)/height)))*height+"px";
     if(following)bottom();
   }
   if(typeof ResizeObserver!=="undefined"){
@@ -216,7 +217,7 @@ function createPhoneActivity(){
   }
   function update(){
     const c=view?.control,call=c?.currentCall;
-    if(document.hidden||room.classList.contains("choosing")||!target?.group.ready||!c?.online||c.paused||
+    if(document.hidden||room.classList.contains("choosing")||room.classList.contains("viewing-host")||!target?.group.ready||!c?.online||c.paused||
         !call||!["connecting","opening","running"].includes(call.state))return clear();
     const running=call.state==="running",stream=running&&canWrite&&view.activityStream;
     if(!live||live.session!==id||live.binding!==view.binding||live.call!==call.id||live.stream!==stream||live.running!==running){
@@ -224,6 +225,10 @@ function createPhoneActivity(){
       live={session:id,binding:view.binding,call:call.id,running,stream,rows:[],after:0,total:0,seq:null,elapsed:0};
       activity.hidden=false;toggle.disabled=true;headline();
       if(stream)read(live);
+    }
+    if(!handset&&!live.received&&Number.isFinite(call.at)){
+      clock.hidden=false;
+      clock.textContent=time(Math.max(0,Date.now()-call.at*1000));
     }
     const key=JSON.stringify([canWrite,call.canCancel,c.version,posting]);
     if(key!==buttonKey){

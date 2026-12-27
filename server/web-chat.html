@@ -3,8 +3,8 @@
   @SESSION_ICONS@
 </svg>
 <main id="session" class="room" aria-label="对话">
-  <nav id="caption" aria-label="应用菜单">
-    <button type="button" id="picker-open" aria-label="切换会话" data-tip="切换会话" aria-controls="picker" aria-expanded="false"><svg aria-hidden="true"><use href="#rw-collapse-sidebar"/></svg><span>切换会话</span></button>
+  <nav id="caption" aria-label="会话导航">
+    <button type="button" id="picker-open" class="icon-button" aria-label="切换会话" data-tip="切换会话" aria-controls="picker" aria-expanded="false"><svg aria-hidden="true"><use href="#rw-collapse-sidebar"/></svg></button>
     <div id="phone-caption" hidden>
       <h1>
         <button type="button" id="phone-session" aria-haspopup="dialog" aria-controls="phone-sheet" disabled>
@@ -16,32 +16,6 @@
       </h1>
       <button type="button" id="phone-more" aria-haspopup="dialog" aria-controls="phone-sheet">更多</button>
     </div>
-    <details id="session-tools">
-      <summary aria-label="会话操作">会话</summary>
-      <div>
-        <button type="button" id="menu-picker"><svg aria-hidden="true"><use href="#rw-expand-sidebar"/></svg>切换会话</button>
-        <button type="button" id="menu-appearance" aria-haspopup="dialog" aria-controls="appearance-dialog" disabled><svg aria-hidden="true"><use href="#rw-edit"/></svg>名称和图标</button>
-        <button type="button" id="menu-context" aria-haspopup="dialog" aria-controls="context-dialog" disabled><svg aria-hidden="true"><use href="#rw-context"/></svg>开启新上下文</button>
-        <button type="button" id="menu-model" aria-haspopup="dialog" disabled><svg aria-hidden="true"><use href="#rw-model"/></svg>执行器与模型</button>
-        <button type="button" id="install" hidden aria-haspopup="dialog"><svg aria-hidden="true"><use href="#rw-install"/></svg>添加到主屏幕</button>
-        <a href="@DOWNLOAD@" download="@FILE@" data-sha256="@SHA256@" id="menu-download" data-tip="Rewire Agent @VERSION@ · Windows x64"><svg aria-hidden="true"><use href="#rw-download"/></svg>下载代理</a>
-      </div>
-    </details>
-    <details id="view-tools">
-      <summary>视图</summary>
-      <div>
-        <button type="button" id="menu-rail"><svg aria-hidden="true"><use href="#rw-collapse-sidebar"/></svg><span>收起侧边栏</span></button>
-        <button type="button" id="menu-queue" disabled><svg aria-hidden="true"><use href="#rw-plan"/></svg>调用队列</button>
-      </div>
-    </details>
-    <details id="help-tools">
-      <summary>帮助</summary>
-      <div aria-label="快捷键">
-        <p>发送消息<kbd>Enter</kbd></p>
-        <p>插入换行<kbd>Shift + Enter</kbd></p>
-        <p>关闭菜单<kbd>Esc</kbd></p>
-      </div>
-    </details>
   </nav>
   <div class="room-grid">
     <section class="picker" id="picker" aria-label="选择会话">
@@ -50,9 +24,18 @@
         <span id="agent-count" class="sr-only"></span>
         <button type="button" id="picker-close" class="icon-button" aria-label="关闭会话列表" data-tip="关闭会话列表"><svg aria-hidden="true"><use href="#rw-close"/></svg></button>
       </div>
+      <button type="button" id="archive-back" hidden aria-label="返回会话列表" data-tip="返回会话列表"><svg aria-hidden="true"><use href="#rw-arrow-left"/></svg>已归档<span></span></button>
       <div id="session-list"><p class="directory-note">正在查找会话…</p></div>
+      <div id="archive-notice" role="status" hidden>
+        <span></span><button type="button" id="archive-undo" hidden>撤销</button>
+      </div>
       <div class="picker-foot">
-        <a href="@DOWNLOAD@" download="@FILE@" data-sha256="@SHA256@" data-tip="Rewire Agent @VERSION@ · Windows x64"><svg aria-hidden="true"><use href="#rw-download"/></svg>下载代理<span>Windows</span></a>
+        <button type="button" id="archive-open" aria-controls="session-list" hidden><svg aria-hidden="true"><use href="#rw-archive"/></svg>已归档<span></span></button>
+        <button type="button" id="app-more" aria-label="应用菜单" data-tip="应用菜单" aria-haspopup="menu" aria-controls="app-menu" aria-expanded="false"></button>
+        <div id="app-menu" role="menu" aria-label="应用菜单" hidden>
+          <a role="menuitem" href="@DOWNLOAD@" download="@FILE@" data-sha256="@SHA256@" data-tip="Rewire Agent @VERSION@ · Windows x64"><svg aria-hidden="true"><use href="#rw-download"/></svg>下载代理<span>Windows x64</span></a>
+          <button type="button" role="menuitem" id="install" hidden aria-haspopup="dialog"><svg aria-hidden="true"><use href="#rw-install"/></svg>添加到主屏幕</button>
+        </div>
       </div>
     </section>
     <div id="rail-width" role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度" aria-controls="picker" aria-valuemin="168" aria-valuemax="480" aria-valuenow="200" tabindex="0"></div>
@@ -60,34 +43,35 @@
       <div class="room-head">
         <div class="room-heading">
           <span id="room-sub">正在连接…</span>
+          <span id="room-status"></span>
           <h1 id="room-title" tabindex="-1">对话</h1>
           <button type="button" id="edit-session" aria-label="修改会话名称和图标" data-tip="名称和图标" aria-haspopup="dialog" aria-controls="appearance-dialog" disabled><svg aria-hidden="true"><use href="#rw-edit"/></svg></button>
-          <span id="room-status"></span>
+          <span id="header-waiting"></span>
         </div>
+        <section id="session-control" aria-label="会话状态与调用" hidden>
+          <div class="session-strip">
+            <span id="presence" role="status"></span>
+            <button id="model" type="button" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="model-panel">
+              <span id="model-title"></span><span id="effort"></span><i id="fast-divider" aria-hidden="true"></i>
+              <span id="fast"></span>
+              <svg class="arrow" aria-hidden="true"><use href="#rw-chevron-down"/></svg>
+            </button>
+            <button id="usage" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="usage-panel">
+              <svg class="meter" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="used-arc" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg>
+              <span class="meter-label">上下文</span><span id="percent">—</span>
+              <svg class="arrow" aria-hidden="true"><use href="#rw-chevron-down"/></svg>
+            </button>
+            <button type="button" id="toggle-pause" disabled>暂停</button>
+          </div>
+          <div id="model-panel" class="flyout" tabindex="-1" role="dialog" aria-label="执行器与模型" hidden></div>
+          <div id="usage-panel" class="flyout" tabindex="-1" role="dialog" aria-label="上下文用量" hidden>
+            <p id="usage-hint"></p>
+            <p>已用<span id="used-count"></span></p>
+            <p>窗口容量<span id="window-count"></span></p>
+            <button type="button" id="new-context" aria-haspopup="dialog" aria-controls="context-dialog" disabled><svg aria-hidden="true"><use href="#rw-context"/></svg>开启新上下文</button>
+          </div>
+        </section>
       </div>
-      <section id="session-control" aria-label="会话状态与调用" hidden>
-        <div class="session-strip">
-          <span id="presence" role="status"></span>
-          <button id="model" type="button" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="model-panel">
-            <span id="model-title"></span><span id="effort"></span><i id="fast-divider" aria-hidden="true"></i>
-            <span id="fast"></span>
-            <svg class="arrow" aria-hidden="true"><use href="#rw-chevron-down"/></svg>
-          </button>
-          <button id="usage" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="usage-panel">
-            <svg class="meter" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="used-arc" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg>
-            <span class="meter-label">上下文</span><span id="percent">—</span>
-            <svg class="arrow" aria-hidden="true"><use href="#rw-chevron-down"/></svg>
-          </button>
-          <button type="button" id="toggle-pause" disabled>暂停</button>
-        </div>
-        <div id="model-panel" class="flyout" tabindex="-1" role="dialog" aria-label="执行器与模型" hidden></div>
-        <div id="usage-panel" class="flyout" tabindex="-1" role="dialog" aria-label="上下文用量" hidden>
-          <p id="usage-hint"></p>
-          <p>已用<span id="used-count"></span></p>
-          <p>窗口容量<span id="window-count"></span></p>
-          <button type="button" id="new-context" aria-haspopup="dialog" aria-controls="context-dialog" disabled><svg aria-hidden="true"><use href="#rw-context"/></svg>开启新上下文</button>
-        </div>
-      </section>
       <div class="history" id="history" tabindex="0" role="log" aria-label="会话消息" aria-relevant="additions text" aria-live="polite"></div>
       <div id="welcome">
         <span class="room-icon"><svg class="brand-icon" viewBox="0 0 42 42" aria-hidden="true"><use href="#mark"/></svg></span>
@@ -97,6 +81,10 @@
       </div>
       <div class="compose">
         <div id="room-warning" role="alert" hidden></div>
+        <div id="archive-bar" hidden>
+          <svg aria-hidden="true"><use href="#rw-archive"/></svg><span>会话已归档</span>
+          <button type="button" id="archive-restore" hidden>移回列表</button>
+        </div>
         <div id="phone-processing" hidden>
           <div id="phone-steps" tabindex="0" role="region" aria-label="本次调用的活动" hidden></div>
           <div id="phone-progress">
@@ -108,9 +96,6 @@
             <button type="button" id="phone-latest" hidden>回到最新</button>
           </div>
         </div>
-        <button type="button" id="activity" aria-controls="call-queue" hidden>
-          <svg class="spinner" aria-hidden="true"><use href="#rw-spinner"/></svg><span id="activity-text"></span><span id="activity-time"></span>
-        </button>
         <section id="call-queue" aria-label="当前调用与等待队列" hidden>
           <button type="button" class="grip" id="hide-calls" aria-label="收起调用队列" data-tip="收起调用队列"></button>
           <h3>调用队列<span id="call-count"></span></h3>
@@ -128,9 +113,9 @@
             <button type="button" id="finish-voice" aria-label="结束并插入"><svg aria-hidden="true"><use href="#rw-stop"/></svg></button>
           </div>
           <div class="send-row">
-            <button type="button" id="attach" class="reserved" disabled aria-label="添加附件，暂未开放" data-tip="添加附件 · 暂未开放"><svg aria-hidden="true"><use href="#rw-add"/></svg></button>
+            <button type="button" id="attach" class="media-tool" disabled aria-label="添加附件" data-tip="添加附件或粘贴文件和截图"><svg aria-hidden="true"><use href="#rw-add"/></svg></button>
             <span id="send-note" role="status">正在检查节点状态…</span>
-            <button type="button" id="voice" class="reserved" disabled aria-label="语音输入，暂未开放" data-tip="语音输入 · 暂未开放"><svg aria-hidden="true"><use href="#rw-mic"/></svg></button>
+            <button type="button" id="voice" class="media-tool" disabled aria-label="语音输入" data-tip="语音输入"><svg aria-hidden="true"><use href="#rw-mic"/></svg></button>
             <button type="button" id="send" aria-label="发送" aria-keyshortcuts="Enter" data-tip="发送" disabled><svg aria-hidden="true"><use href="#rw-send"/></svg></button>
           </div>
         </div>
@@ -144,6 +129,11 @@
         </div>
       </div>
     </div>
+  </div>
+  <div id="archive-menu" role="menu" aria-label="会话操作" hidden>
+    <button type="button" id="pin-action" role="menuitem" hidden></button>
+    <button type="button" id="archive-action" role="menuitem"></button>
+    <p id="archive-hint" hidden>请等任务结束后再归档</p>
   </div>
   <dialog id="phone-sheet" aria-labelledby="sheet-title">
     <div class="sheet-head">
@@ -161,6 +151,7 @@
         </div>
       </div>
       <div id="phone-actions" hidden>
+        <button type="button" id="menu-appearance" aria-haspopup="dialog" aria-controls="appearance-dialog" disabled><svg aria-hidden="true"><use href="#rw-edit"/></svg>名称和图标</button>
         <p>键盘回车换行，点发送按钮发送消息。</p>
       </div>
     </div>
@@ -184,6 +175,7 @@
         <div id="host-quota"></div>
       </div>
     </div>
+    <div id="host-foot" hidden><button id="host-back" type="button">返回会话</button></div>
   </dialog>
   <template id="context-template">
   <dialog id="context-dialog" aria-labelledby="context-title" aria-describedby="context-target context-note">

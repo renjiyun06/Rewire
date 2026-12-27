@@ -552,6 +552,7 @@ def main(verify=run):
         phone_ui = (home / "server" / "install-web-activity.st").read_text()
         executors = (home / "server" / "install-executors.st").read_text()
         reconnect = (home / "server" / "install-agent-reconnect.st").read_text()
+        archive = (home / "server" / "install-session-archive.st").read_text()
         init = f"""
         (Smalltalk imageDirectory parent basename = 'sandbox' and: [
             RwMcpServer status = 'Rewire MCP stopped' ]) ifFalse: [self error: 'Sandbox only'].
@@ -567,6 +568,8 @@ def main(verify=run):
         [ {executors} ] value ifNotEmpty: [ self error: 'Non-idempotent executor install' ].
         [ {reconnect} ] value.
         [ {reconnect} ] value ifNotEmpty: [ self error: 'Non-idempotent reconnect install' ].
+        [ {archive} ] value.
+        [ {archive} ] value ifNotEmpty: [ self error: 'Non-idempotent archive install' ].
         (RwHomePage html includesSubstring: 'id="phone-progress-toggle"')
             ifFalse: [ self error: 'Missing phone progress' ].
         Rewire start"""

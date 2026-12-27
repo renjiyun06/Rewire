@@ -118,9 +118,10 @@ end = result.index('</symbol>', pos) + len('</symbol>')
 result = (result[:pos] + '<symbol id="mark" viewBox="0 0 128 128">'
           '<image width="128" height="128" href="data:image/png;base64,' + png +
           '"/></symbol>' + result[end:])
-for selector, ext in (("chatLayout","html"), ("chatScript","js"), ("chatStyles","css")):
-    text = (root/("web-chat." + ext)).read_text(encoding="utf-8").rstrip()
-    if ext == "js":
+for selector, asset in (("script", "web-home.js"), ("chatLayout", "web-chat.html"),
+                        ("chatScript", "web-chat.js"), ("chatStyles", "web-chat.css")):
+    text = (root / asset).read_text(encoding="utf-8").rstrip()
+    if selector == "chatScript":
         for name in ("media", "activity", "host"):
             phone = (root/f"web-phone-{name}.js").read_text(encoding="utf-8").rstrip()
             marker = f"/* @PHONE_{name.upper()}@ */"
@@ -134,7 +135,7 @@ for selector, ext in (("chatLayout","html"), ("chatScript","js"), ("chatStyles",
         local_lexer = ("const marked = (()=>{\nconst module = {exports:{}}, exports = module.exports;\n"
                        "/*\n" + license_text + "\n*/\n" + parser + "\nreturn module.exports;\n})();")
         text = text.replace("/* @MARKED@ */", local_lexer)
-    if ext == "html":
+    if selector == "chatLayout":
         assert text.count("@WORDMARK@") == 1
         text = text.replace("@WORDMARK@", wordmark)
         assert text.count("@ACTION_ICONS@") == 1

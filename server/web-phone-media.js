@@ -1,6 +1,6 @@
-// The phone shares the ordinary send receipt, session picker and draft map.
+// Both layouts share the same editor, per-session drafts and send receipts.
 // A single non-editable chip occupies one cursor position, regardless of its label.
-function createPhoneMedia(){
+function createMedia(){
   const add=el("attach"),pick=el("phone-files"),mic=el("voice"),box=el("mixed-editor");
   const meter=el("recorder"),clock=el("voice-clock"),levels=el("voice-levels");
   const pause=el("pause-voice"),stop=el("finish-voice"),cancel=el("discard-voice");
@@ -13,7 +13,12 @@ function createPhoneMedia(){
     button.setAttribute("aria-label",name);
     button.dataset.tip=name;
   }
-  title(add,"添加附件");title(mic,"语音输入");
+  if(handset)title(add,"添加附件");
+  else{
+    add.after(meter);
+    box.setAttribute("aria-keyshortcuts","Enter");
+    for(const b of [pause,stop,cancel])b.dataset.tip=b.getAttribute("aria-label");
+  }
   for(let i=0;i<24;i++)levels.append(document.createElement("i"));
 
   function append(parts,item){
@@ -92,6 +97,7 @@ function createPhoneMedia(){
     const rich=parts.some(p=>p.kind!=="text");
     input.value=value(parts);
     input.hidden=rich;box.hidden=!rich;
+    if(rich&&!input.disabled&&box.contentEditable!=="true")box.contentEditable="true";
     if(rich){
       for(const p of parts){
         if(p.kind!=="text")local.set(p.uid,p);
@@ -175,20 +181,35 @@ function createPhoneMedia(){
     }
   });
   box.addEventListener("drop",e=>e.preventDefault());
-  box.addEventListener("paste",e=>{
+  // Files win over the text/HTML previews supplied by the same paste.
+  // A pasted path is plain text. Only read bytes provided by this event.
+  function paste(e){
+    const data=e.clipboardData;
+    if(!data||e.defaultPrevented)return;
+    if(input.disabled||rec){e.preventDefault();return}
+    const files=Array.from(data.files||[]);
+    if(!files.length){
+      for(const item of data.items||[]){
+        const file=item.kind==="file"&&item.getAsFile();
+        if(file)files.push(file);
+      }
+    }
+    if(files.length){
+      e.preventDefault();
+      insertFiles(files,caret());
+      return;
+    }
+    if(box.hidden)return; // Keep native textarea selection, undo and plain-text paste.
     e.preventDefault();
-    if(e.clipboardData?.files.length){insertFiles([...e.clipboardData.files],caret());return}
-    const text=e.clipboardData?.getData("text/plain")?.replace(/\r\n?/g,"\n");
+    const text=data.getData("text/plain").replace(/\r\n?/g,"\n");
     if(text)splice([{kind:"text",text}],caret(),true);
-  });
-  input.addEventListener("paste",e=>{
-    if(e.clipboardData?.files.length){e.preventDefault();insertFiles([...e.clipboardData.files],caret())}
-  });
+  }
+  for(const field of [input,box])field.addEventListener("paste",paste);
   function insertFiles(files,range){
     if(!files.length||input.disabled||rec)return;
     if(files.some(f=>!f.name||Array.from(f.name).length>255||/[\x00-\x1f/\\:]/.test(f.name)))
       return notify("文件名过长或含有不支持的符号，请改名后再选。");
-    splice(files.map(blob=>({kind:"file",uid:String(++serial),name:blob.name,size:blob.size,blob})),range);
+    splice(files.map(blob=>({kind:"file",uid:String(++serial),name:blob.name,size:blob.size,blob})),range,!handset);
   }
   for(const button of [add,mic])button.addEventListener("pointerdown",()=>{if(!box.hidden)caret()});
   add.addEventListener("click",()=>{
@@ -251,7 +272,10 @@ function createPhoneMedia(){
     if(rec!==r)return;
     const loading=r.status==="opening",paused=r.status==="paused";
     const stalled=!paused&&!loading&&performance.now()-r.last>1600;
-    clock.textContent=loading?"正在连接":stalled?"等待音频":duration(r.samples/rate,false);
+    const elapsed=duration(r.samples/rate,false);
+    const prefix=paused?"已暂停":stalled?"等待音频":"正在录音";
+    clock.textContent=handset?(loading?"正在连接":stalled?"等待音频":elapsed):
+      loading?(r.samples?"正在继续录音…":"正在启动麦克风…"):prefix+" "+elapsed;
     meter.classList.toggle("paused",paused);
     pause.disabled=loading;
     stop.disabled=loading&&!r.samples;
@@ -275,7 +299,8 @@ function createPhoneMedia(){
     meter.hidden=true;
     if(save&&r.samples>=rate/10){
       const p=wave(r);
-      splice([p],r.range);
+      if(!handset&&!quiet)controls(); // Re-enable the editor before restoring the desktop caret.
+      splice([p],r.range,!handset&&!quiet);
     }else if(save&&!quiet)issue="录音过短或没有收到声音，请重新录制。";
     controls();
   }
@@ -456,7 +481,7 @@ function createPhoneMedia(){
   }
   function problemsByError(err){return Object.values(problems).includes(err.message)?err.message:""}
   function bind(chip,p,editable){
-    if(!p.uid&&!p.id)return;
+    if(!p.uid&&(!p.id||!canWrite))return;
     if(editable){
       chip.dataset.part=p.uid;
       chip.contentEditable="false";
@@ -541,7 +566,7 @@ function createPhoneMedia(){
       if(secure){const link=secure.cloneNode(true);link.textContent="打开 HTTPS 对话";warn.append(" ",link)}
     }
     for(const b of list.querySelectorAll("[data-turn]"))b.disabled=!!posting||!target?.group.ready||!canWrite||!view||!!rec;
-    if(!canWrite&&player)silence();
+    if(!canWrite&&(player||retrieving))silence();
     if(canWrite===false&&rec)finish(true,true);
   }
   function leave(){

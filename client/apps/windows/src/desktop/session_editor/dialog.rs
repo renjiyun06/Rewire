@@ -227,7 +227,16 @@ pub(in crate::desktop) fn panel(s: &Desktop, e: &Editor) -> El {
                 .padding(SPACE_MD)
                 .fill(c(SIDEBAR))
                 .radius(RADIUS_FIELD)
-                .child(label("这台主机已有这个会话", TYPE_UI, WEIGHT_SELECTED, INK))
+                .child(label(
+                    if t.archived_at.is_some() {
+                        "这个会话已归档，可打开查看"
+                    } else {
+                        "这台主机已有这个会话"
+                    },
+                    TYPE_UI,
+                    WEIGHT_SELECTED,
+                    INK,
+                ))
                 .child(
                     label(
                         format!("将打开「{}」，保留原图标和聊天记录。", t.name),

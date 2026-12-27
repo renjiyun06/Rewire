@@ -18,6 +18,7 @@ impl Desktop {
     }
     pub(super) fn enter_settings(&mut self) {
         self.menu = None;
+        self.archive.menu = None;
         self.usage_open = false;
         if self.settings || self.working {
             return;
@@ -75,6 +76,7 @@ impl Desktop {
     }
     pub(super) fn close_request(&mut self) -> rune::CloseResponse {
         self.menu = None;
+        self.archive.menu = None;
         if self.settings && self.working {
             return rune::CloseResponse::Defer;
         }

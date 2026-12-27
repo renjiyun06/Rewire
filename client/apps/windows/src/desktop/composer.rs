@@ -951,7 +951,7 @@ pub(super) fn incoming(s: &Desktop, i: usize, t: &Turn) -> El {
                 .wrap()
                 .shrink(),
         );
-    if !s.turns[i..].iter().any(|turn| turn.context_after) {
+    if !s.archived() && !s.turns[i..].iter().any(|turn| turn.context_after) {
         let turn = t.id.clone();
         status = status.child(button(
             "speech-retry",

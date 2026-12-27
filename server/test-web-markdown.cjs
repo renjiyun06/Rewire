@@ -74,7 +74,7 @@ for(const busy of [true,true,false]){
 }
 const list=window.document.createElement("div");
 const welcome=window.document.createElement("div");
-const render=window.eval("(list,bubble,el,media=null,handset=false)=>{"+script.slice(end,script.indexOf("function size()",end))+
+const render=window.eval("(list,bubble,el,media={retry(){}},isArchived=()=>false)=>{"+script.slice(end,script.indexOf("function size()",end))+
   script.slice(script.indexOf("function label(tag,text,cls)"),script.indexOf("// Match the desktop picker."))+";return render;}")(list,bubble,()=>welcome);
 for(const state of ["queued","connecting","opening","running","suspended","pausing","finishing"]){
   render([{state,parts:[{kind:"voice",millis:3000}],at:1798105124,answer:""}],true);
@@ -87,7 +87,8 @@ render([{state:"running",question:"第一条",answer:"",contextAfter:true},
         {state:"failed",question:"第三条",answer:"转录失败"},
         {state:"cancelled",question:"第四条",answer:"已取消"}],false);
 assert.equal(list.querySelectorAll(".mine").length,4);
-assert.equal(list.querySelectorAll(".failed").length,2);
+assert.equal(list.querySelectorAll(".failed").length,1);
+assert.equal(list.querySelector(".mine .cancelled").textContent,"已取消");
 assert.equal(list.querySelectorAll(".context-after").length,1);
 assert.equal(list.querySelector(".reply-md").textContent,"正在处理是原文");
 assert.equal(list.querySelectorAll(".pending").length,0);
