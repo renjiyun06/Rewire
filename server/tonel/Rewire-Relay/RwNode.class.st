@@ -6,7 +6,8 @@ Class {
 		'sessions',
 		'guard',
 		'displayName',
-		'sessionOutline'
+		'sessionOutline',
+		'projects'
 	],
 	#category : 'Rewire-Relay',
 	#package : 'Rewire-Relay'
@@ -89,6 +90,65 @@ RwNode >> sessionOutline [
     Never mutate a snapshot after returning it to an HTTP reader."
     "STON JSON disallows sharing even an empty list between two hosts."
     ^ sessionOutline ifNil: [ self replaceFolders: Array new members: Dictionary new ]
+]
+
+{ #category : 'projects' }
+RwNode >> projects [
+    "Shared metadata only. Never retain directory listings in a project."
+    ^ projects ifNil: [ projects := Array new ]
+]
+
+{ #category : 'projects' }
+RwNode >> addProject: title icon: icon path: path [
+    "Under the relay lock, after the owning node confirmed the directory.
+    Copy on write so concurrent directory snapshots stay consistent."
+    | item |
+    self projects do: [ :each |
+        (each at: 'name') = title ifTrue: [
+            ^ ((each at: 'path') = path and: [ (each at: 'icon') = icon ])
+                ifTrue: [ each ] ifFalse: [ 'project-exists' ] ] ].
+    projects size >= 128 ifTrue: [ ^ 'project-full' ].
+    item := { 'id' -> UUID new asString. 'name' -> title.
+        'icon' -> icon. 'path' -> path } asDictionary.
+    projects := projects copyWith: item.
+    ^ item
+]
+
+{ #category : 'session groups' }
+RwNode >> isProjectRoot: id [
+    ^ id isString and: [ self projects anySatisfy: [ :each | (each at: 'id') = id ] ]
+]
+
+{ #category : 'session groups' }
+RwNode >> isOutlineParent: id [
+    ^ (self isProjectRoot: id) or: [
+        (self sessionOutline at: 'folders') anySatisfy: [ :each | (each at: 'id') = id ] ]
+]
+
+{ #category : 'session groups' }
+RwNode >> displayOutline: includeProjects [
+    "Project IDs can own rows, but never enter the mutable folder table.
+    Older and read-only viewers still need parents for all grouped rows.
+    Only expose occupied placeholders to them, without project metadata."
+    | view folders occupied roots |
+    view := self sessionOutline copy.
+    folders := view at: 'folders'.
+    view at: 'projectGroups' put: true.
+    self projects ifEmpty: [ ^ view ].
+    includeProjects ifFalse: [
+        occupied := (view at: 'members') values asSet.
+        folders do: [ :each | occupied add: (each at: 'parent') ] ].
+    roots := OrderedCollection new.
+    self projects do: [ :project | | id title |
+        id := project at: 'id'.
+        (includeProjects or: [ occupied includes: id ]) ifTrue: [
+            title := includeProjects
+                ifTrue: [ project at: 'name' ]
+                ifFalse: [ '项目会话 ', (roots size + 1) asString ].
+            roots add: { 'id' -> id. 'parent' -> ''. 'name' -> title.
+                'project' -> true } asDictionary ] ].
+    roots ifNotEmpty: [ view at: 'folders' put: folders, roots asArray ].
+    ^ view
 ]
 
 { #category : 'session groups' }

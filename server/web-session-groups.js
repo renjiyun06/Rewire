@@ -62,25 +62,33 @@ function createSessionGroups(){
       let count=node.entries.length;
       const rows=!depth&&node.entries[0]?.main?
         [node.entries[0],...node.children,...node.entries.slice(1)]:[...node.children,...node.entries];
-      for(const child of ordered(group,node.id,rows)){
+      const children=ordered(group,node.id,rows);
+      if(!depth)children.sort((a,b)=>Number(!!a.project)-Number(!!b.project));
+      for(const child of children){
         if(!child.children){sessionRow(child,container,depth);continue}
+        const project=child.project&&group.projects?.find(p=>p.id===child.id);
         const branch=label("div","","session-group"),head=label("div","","group-head");
         const expanded=!folded.has(child.id),toggle=label("button","","group-toggle");
         const body=label("div","","group-children"),total=label("small","","group-total");
         head.style.setProperty("--level",depth);
         head.dataset.machine=owner;
         toggle.type="button";toggle.dataset.folder=child.id;
-        toggle.setAttribute("aria-expanded",String(expanded));
+        branchTitle(toggle,expanded,project?.icon||"folder",child.name);
+        if(child.project)head.classList.add("project-head");
+        if(project){
+          branch.classList.add("project-tree");
+          toggle.dataset.project=project.id;
+        }
         toggle.setAttribute("aria-controls","branch-"+child.id);
-        toggle.append(actionIcon("chevron-right","group-arrow"),svgIcon("session-icon-folder","folder-icon"),
-          label("span",child.name,"pick-name"),total);
+        toggle.append(total);
         head.append(toggle);
         if(canWrite&&group.outline.binding){
-          draggable(toggle);
+          if(!child.project)draggable(toggle);
           const more=label("button","","group-more");
           more.type="button";more.dataset.manage=child.id;
-          more.dataset.tip="分组操作";
-          more.setAttribute("aria-label",child.name+" 的分组操作");
+          if(child.project){more.classList.add("project-add");more.append(actionIcon("add"))}
+          more.dataset.tip=child.project?"在「"+child.name+"」新建会话或分组":"分组操作";
+          more.setAttribute("aria-label",child.project?more.dataset.tip:child.name+" 的分组操作");
           more.setAttribute("aria-controls","group-menu");
           more.setAttribute("aria-haspopup","menu");more.setAttribute("aria-expanded","false");
           head.append(more);
@@ -90,11 +98,12 @@ function createSessionGroups(){
         body.setAttribute("role","group");body.setAttribute("aria-label",child.name);
         const size=contents(child,body,depth+1);
         count+=size;total.textContent=String(size);
-        toggle.dataset.tip=child.name+" · "+size+" 个会话";
+        toggle.dataset.tip=child.name+" · "+size+" 个会话"+(project?" · "+project.path:"");
         toggle.setAttribute("aria-label",toggle.dataset.tip);
         if(!expanded&&body.querySelector("[aria-current]"))head.classList.add("has-current");
         if(!expanded&&body.querySelector(".spinner"))total.replaceChildren(actionIcon("spinner","spinner"));
-        if(!body.childElementCount){
+        if(project)projects.files(group,project,body);
+        else if(!body.childElementCount){
           const empty=label("p",canWrite?"拖入会话或点 ⋯":"暂无会话","group-empty");
           empty.style.setProperty("--level",depth+1);body.append(empty);
         }
@@ -124,13 +133,15 @@ function createSessionGroups(){
     const owner=button.dataset.owner||button.parentElement.dataset.machine;
     const group=find(owner)?.group,folder=button.dataset.manage||"";
     if(!group?.outline?.binding)return;
+    const nested=!!folder&&!group.outline.folders.find(f=>f.id===folder)?.project;
     popup={button,owner,folder};
     button.setAttribute("aria-expanded","true");
     for(const item of menu.querySelectorAll("[data-command]")){
       const op=item.dataset.command;
       if(op==="session")item.disabled=!group.ready||!group.createBinding;
-      else if(op==="create-group")item.querySelector("span").textContent=folder?"新建子分组":"新建分组";
-      else item.hidden=!folder;
+      else if(op==="project")item.hidden=!!folder;
+      else if(op==="create-group")item.querySelector("span").textContent=nested?"新建子分组":"新建分组";
+      else item.hidden=!nested;
     }
     menu.hidden=false;placeMenu(menu,button,last);
   }
@@ -141,6 +152,7 @@ function createSessionGroups(){
     const {owner,folder}=popup;
     hideMenu(true);
     if(op==="session"){hostPage.close();openCreate(owner,folder)}
+    else if(op==="project")projects.open(owner);
     else open(op,owner,folder);
   });
   window.addEventListener("resize",()=>hideMenu());
@@ -174,8 +186,9 @@ function createSessionGroups(){
       radio.type="radio";radio.name="destination";radio.value=node.id;
       radio.checked=node.id===current;
       row.style.setProperty("--level",depth);
-      row.append(radio,node.id?svgIcon("session-icon-folder"):actionIcon("monitor"),
-        label("span",node.id?node.name:"主机下（不分组）"),actionIcon("check"));
+      const project=node.project&&group.projects?.find(p=>p.id===node.id);
+      row.append(radio,node.id?sessionIcon(project?.icon||"folder"):actionIcon("monitor"),
+        label("span",node.id?node.name+(project?" · 项目":""):"主机下（不分组）"),actionIcon("check"));
       destinations.append(row);
       for(const child of ordered(group,node.id,node.children))option(child,depth+1);
     }
@@ -188,7 +201,7 @@ function createSessionGroups(){
     const naming=op==="create-group"||op==="rename-group",dissolving=op==="dissolve-group";
     const current=session?group.outline.members[session.id]||"":row?.parent||"";
     edit={op,owner,folder,session,current,binding:group.outline.binding,naming,dissolving,original:row?.name,error:""};
-    el("group-title").textContent=op==="create-group"&&folder?"新建子分组":titles[op];
+    el("group-title").textContent=op==="create-group"&&folder&&!row?.project?"新建子分组":titles[op];
     el("group-path").textContent=session?path(group,current)+" / "+session.name:path(group,folder);
     save.textContent=op==="create-group"?"新建":dissolving?"解散":naming?"保存":"移动";
     el("group-field").hidden=!naming;
@@ -210,12 +223,12 @@ function createSessionGroups(){
     const name=field.value.trim(),parent=op==="create-group"?folder:current;
     if(!problem&&naming){
       if([...name].length>64||/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/u.test(name))problem="请使用不超过 64 个字符的单行名称。";
-      else if(folders.some(f=>f.parent===parent&&f.name===name&&(op!=="rename-group"||f.id!==folder)))problem="这里已经有同名分组。";
+      else if(folders.some(f=>!f.project&&f.parent===parent&&f.name===name&&(op!=="rename-group"||f.id!==folder)))problem="这里已经有同名分组。";
     }
     const selected=destinations.querySelector(":checked")?.value;
     if(!problem&&op==="move-group"){
       const name=folders.find(f=>f.id===folder).name;
-      if(folders.some(f=>f.id!==folder&&f.parent===selected&&f.name===name))problem="目标位置已有同名分组。";
+      if(folders.some(f=>!f.project&&f.id!==folder&&f.parent===selected&&f.name===name))problem="目标位置已有同名分组。";
     }
     const busy=!!posting;
     message.textContent=busy?"正在保存…":problem||(dissolving?"其中的会话和子分组将移到上一级，聊天记录会保留。":"");
@@ -293,7 +306,7 @@ function createSessionGroups(){
   }
   function parentOf(row){return row.closest(".group-children")?.id.slice("branch-".length)||""}
   function rowId(row){
-    if(!row)return "";
+    if(!row||row.matches(".project-tree"))return "";
     if(row.matches(".session-group"))return row.querySelector(".group-toggle").dataset.folder;
     return (row.matches(".session-item")?row:row.querySelector(".session-item"))?.dataset.session||"";
   }
@@ -365,6 +378,9 @@ function createSessionGroups(){
     if(!row)return;
     const source=rowOf(drag.button);
     if(source.contains(row))return;
+    if(row.matches(".project-head")){
+      return {target:row,parent:row.querySelector(".group-toggle").dataset.folder,anchor:"",edge:"inside"};
+    }
     if(row.matches(".node-label,.group-empty")){
       return {target:row,parent:parentOf(row),anchor:"",edge:"inside"};
     }

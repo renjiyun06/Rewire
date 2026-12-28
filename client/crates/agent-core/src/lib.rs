@@ -10,6 +10,7 @@ pub mod host;
 #[cfg(feature = "desktop")]
 pub mod message_time;
 pub mod pi;
+mod projects;
 #[cfg(windows)]
 #[path = "platform/windows.rs"]
 pub mod process;

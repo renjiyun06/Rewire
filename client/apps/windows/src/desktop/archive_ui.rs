@@ -8,18 +8,25 @@ pub(super) struct RowMenu {
     pub id: String,
     pub archive: Option<ArchiveRequest>,
     pub pin: Option<PinRequest>,
+    pub placement: Option<folders::Target>,
 }
 
 impl RowMenu {
-    pub(super) fn for_session(row: &Session) -> Option<Self> {
+    pub(super) fn for_session(group: &Group, row: &Session) -> Option<Self> {
         // A main session can be pinned but never archived. Older servers
         // may offer only archive actions, or no actions on a given row.
-        let pin = row.pin_request();
+        let pin = group.outline.is_none().then(|| row.pin_request()).flatten();
         let archive = row.archive_request();
-        (pin.is_some() || archive.is_some()).then(|| Self {
+        let placement = group
+            .outline
+            .as_ref()
+            .filter(|o| row.archived_at.is_none() && !o.folders.is_empty())
+            .map(|_| folders::Target::new(group, &row.id));
+        (pin.is_some() || archive.is_some() || placement.is_some()).then(|| Self {
             id: row.id.clone(),
             archive,
             pin,
+            placement,
         })
     }
 }
@@ -45,6 +52,7 @@ impl Desktop {
         self.archive.menu = None;
         self.archive.issue = None;
         self.archive.showing = showing;
+        self.folders.dismiss();
         tx.focus(
             if showing {
                 "archive-back"
@@ -73,14 +81,18 @@ impl Desktop {
     // Keep the moved row visible in long lists. A passive refresh from another
     // client must never take over local scrolling.
     pub(super) fn receive_directory(&mut self, event: Event, tx: &mut Tx) {
-        let reveal = if matches!(event, Event::Chat(_, _, true)) {
-            self.archive.pending_pin.take()
-        } else {
-            None
-        };
+        let explicit = matches!(event, Event::Chat(_, _, true));
+        let reveal = explicit.then(|| self.archive.pending_pin.take()).flatten();
+        let changed = matches!(&event, Event::Chat(page, _, true)
+            if page.view.as_ref().is_some_and(|v| v.id != self.selected));
+        let restoring = explicit && self.archived();
         self.receive(event);
+        if explicit {
+            folders::received(self, tx, changed || (restoring && !self.archived()));
+        }
         if !self.working {
             self.archive.pending_pin = None;
+            self.folders.pending = None;
         }
         if let Some(request) = reveal
             && !self.archive.showing
@@ -248,10 +260,16 @@ fn track_row(current: &mut Option<String>, id: &str, inside: bool) {
     }
 }
 
-pub(super) fn session_row(s: &Desktop, session: &Session, item: El, chosen: bool) -> El {
+pub(super) fn session_row(
+    s: &Desktop,
+    group: &Group,
+    session: &Session,
+    item: El,
+    chosen: bool,
+) -> El {
     let fill = c(if chosen { CHAT_NAV_FILL } else { SIDEBAR });
     let hover = c(if chosen { CHAT_NAV_FILL } else { COLOR_HOVER });
-    let Some(request) = RowMenu::for_session(session) else {
+    let Some(request) = RowMenu::for_session(group, session) else {
         return item.w_full().pr(SPACE_MD).fill(fill).hover(hover);
     };
     let active = s.archive.menu.as_ref() == Some(&request);
@@ -341,6 +359,9 @@ pub(super) fn menu(s: &Desktop, menu: &RowMenu) -> El {
         .shadow(4., 16., Color::BLACK.alpha(0.12))
         .padding(SPACE_XS)
         .focus_group();
+    if let Some(target) = &menu.placement {
+        popover = popover.child(folders::move_command(s, target));
+    }
     if let Some(pin) = menu.pin.clone() {
         popover = popover.child(caption::command(
             "pin-action",

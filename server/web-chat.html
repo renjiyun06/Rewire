@@ -154,10 +154,29 @@
   <div id="group-menu" role="menu" aria-label="分组操作" hidden>
     <button type="button" role="menuitem" data-command="session"><svg aria-hidden="true"><use href="#rw-chat"/></svg>新建会话</button>
     <button type="button" role="menuitem" data-command="create-group"><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>新建分组</span></button>
+    <button type="button" role="menuitem" data-command="project"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>新建项目</button>
     <button type="button" role="menuitem" data-command="rename-group"><svg aria-hidden="true"><use href="#rw-edit"/></svg>重命名</button>
     <button type="button" role="menuitem" data-command="move-group"><svg aria-hidden="true"><use href="#session-icon-branch"/></svg>移动分组</button>
     <button type="button" role="menuitem" data-command="dissolve-group"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>解散分组</button>
   </div>
+  <dialog id="project-dialog" aria-labelledby="project-title" aria-describedby="project-host">
+    <form id="project-form" autocomplete="off">
+      <header><h2 id="project-title">新建项目</h2><p id="project-host"></p></header>
+      <label for="project-name">项目名称</label>
+      <input id="project-name" maxlength="128" spellcheck="false" placeholder="输入项目名称" required>
+      <fieldset id="project-icons"><legend>项目图标</legend></fieldset>
+      <label for="project-path">项目目录</label>
+      <div class="project-path-bar">
+        <button id="project-up" type="button" aria-label="上一级" title="上一级"><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg></button>
+        <input id="project-path" aria-label="目标主机上的目录" placeholder="选择目录或粘贴路径" spellcheck="false" maxlength="4096">
+        <button id="project-go" type="button">前往</button>
+      </div>
+      <div id="project-choices" role="group" aria-label="可选目录"></div>
+      <p id="project-message" role="status"></p>
+      <footer><button id="project-cancel" type="button">取消</button>
+        <button id="project-save" type="submit">创建项目</button></footer>
+    </form>
+  </dialog>
   <dialog id="group-dialog" aria-labelledby="group-title" aria-describedby="group-path group-message">
     <form id="group-form">
       <h2 id="group-title"></h2>

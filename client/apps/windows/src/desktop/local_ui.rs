@@ -68,6 +68,14 @@ impl Desktop {
             Destination::Chat => {}
             Destination::Session(id) => {
                 self.open(&id);
+                if self.selected == id
+                    && !self.archive.showing
+                    && let Some(tree) =
+                        locate(&self.groups, &id).and_then(|(g, _)| g.outline.as_ref())
+                {
+                    self.folders.reveal(tree, &id);
+                    tx.scroll_into_view(format!("item-{id}"));
+                }
                 if self.media.inserting() {
                     tx.request_poll();
                 }

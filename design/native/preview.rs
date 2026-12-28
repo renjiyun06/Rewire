@@ -344,7 +344,8 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
             s.state = State::Offline;
             s.detail = "本机连接断开".into();
         } else if name == "archive-menu" {
-            s.archive.menu = archive_ui::RowMenu::for_session(&s.groups[1].sessions[1]);
+            s.archive.menu =
+                archive_ui::RowMenu::for_session(&s.groups[1], &s.groups[1].sessions[1]);
         } else if matches!(name, "archive-main" | "archive-main-pinned") {
             s.groups[0].sessions[1].pin_order = 1;
             let main = &mut s.groups[0].sessions[0];
@@ -352,14 +353,16 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
             if name == "archive-main-pinned" {
                 main.pin_order = 2;
             }
-            s.archive.menu = archive_ui::RowMenu::for_session(main);
+            s.archive.menu =
+                archive_ui::RowMenu::for_session(&s.groups[0], &s.groups[0].sessions[0]);
         } else if matches!(name, "archive-pinned" | "archive-unpin") {
             s.groups[0].sessions[1].pin_order = 1;
             s.groups[0].sessions[0].busy = true;
             s.groups[1].sessions[1].pin_order = 1;
             if name == "archive-unpin" {
                 s.groups[0].sessions[1].name = "一个非常长的会话名称".into();
-                s.archive.menu = archive_ui::RowMenu::for_session(&s.groups[0].sessions[1]);
+                s.archive.menu =
+                    archive_ui::RowMenu::for_session(&s.groups[0], &s.groups[0].sessions[1]);
             }
         } else if matches!(name, "archive-busy" | "archive-hover") {
             s.groups[0].sessions[0].busy = true;
@@ -456,6 +459,24 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
         s.groups[1].agent = "工作站".into();
         host_tests::example(&mut s, os);
     }
+    if matches!(name, "host-groups" | "host-group-menu") {
+        for (n, g) in s.groups.iter_mut().enumerate() {
+            let key = g.sessions[1].id.clone();
+            let f = format!("folder{}", n);
+            let sub = format!("nested{}", n);
+            g.outline=Some(serde_json::from_value(serde_json::json!({
+                "binding":"v1", "folders":[{"id":f,"parent":"","name":if n==0{"工作"}else{"项目文件"}},
+                    {"id":sub,"parent":f,"name":if n==0{"研发进度"}else{"资料整理"}}],
+                "members":{(key):sub}
+            })).unwrap());
+        }
+        if name == "host-group-menu" {
+            s.folders.popup = Some(folders::Target::new(&s.groups[1], "folder1"))
+        }
+    }
+    if name.starts_with("host-project") {
+        projects::preview(&mut s, name == "host-project-picker");
+    }
     let spec = AppSpec::<Desktop> {
         scenes: &[
             ("archive-hover", |_| rune::scene_hover("item-a")),
@@ -515,4 +536,20 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     )
     .unwrap()
     .expect("Rune preview");
+}
+
+#[test]
+#[ignore = "render the nested sidebar and its group menu with local fixtures"]
+fn groups_reference() {
+    std::fs::create_dir_all("../../out/design-proof").unwrap();
+    render_reference("host-groups", (940., 680.), "1", false, false);
+    render_reference("host-group-menu", (740., 535.), "1.25", false, false);
+}
+
+#[test]
+#[ignore = "render the project directory picker and file tree with local fixtures"]
+fn projects_reference() {
+    std::fs::create_dir_all("../../out/design-proof").unwrap();
+    render_reference("host-projects", (940., 680.), "1", false, false);
+    render_reference("host-project-picker", (740., 535.), "1.25", false, false);
 }

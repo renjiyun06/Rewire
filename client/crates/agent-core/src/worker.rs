@@ -175,6 +175,7 @@ impl Worker {
         let activity = Mutex::new(Activity::default());
         let recheck = AtomicBool::new(false);
         let monitor = crate::host::Monitor::start(wire.clone(), cfg.workspace.clone());
+        let projects = crate::projects::start(wire.clone());
         thread::scope(|scope| {
             let mut client: Option<codex::Client> = None;
             let mut catalog = Vec::new();
@@ -233,7 +234,12 @@ impl Worker {
                     state.publish(notify);
                     next_probe = Instant::now() + Duration::from_secs(30);
                 }
-                let next = match wire.take_with_host(|| monitor.request(client.clone())) {
+                let next = match wire.take_with_host(
+                    || monitor.request(client.clone()),
+                    |request| {
+                        let _ = projects.try_send(request);
+                    },
+                ) {
                     Ok(next) => next,
                     Err(err) => {
                         // Do not abandon the registration (or blindly replay a

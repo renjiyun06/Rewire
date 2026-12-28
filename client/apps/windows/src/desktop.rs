@@ -42,8 +42,10 @@ mod caption;
 mod composer;
 mod context_ui;
 mod execution_ui;
+mod folders;
 mod host_ui;
 mod login;
+mod projects;
 mod queue_ui;
 mod recording;
 mod session_editor;
@@ -139,6 +141,8 @@ struct Desktop {
     heading: String,
     groups: Vec<Group>,
     archive: archive_ui::Archive,
+    folders: folders::State,
+    projects: projects::State,
     session_images: HashMap<String, Pixels>,
     binding: Option<String>,
     revision: String,
@@ -190,6 +194,8 @@ impl Desktop {
             selected: String::new(),
             groups: Vec::new(),
             archive: Default::default(),
+            folders: Default::default(),
+            projects: Default::default(),
             session_images: HashMap::new(),
             binding: None,
             revision: String::new(),
@@ -328,9 +334,11 @@ impl Desktop {
                 }
                 let watch = crate::activity::remote::Watch::for_page(&page);
                 self.groups = page.groups;
+                self.folders.refresh(&self.groups);
+                self.projects.refresh(&self.groups);
                 if self.archive.menu.as_ref().is_some_and(|r| {
                     locate(&self.groups, &r.id)
-                        .and_then(|(_, row)| archive_ui::RowMenu::for_session(row))
+                        .and_then(|(g, row)| archive_ui::RowMenu::for_session(g, row))
                         .as_ref()
                         != Some(r)
                 }) {
@@ -475,6 +483,8 @@ impl Desktop {
         if !self.ctl.authorized()
             || self.working
             || self.departure.is_some()
+            || self.folders.editing()
+            || self.projects.editing()
             || self.appearance.is_some()
             || self.editor.is_some()
             || self.context.is_some()
@@ -484,6 +494,7 @@ impl Desktop {
             return;
         }
         self.archive.menu = None;
+        self.folders.popup = None;
         self.show_transcript(false);
         self.usage_open = false;
         self.navigate(Destination::Session(id.to_owned()), tx);
@@ -640,7 +651,11 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
             .pr(SPACE_XS)
             .items_center()
             .child(host);
-        if !s.archive.showing
+        let grouped = !s.archive.showing && group.outline.is_some();
+        if grouped {
+            header = header.child(folders::add_button(s, group, &title));
+            header = folders::drop_host(s, group, header);
+        } else if !s.archive.showing
             && let Some(target) = group.create_target()
         {
             let (key, hint) = if group.local {
@@ -673,25 +688,26 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
         let mut section = col()
             .w_full()
             .child(row().w_full().hover_group_pointer().child(header));
-        let mut entries: Vec<_> = if s.archive.showing {
-            group.archived_sessions.iter().collect()
-        } else {
-            group.sessions.iter().collect()
-        };
-        if s.archive.showing {
-            entries.sort_by_key(|e| std::cmp::Reverse(e.archived_at));
-        } else {
-            // Keep the server's relative order for all unpinned rows.
-            entries.sort_by_key(|e| std::cmp::Reverse(e.pin_order));
-        }
-        for session in entries {
+        for entry in folders::rows(group, s.archive.showing, &s.folders.folded) {
+            let session = match entry.kind {
+                folders::Row::Folder(folder) => {
+                    section = section.child(folders::folder_row(s, group, folder, &entry, width));
+                    continue;
+                }
+                folders::Row::Files(project) => {
+                    section = projects::append_files(s, group, width, section, project);
+                    continue;
+                }
+                folders::Row::Session(session) => session,
+            };
             let chosen = s.in_chat() && session.id == s.selected;
             let id = session.id.clone();
             let has_draft = s
                 .drafts
                 .get(&id)
                 .is_some_and(|d| !d.edit.text.trim().is_empty() || d.media.inserting());
-            let pinned = session.pin_order > 0;
+            let pinned = !grouped && session.pin_order > 0;
+            let indent = folders::indent(entry.depth, width);
             let name = label(
                 &session.name,
                 TYPE_UI,
@@ -740,7 +756,7 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .min_w(0.)
                 .h(CHAT_NAV_HEIGHT)
                 .items_center()
-                .pl(CHAT_NAV_INDENT - CONTROL_ICON)
+                .pl(folders::ICON_INSET + indent)
                 .gap(SPACE_SM)
                 .radius(RADIUS_ROW)
                 .child(session_editor::glyph(
@@ -750,7 +766,7 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 ))
                 .child(name);
             if has_draft {
-                let compact = width < 200.
+                let compact = width - indent < 200.
                     && (pinned || session.paused || !group.ready || session.waiting > 0);
                 let marker = if compact {
                     el().size(6., 6.).radius(3.).fill(c(SUB)).help("有草稿")
@@ -781,7 +797,23 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
             let item = item.on_press(move |s: &mut Desktop, tx: &mut Tx| {
                 s.navigate(Destination::Session(id.clone()), tx)
             });
-            section = section.child(archive_ui::session_row(s, session, item, chosen));
+            let item = if grouped {
+                folders::draggable(group, &session.id, &session.name, item)
+            } else {
+                item
+            };
+            let row = archive_ui::session_row(s, group, session, item, chosen);
+            section = section.child(if grouped {
+                folders::drop_row(s, group, &session.id, false, indent, row)
+            } else {
+                row
+            });
+        }
+        if !s.archive.showing && !group.outline.as_ref().is_some_and(|o| o.project_groups) {
+            // Legacy servers only supply directory roots.
+            for project in &group.projects {
+                section = projects::append_files(s, group, width, section, project);
+            }
         }
         list = list.child(section);
     }
@@ -1392,6 +1424,12 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     if s.in_chat() && s.usage_open {
         return root.child(context_ui::panel(s));
     }
+    if let Some(overlay) = projects::dialog(s) {
+        return root.child(overlay);
+    }
+    if let Some(overlay) = folders::overlay(s) {
+        return root.child(overlay);
+    }
     if let Some(request) = &s.archive.menu {
         return root.child(archive_ui::menu(s, request));
     }
@@ -1492,7 +1530,8 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
             }
             let activity = activity_ui::poll(s, now, tx);
             let media = composer::poll(s, tx);
-            session_editor::poll(s, tx) || activity || media || brand
+            let project = projects::poll(s, tx);
+            session_editor::poll(s, tx) || project || activity || media || brand
         }),
         families: (FONT_UI, FONT_MONO),
         ..AppSpec::without_init("Rewire Agent", (940., 680.), view)
@@ -1500,6 +1539,7 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
     let mut initial = Desktop::init(cfg, ctl.clone(), icon.clone());
     if let Some(dir) = initial.cfg.workspace.parent() {
         initial.sidebar_size = sidebar_size::Width::load(dir);
+        initial.folders = folders::State::load(dir);
     }
     let (account_tx, account_rx) = std::sync::mpsc::channel();
     initial.login.sender = Some(account_tx);
@@ -1696,6 +1736,9 @@ mod tests {
     }
     fn update(id: Option<&str>, explicit: bool) -> Event {
         let mut groups = vec![Group {
+            projects: vec![],
+            project_binding: None,
+            outline: None,
             agent: "本机A".into(),
             agent_version: Some(VERSION.into()),
             local: true,
@@ -1721,6 +1764,9 @@ mod tests {
         }];
         if id.is_some() {
             groups.push(Group {
+                projects: vec![],
+                project_binding: None,
+                outline: None,
                 agent: "远端B".into(),
                 agent_version: Some("0.23.3".into()),
                 local: false,
@@ -2662,6 +2708,14 @@ mod tests {
     mod archive_tests {
         use super::*;
         include!("desktop/archive_tests.rs");
+    }
+    mod folder_tests {
+        use super::*;
+        include!("desktop/folder_tests.rs");
+    }
+    mod project_tests {
+        use super::*;
+        include!("desktop/project_tests.rs");
     }
     mod create_tests {
         use super::*;

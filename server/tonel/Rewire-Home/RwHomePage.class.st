@@ -16,6 +16,7 @@ RwHomePage class >> chatLayout [
   <symbol id="rw-add" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 12H20M12 4V20"/></symbol>
   <symbol id="rw-archive" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 7h16v14H4zM3 3h18v4H3zM10 11h4"/></symbol>
   <symbol id="rw-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M9 5L2 12L9 19M2 12H21"/></symbol>
+  <symbol id="rw-arrow-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 12H21M13 4L21 12L13 20"/></symbol>
   <symbol id="rw-brain" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 6a3.5 3.5 0 0 0-7 0v1a4 4 0 0 0-1.5 6.8A4 4 0 0 0 5 19a3.7 3.7 0 0 0 7-1.5V6a3.5 3.5 0 0 1 7 0v1a4 4 0 0 1 1.5 6.8A4 4 0 0 1 19 19a3.7 3.7 0 0 1-7-1.5M5 7Q5 9 7 9M19 7Q19 9 17 9M8 14Q12 14 12 10Q12 14 16 14"/></symbol>
   <symbol id="rw-chat" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4H18Q21 4 21 7V14Q21 17 18 17H10L4 21V17Q3 16 3 14V7Q3 4 6 4ZM8 9H16M8 12.5H13"/></symbol>
   <symbol id="rw-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 12L10 17L19 7"/></symbol>
@@ -34,11 +35,15 @@ RwHomePage class >> chatLayout [
   <symbol id="rw-expand-sidebar" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4H18Q22 4 22 8V16Q22 20 18 20H6Q2 20 2 16V8Q2 4 6 4ZM7 4V20"/></symbol>
   <symbol id="rw-fast" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M13.5 2L4 14H11L10 22L20 9.8H13L13.5 2Z"/></symbol>
   <symbol id="rw-file" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 3H14L19 8V21H6ZM14 3V8H19M9 12H16M9 16H14"/></symbol>
+  <symbol id="rw-hide-password" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12ZM3.5 3.5L20.5 20.5"/></symbol>
   <symbol id="rw-image" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h1"/></symbol>
   <symbol id="rw-info" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 11V16M12 7.8V8"/></symbol>
   <symbol id="rw-install" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M17 11V19Q17 21 15 21H6Q4 21 4 19V5Q4 3 6 3H12M9 17.5H12M18 2V8M15 5H21"/></symbol>
   <symbol id="rw-laptop" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 16V6Q4 4 6 4H18Q20 4 20 6V16ZM2 19H22"/></symbol>
   <symbol id="rw-last" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 3V16M7 11L12 16L17 11M5 21H19"/></symbol>
+  <symbol id="rw-login-lock" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17"/></symbol>
+  <symbol id="rw-login-user" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7ZM4 21V19Q4 14 12 14T20 19V21"/></symbol>
+  <symbol id="rw-logout" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M10 3H4V21H10M9 12H21M16 7L21 12L16 17"/></symbol>
   <symbol id="rw-mic" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M8.5 6a3.5 3.5 0 0 1 7 0v5a3.5 3.5 0 0 1-7 0ZM5 10.5v.5a7 7 0 0 0 14 0v-.5M12 18v3.5"/></symbol>
   <symbol id="rw-model" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 7L12 2L21 7V17L12 22L3 17ZM3 7L12 12L21 7M12 12V22"/></symbol>
   <symbol id="rw-monitor" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 4.5H19Q21 4.5 21 6.5V15Q21 17 19 17H5Q3 17 3 15V6.5Q3 4.5 5 4.5ZM12 17V20.5M8 20.5H16"/></symbol>
@@ -55,6 +60,7 @@ RwHomePage class >> chatLayout [
   <symbol id="rw-settings" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M10 4.5L10.6 1.6L13.4 1.6L14 4.5A7.76 7.76 0 0 1 15.89 5.28L18.36 3.66L20.34 5.64L18.72 8.11A7.76 7.76 0 0 1 19.5 10L22.4 10.6L22.4 13.4L19.5 14A7.76 7.76 0 0 1 18.72 15.89L20.34 18.36L18.36 20.34L15.89 18.72A7.76 7.76 0 0 1 14 19.5L13.4 22.4L10.6 22.4L10 19.5A7.76 7.76 0 0 1 8.11 18.72L5.64 20.34L3.66 18.36L5.28 15.89A7.76 7.76 0 0 1 4.5 14L1.6 13.4L1.6 10.6L4.5 10A7.76 7.76 0 0 1 5.28 8.11L3.66 5.64L5.64 3.66L8.11 5.28A7.76 7.76 0 0 1 10 4.5ZM15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 1 1 15.5 12Z"/></symbol>
   <symbol id="rw-sheet" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 4h18v16H3zM3 9h18M3 14h18M9 9v11"/></symbol>
   <symbol id="rw-shell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 6L10 12L4 18M12 18H20"/></symbol>
+  <symbol id="rw-show-password" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z"/></symbol>
   <symbol id="rw-slides" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M3 4h18v13H3zM12 17v4M8 21h8M7 9h10M7 12h5"/></symbol>
   <symbol id="rw-sound" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M9 17V6l11-2v12M9 17a3 3 0 1 1-3-3h3M20 16a3 3 0 1 1-3-3h3"/></symbol>
   <symbol id="rw-spinner" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 3A9 9 0 0 1 18.364 18.364M12 21A9 9 0 0 1 5.636 5.636"/></symbol>
@@ -341,10 +347,29 @@ RwHomePage class >> chatLayout [
   <div id="group-menu" role="menu" aria-label="分组操作" hidden>
     <button type="button" role="menuitem" data-command="session"><svg aria-hidden="true"><use href="#rw-chat"/></svg>新建会话</button>
     <button type="button" role="menuitem" data-command="create-group"><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>新建分组</span></button>
+    <button type="button" role="menuitem" data-command="project"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>新建项目</button>
     <button type="button" role="menuitem" data-command="rename-group"><svg aria-hidden="true"><use href="#rw-edit"/></svg>重命名</button>
     <button type="button" role="menuitem" data-command="move-group"><svg aria-hidden="true"><use href="#session-icon-branch"/></svg>移动分组</button>
     <button type="button" role="menuitem" data-command="dissolve-group"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>解散分组</button>
   </div>
+  <dialog id="project-dialog" aria-labelledby="project-title" aria-describedby="project-host">
+    <form id="project-form" autocomplete="off">
+      <header><h2 id="project-title">新建项目</h2><p id="project-host"></p></header>
+      <label for="project-name">项目名称</label>
+      <input id="project-name" maxlength="128" spellcheck="false" placeholder="输入项目名称" required>
+      <fieldset id="project-icons"><legend>项目图标</legend></fieldset>
+      <label for="project-path">项目目录</label>
+      <div class="project-path-bar">
+        <button id="project-up" type="button" aria-label="上一级" title="上一级"><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg></button>
+        <input id="project-path" aria-label="目标主机上的目录" placeholder="选择目录或粘贴路径" spellcheck="false" maxlength="4096">
+        <button id="project-go" type="button">前往</button>
+      </div>
+      <div id="project-choices" role="group" aria-label="可选目录"></div>
+      <p id="project-message" role="status"></p>
+      <footer><button id="project-cancel" type="button">取消</button>
+        <button id="project-save" type="submit">创建项目</button></footer>
+    </form>
+  </dialog>
   <dialog id="group-dialog" aria-labelledby="group-title" aria-describedby="group-path group-message">
     <form id="group-form">
       <h2 id="group-title"></h2>
@@ -688,6 +713,11 @@ function svgIcon(id,cls){
   return svg;
 }
 function actionIcon(key,cls){return svgIcon("rw-"+key,cls)}
+function branchTitle(button,expanded,icon,title){
+  button.classList.add("tree-toggle");
+  button.setAttribute("aria-expanded",String(expanded));
+  button.append(actionIcon("chevron-right","tree-arrow"),sessionIcon(icon),label("span",title,"pick-name"));
+}
 function editable(){
   return !!(canWrite&&!isArchived()&&!posting&&view?.id===id&&view.binding&&Number.isSafeInteger(target?.entry.appearanceVersion));
 }
@@ -1586,11 +1616,15 @@ function duration(seconds,roundUp=true){
   const pad=n=>String(n).padStart(2,"0");
   return (t>=3600?pad(Math.floor(t/3600))+":":"")+pad(Math.floor(t/60)%60)+":"+pad(t%60);
 }
-function sentParts(parent,parts,bind,editable=false){
-  const files={pdf:"pdf",xls:"sheet",xlsx:"sheet",csv:"sheet",ods:"sheet",tsv:"sheet",ppt:"slides",pptx:"slides",odp:"slides",
+const fileIconsByExtension={pdf:"pdf",xls:"sheet",xlsx:"sheet",csv:"sheet",ods:"sheet",tsv:"sheet",ppt:"slides",pptx:"slides",odp:"slides",
     zip:"archive",tar:"archive",rar:"archive","7z":"archive",gz:"archive",jpg:"image",jpeg:"image",png:"image",gif:"image",webp:"image",
     bmp:"image",svg:"image",heic:"image",mp3:"sound",wav:"sound",m4a:"sound",flac:"sound",aac:"sound",ogg:"sound",mp4:"movie",avi:"movie",
     mov:"movie",mkv:"movie",webm:"movie",json:"code",rs:"code",go:"code",js:"code",ts:"code",py:"code",java:"code",xml:"code",sql:"code",html:"code",css:"code"};
+function fileIconName(name){
+  const i=name.lastIndexOf("."),ext=i<0?"":name.slice(i+1).toLowerCase();
+  return Object.hasOwn(fileIconsByExtension,ext)?fileIconsByExtension[ext]:"file";
+}
+function sentParts(parent,parts,bind,editable=false){
   for(const p of parts){
     if(p.kind==="text"){parent.append(p.text);continue}
     const chip=document.createElement("span");
@@ -1603,8 +1637,7 @@ function sentParts(parent,parts,bind,editable=false){
       icon="mic";
     }else if(p.kind==="file"){
       const name=String(p.name||"附件"),chars=Array.from(name);
-      const ext=name.includes(".")?name.split(".").pop().toLowerCase():"";
-      icon=Object.hasOwn(files,ext)?files[ext]:"file";
+      icon=fileIconName(name);
       caption=chars.length>27?chars.slice(0,17).join("")+"…"+chars.slice(-8).join(""):name;
       chip.title=name;
     }else continue;
@@ -1752,25 +1785,33 @@ function createSessionGroups(){
       let count=node.entries.length;
       const rows=!depth&&node.entries[0]?.main?
         [node.entries[0],...node.children,...node.entries.slice(1)]:[...node.children,...node.entries];
-      for(const child of ordered(group,node.id,rows)){
+      const children=ordered(group,node.id,rows);
+      if(!depth)children.sort((a,b)=>Number(!!a.project)-Number(!!b.project));
+      for(const child of children){
         if(!child.children){sessionRow(child,container,depth);continue}
+        const project=child.project&&group.projects?.find(p=>p.id===child.id);
         const branch=label("div","","session-group"),head=label("div","","group-head");
         const expanded=!folded.has(child.id),toggle=label("button","","group-toggle");
         const body=label("div","","group-children"),total=label("small","","group-total");
         head.style.setProperty("--level",depth);
         head.dataset.machine=owner;
         toggle.type="button";toggle.dataset.folder=child.id;
-        toggle.setAttribute("aria-expanded",String(expanded));
+        branchTitle(toggle,expanded,project?.icon||"folder",child.name);
+        if(child.project)head.classList.add("project-head");
+        if(project){
+          branch.classList.add("project-tree");
+          toggle.dataset.project=project.id;
+        }
         toggle.setAttribute("aria-controls","branch-"+child.id);
-        toggle.append(actionIcon("chevron-right","group-arrow"),svgIcon("session-icon-folder","folder-icon"),
-          label("span",child.name,"pick-name"),total);
+        toggle.append(total);
         head.append(toggle);
         if(canWrite&&group.outline.binding){
-          draggable(toggle);
+          if(!child.project)draggable(toggle);
           const more=label("button","","group-more");
           more.type="button";more.dataset.manage=child.id;
-          more.dataset.tip="分组操作";
-          more.setAttribute("aria-label",child.name+" 的分组操作");
+          if(child.project){more.classList.add("project-add");more.append(actionIcon("add"))}
+          more.dataset.tip=child.project?"在「"+child.name+"」新建会话或分组":"分组操作";
+          more.setAttribute("aria-label",child.project?more.dataset.tip:child.name+" 的分组操作");
           more.setAttribute("aria-controls","group-menu");
           more.setAttribute("aria-haspopup","menu");more.setAttribute("aria-expanded","false");
           head.append(more);
@@ -1780,11 +1821,12 @@ function createSessionGroups(){
         body.setAttribute("role","group");body.setAttribute("aria-label",child.name);
         const size=contents(child,body,depth+1);
         count+=size;total.textContent=String(size);
-        toggle.dataset.tip=child.name+" · "+size+" 个会话";
+        toggle.dataset.tip=child.name+" · "+size+" 个会话"+(project?" · "+project.path:"");
         toggle.setAttribute("aria-label",toggle.dataset.tip);
         if(!expanded&&body.querySelector("[aria-current]"))head.classList.add("has-current");
         if(!expanded&&body.querySelector(".spinner"))total.replaceChildren(actionIcon("spinner","spinner"));
-        if(!body.childElementCount){
+        if(project)projects.files(group,project,body);
+        else if(!body.childElementCount){
           const empty=label("p",canWrite?"拖入会话或点 ⋯":"暂无会话","group-empty");
           empty.style.setProperty("--level",depth+1);body.append(empty);
         }
@@ -1814,13 +1856,15 @@ function createSessionGroups(){
     const owner=button.dataset.owner||button.parentElement.dataset.machine;
     const group=find(owner)?.group,folder=button.dataset.manage||"";
     if(!group?.outline?.binding)return;
+    const nested=!!folder&&!group.outline.folders.find(f=>f.id===folder)?.project;
     popup={button,owner,folder};
     button.setAttribute("aria-expanded","true");
     for(const item of menu.querySelectorAll("[data-command]")){
       const op=item.dataset.command;
       if(op==="session")item.disabled=!group.ready||!group.createBinding;
-      else if(op==="create-group")item.querySelector("span").textContent=folder?"新建子分组":"新建分组";
-      else item.hidden=!folder;
+      else if(op==="project")item.hidden=!!folder;
+      else if(op==="create-group")item.querySelector("span").textContent=nested?"新建子分组":"新建分组";
+      else item.hidden=!nested;
     }
     menu.hidden=false;placeMenu(menu,button,last);
   }
@@ -1831,6 +1875,7 @@ function createSessionGroups(){
     const {owner,folder}=popup;
     hideMenu(true);
     if(op==="session"){hostPage.close();openCreate(owner,folder)}
+    else if(op==="project")projects.open(owner);
     else open(op,owner,folder);
   });
   window.addEventListener("resize",()=>hideMenu());
@@ -1864,8 +1909,9 @@ function createSessionGroups(){
       radio.type="radio";radio.name="destination";radio.value=node.id;
       radio.checked=node.id===current;
       row.style.setProperty("--level",depth);
-      row.append(radio,node.id?svgIcon("session-icon-folder"):actionIcon("monitor"),
-        label("span",node.id?node.name:"主机下（不分组）"),actionIcon("check"));
+      const project=node.project&&group.projects?.find(p=>p.id===node.id);
+      row.append(radio,node.id?sessionIcon(project?.icon||"folder"):actionIcon("monitor"),
+        label("span",node.id?node.name+(project?" · 项目":""):"主机下（不分组）"),actionIcon("check"));
       destinations.append(row);
       for(const child of ordered(group,node.id,node.children))option(child,depth+1);
     }
@@ -1878,7 +1924,7 @@ function createSessionGroups(){
     const naming=op==="create-group"||op==="rename-group",dissolving=op==="dissolve-group";
     const current=session?group.outline.members[session.id]||"":row?.parent||"";
     edit={op,owner,folder,session,current,binding:group.outline.binding,naming,dissolving,original:row?.name,error:""};
-    el("group-title").textContent=op==="create-group"&&folder?"新建子分组":titles[op];
+    el("group-title").textContent=op==="create-group"&&folder&&!row?.project?"新建子分组":titles[op];
     el("group-path").textContent=session?path(group,current)+" / "+session.name:path(group,folder);
     save.textContent=op==="create-group"?"新建":dissolving?"解散":naming?"保存":"移动";
     el("group-field").hidden=!naming;
@@ -1900,12 +1946,12 @@ function createSessionGroups(){
     const name=field.value.trim(),parent=op==="create-group"?folder:current;
     if(!problem&&naming){
       if([...name].length>64||/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/u.test(name))problem="请使用不超过 64 个字符的单行名称。";
-      else if(folders.some(f=>f.parent===parent&&f.name===name&&(op!=="rename-group"||f.id!==folder)))problem="这里已经有同名分组。";
+      else if(folders.some(f=>!f.project&&f.parent===parent&&f.name===name&&(op!=="rename-group"||f.id!==folder)))problem="这里已经有同名分组。";
     }
     const selected=destinations.querySelector(":checked")?.value;
     if(!problem&&op==="move-group"){
       const name=folders.find(f=>f.id===folder).name;
-      if(folders.some(f=>f.id!==folder&&f.parent===selected&&f.name===name))problem="目标位置已有同名分组。";
+      if(folders.some(f=>!f.project&&f.id!==folder&&f.parent===selected&&f.name===name))problem="目标位置已有同名分组。";
     }
     const busy=!!posting;
     message.textContent=busy?"正在保存…":problem||(dissolving?"其中的会话和子分组将移到上一级，聊天记录会保留。":"");
@@ -1983,7 +2029,7 @@ function createSessionGroups(){
   }
   function parentOf(row){return row.closest(".group-children")?.id.slice("branch-".length)||""}
   function rowId(row){
-    if(!row)return "";
+    if(!row||row.matches(".project-tree"))return "";
     if(row.matches(".session-group"))return row.querySelector(".group-toggle").dataset.folder;
     return (row.matches(".session-item")?row:row.querySelector(".session-item"))?.dataset.session||"";
   }
@@ -2055,6 +2101,9 @@ function createSessionGroups(){
     if(!row)return;
     const source=rowOf(drag.button);
     if(source.contains(row))return;
+    if(row.matches(".project-head")){
+      return {target:row,parent:row.querySelector(".group-toggle").dataset.folder,anchor:"",edge:"inside"};
+    }
     if(row.matches(".node-label,.group-empty")){
       return {target:row,parent:parentOf(row),anchor:"",edge:"inside"};
     }
@@ -2099,6 +2148,228 @@ function createSessionGroups(){
   return {draw,canMove,canDrag,draggable,dragging:()=>!!drag,hideMenu,path,reveal,validate,finish,failed,
     isEdit:op=>op==="order-row"||Object.hasOwn(titles,op)};
 }
+// Project requests carry the selected machine''s binding. They never change
+// the open conversation or its poll sequence. Listings live only while open.
+function createProjects(){
+  const dialog=el("project-dialog"),form=el("project-form"),name=el("project-name"),path=el("project-path");
+  const up=el("project-up"),go=el("project-go"),choices=el("project-choices"),save=el("project-save");
+  const status=el("project-message"),icons=el("project-icons"),cancel=el("project-cancel");
+  const branches=new Map();
+  let edit=null;
+  const failure={
+    "host-offline":"主机离线，上线后可重试。","project-missing":"目录不存在，或已移到其他位置。",
+    "project-denied":"目录不在允许范围内，或代理没有读取权限。","project-exists":"这台主机已有同名项目，请换个名称。",
+    "project-timeout":"主机未及时响应，请重试。","project-full":"这台主机的项目数已达上限。",
+    "invalid-appearance":"请检查名称和图标。",restricted:"当前设备无权浏览目录。",
+    reconnected:"主机连接已变化，请重新选择。",busy:"主机繁忙，请稍后重试。"
+  };
+  const unavailable=g=>g?.ready||g?.sessions?.some(s=>s.online)
+    ?"请将目标主机的代理升级至 v0.30.0 或更高版本。":failure["host-offline"];
+  for(const key of ["code","book","layers","terminal","database","globe","palette","box"]){
+    const item=label("label",""),control=label("input","");
+    control.type="radio";control.name="icon";control.value=key;control.checked=key==="code";
+    item.title=symbols.get(key).dataset.title;
+    control.setAttribute("aria-label",item.title);
+    item.append(control,sessionIcon(key));icons.append(item);
+  }
+  async function request({owner,binding},packet){
+    const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),8000);
+    try{
+      const res=await sessionFetch({method:"POST",cache:"no-store",signal:ac.signal,
+        headers:{"X-Rewire":"node-sessions","X-Rewire-View":"chat-controls-v1",
+          "X-Rewire-Session":owner,"Content-Type":"application/json"},
+        body:JSON.stringify({...packet,binding})});
+      const data=await res.json();
+      if(!res.ok||!data.ok)throw Error(failure[data.reason]||"目录请求失败，请重试。");
+      if(!canWrite||data.owner!==owner||data.binding!==binding||find(owner)?.group.projectBinding!==binding)
+        throw Error(failure.reconnected);
+      return data;
+    }catch(e){
+      if(e.name==="AbortError"||e instanceof TypeError)throw Error("连接中断，请重试。");
+      throw e;
+    }finally{clearTimeout(timer)}
+  }
+  function validate(){
+    if(!edit)return;
+    const group=find(edit.owner)?.group,busy=edit.reading||edit.saving;
+    const stale=!canWrite||edit.binding!==group?.projectBinding;
+    const title=name.value.trim();
+    const invalid=[...title].length>64||/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/u.test(title);
+    const duplicate=group?.projects?.some(p=>p.name===title);
+    status.textContent=stale?failure.reconnected:edit.error||(invalid?"名称限 1–64 个单行字符。":
+      duplicate?failure["project-exists"]:"浏览当前目录和子目录，仅显示名称和类型。");
+    up.disabled=!!busy||stale||!edit.page?.path;
+    go.disabled=!!busy||stale;
+    path.disabled=!!busy||stale;
+    name.disabled=icons.disabled=cancel.disabled=!!edit.saving;
+    save.disabled=!!busy||stale||invalid||!!duplicate||!title||!path.value.trim();
+    save.textContent=edit.saving?"正在创建…":"创建项目";
+  }
+  function button(title,fn){
+    const b=label("button",title);b.type="button";b.addEventListener("click",fn);return b;
+  }
+  function showChoices(){
+    const page=edit.page;
+    choices.replaceChildren();
+    if(!page)return;
+    for(const [entry] of page.items){
+      const target=!page.path||page.path.endsWith(page.separator)?page.path+entry:page.path+page.separator+entry;
+      const b=button("",()=>pick(target));
+      b.title=target;
+      b.append(sessionIcon("folder"),label("span",entry,"pick-name"),actionIcon("chevron-right"));
+      choices.append(b);
+    }
+    if(!page.items.length)choices.append(label("p",page.path?"当前目录没有可选的子目录":"暂无可选目录"));
+    if(page.next!=null)choices.append(button("加载更多目录",()=>pick(page.path,page.next)));
+  }
+  async function pick(value,offset=0){
+    const draft=edit;
+    if(!draft||draft.reading||draft.saving)return;
+    draft.reading=true;draft.error="";
+    const scroll=offset?choices.scrollTop:0;
+    choices.replaceChildren(label("p","正在读取目录…"));validate();
+    try{
+      const {page}=await request(draft,{op:"project-pick",path:value,offset});
+      if(edit!==draft)return;
+      if(offset)page.items=draft.page.items.concat(page.items);
+      draft.page=page;
+      path.value=page.path;
+      path.scrollLeft=path.scrollWidth;
+    }catch(e){draft.error=e.message}
+    finally{
+      if(edit===draft){
+        draft.reading=false;showChoices();choices.scrollTop=scroll;validate();
+      }
+    }
+  }
+  function open(owner){
+    const group=find(owner)?.group;
+    if(!canWrite||!group)return;
+    if(!group.projectBinding){notice(unavailable(group));return}
+    edit={owner,binding:group.projectBinding};
+    el("project-host").textContent=agentTitle(group);
+    name.value=path.value="";
+    icons.querySelector("input").checked=true;
+    dialog.showModal();name.focus();pick("");
+  }
+  up.addEventListener("click",()=>pick(edit.page.parent));
+  go.addEventListener("click",()=>pick(path.value));
+  path.addEventListener("keydown",e=>{
+    if(e.key==="Enter"&&!e.isComposing){e.preventDefault();pick(path.value)}
+  });
+  form.addEventListener("input",()=>{if(edit){edit.error="";validate()}});
+  cancel.addEventListener("click",()=>dialog.close());
+  dialog.addEventListener("cancel",e=>{if(edit?.saving)e.preventDefault()});
+  dialog.addEventListener("close",()=>{
+    if(dialog.open)return;
+    edit=null;choices.replaceChildren();name.value=path.value="";
+  });
+  form.addEventListener("submit",async e=>{
+    e.preventDefault();validate();
+    if(!edit||save.disabled)return;
+    const draft=edit;
+    draft.saving=true;draft.error="";validate();
+    try{
+      const {project}=await request(draft,{op:"project-create",path:path.value,
+        name:name.value.trim(),icon:icons.querySelector(":checked").value});
+      if(edit!==draft)return;
+      const group=find(draft.owner).group;
+      if(!group.projects.some(p=>p.id===project.id))group.projects.push(project);
+      if(group.outline?.projectGroups&&!group.outline.folders.some(f=>f.id===project.id))
+        group.outline.folders.push({id:project.id,name:project.name,parent:"",project:true});
+      dialog.close();
+      expand(group,project,[]);
+      [...picker.querySelectorAll("[data-project]")].find(b=>b.dataset.project===project.id)?.scrollIntoView({block:"nearest"});
+    }catch(e){draft.error=e.message}
+    finally{draft.saving=false;validate()}
+  });
+
+  function reconcile(){
+    for(const [key,state] of branches){
+      const group=find(state.owner)?.group;
+      if(!canWrite||state.binding!==group?.projectBinding||!group.projects?.some(p=>p.id===state.project))
+        branches.delete(key);
+    }
+    if(!canWrite&&dialog.open)dialog.close();
+    validate();
+  }
+  const keyFor=(project,parts)=>JSON.stringify([project.id,...parts]);
+  function repaint(){signature="";drawPicker()}
+  function fold(project,parts){
+    for(const [key,state] of branches){
+      if(state.project===project.id&&parts.every((v,i)=>v===state.parts[i]))branches.delete(key);
+    }
+  }
+  async function expand(group,project,parts,offset=0){
+    const owner=hostId(group),key=keyFor(project,parts);
+    if(!group.projectBinding){notice(unavailable(group));return}
+    const old=branches.get(key);
+    if(!offset)fold(project,parts);
+    const state={owner,binding:group.projectBinding,project:project.id,parts,loading:true,
+      items:offset?old.items:[],next:offset||null};
+    branches.set(key,state);repaint();
+    try{
+      const {page}=await request(state,{op:"project-list",project:project.id,parts,offset});
+      state.items.push(...page.items);state.next=page.next;state.skipped=page.skipped;
+    }catch(e){state.error=e.message}
+    finally{state.loading=false;if(branches.get(key)===state)repaint()}
+  }
+  function files(group,project,container,level=1){
+    function directory(parts,box){
+      const key=keyFor(project,parts),state=branches.get(key),root=!parts.length;
+      const title=root?(level?"项目文件":project.name):parts.at(-1);
+      const row=label("div","","project-row"),toggle=button("",()=>{
+        if(state){fold(project,parts);repaint()}
+        else expand(group,project,parts);
+      });
+      row.style.setProperty("--level",level+parts.length);
+      toggle.dataset.branch=key;
+      branchTitle(toggle,!!state,root&&!level?project.icon:"folder",title);
+      toggle.title=root?project.path:title;
+      if(root){
+        if(level){
+          toggle.dataset.files=project.id;
+          toggle.setAttribute("aria-label","项目文件（只读）");
+          toggle.title="只读 · "+project.path;
+        }else toggle.dataset.project=project.id;
+        if(!group.projectBinding)toggle.append(label("small",group.ready?"需升级":"离线"));
+      }
+      row.append(toggle);box.append(row);
+      if(!state)return;
+      if(!state.loading){
+        const reload=button("",()=>expand(group,project,parts));
+        reload.className="project-refresh";reload.title="刷新目录";
+        reload.setAttribute("aria-label","刷新 "+title);reload.append(actionIcon("reset"));row.append(reload);
+      }
+      const body=label("div","","project-children");
+      body.style.setProperty("--level",level+parts.length+1);
+      body.setAttribute("role","group");body.setAttribute("aria-label",title);box.append(body);
+      for(const [name,kind] of state.items){
+        if(kind==="dir"){directory([...parts,name],body);continue}
+        const leaf=label("div","","project-leaf");
+        leaf.title=kind==="file"?name:name+" · 链接或特殊文件，无法展开";
+        const glyph=kind==="file"?actionIcon(fileIconName(name),"session-symbol"):sessionIcon("link");
+        leaf.append(glyph,label("span",name,"pick-name"));
+        body.append(leaf);
+      }
+      const info=state.loading?"正在读取…":state.error||(state.skipped?"部分条目无法显示":!state.items.length?"空目录":"");
+      if(info)body.append(label("p",info,"project-info"));
+      if(!state.loading&&(state.error||state.next)){
+        const b=button(state.error?"重试":"加载更多",()=>expand(group,project,parts,state.next||0));
+        b.className="project-more";body.append(b);
+      }
+    }
+    directory([],container);
+  }
+  function draw(group,block){
+    for(const project of group.projects||[]){
+      const tree=label("div","","project-tree");
+      block.append(tree);files(group,project,tree,0);
+    }
+  }
+  return {open,draw,files,reconcile};
+}
+const projects=phone?null:createProjects();
 const grouping=phone?null:createSessionGroups();
 function drawPicker(){
   // Preserve the native drag source across status-only poll responses.
@@ -2106,6 +2377,7 @@ function drawPicker(){
   const stamp=JSON.stringify([groups,id,canWrite,inArchive]);
   if(stamp===signature)return;
   signature=stamp;
+  projects?.reconcile();
   grouping?.hideMenu();
   const focused=document.activeElement?.dataset;
   // A different session can start or finish while the phone sheet is open.
@@ -2151,7 +2423,7 @@ function drawPicker(){
       const menu=!!(grouping&&group.outline?.binding);
       const add=document.createElement("button");
       add.type="button";add.className="create-session";add.dataset.owner=owner;
-      add.dataset.tip="在 "+name+(menu?" 新建会话或分组":" 新建会话");
+      add.dataset.tip="在 "+name+(menu?" 新建会话、分组或项目":" 新建会话");
       add.setAttribute("aria-label",add.dataset.tip);
       add.setAttribute("aria-haspopup",menu?"menu":"dialog");add.setAttribute("aria-controls",menu?"group-menu":"appearance-dialog");
       if(menu)add.setAttribute("aria-expanded","false");
@@ -2193,11 +2465,13 @@ function drawPicker(){
     }
     if(grouping&&!inArchive&&group.outline)grouping.draw(group,entries,block,sessionRow);
     else for(const item of entries)sessionRow(item,block);
+    if(canWrite&&!inArchive&&!group.outline?.projectGroups)projects?.draw(group,block);
     frag.append(block);
   }
   picker.replaceChildren(frag);picker.scrollTop=top;
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.folder?row.dataset.folder===focused.folder:focused?.manage?row.dataset.manage===focused.manage:
+    focused?.branch?row.dataset.branch===focused.branch:
     focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
   if(focusPicker&&groups.length)focusList();
@@ -2250,7 +2524,7 @@ function closePicker(){
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
-  if(appearance.open||dialog.open||el("group-dialog").open||e.key!=="Escape")return;
+  if(appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
   if(!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
   if(!appMenu.hidden){e.preventDefault();hideAppMenu(true);return}
   if(menuEntry){e.preventDefault();hideActions(true);return}
@@ -4479,24 +4753,27 @@ html.handset{overflow:hidden;--touch:44px;--phone-height:100dvh;--phone-top:0px}
 .handset .host-link svg:last-child{width:14px;height:14px;color:var(--quiet)}
 :where(html:not(.handset)) .host-link:is(:active,:focus-visible){background:var(--over)}
 html:not(.handset) .node-label .create-session{margin-right:var(--xs)}
-html:not(.handset) .session-item{padding-left:var(--lg)}
-/* Group rows keep a full-width hit area and a usable title in a narrow rail. */
-html:not(.handset) #session-list{container-type:inline-size}
-.session-group{--step:clamp(12px,8cqi,16px)}
-.group-head{position:relative;display:flex;border-radius:var(--row)}
-.group-toggle,.group-empty,.session-group .session-item{--indent:min(calc(var(--level) * var(--step)),max(24px,100cqi - 136px))}
-.group-toggle{justify-content:flex-start;width:100%;min-width:0;gap:var(--xs);padding:0 var(--sm) 0 calc(var(--xs) + var(--indent));min-height:var(--rw-chat-nav-height);font-weight:var(--rw-weight-group);color:var(--ink);border-radius:var(--row)}
-.group-toggle .group-arrow:not(.art){width:12px;height:12px;color:var(--muted)}
-.group-toggle[aria-expanded=true] .group-arrow{transform:rotate(90deg)}
-.group-toggle .folder-icon{color:var(--muted);margin-right:2px}
+/* The disclosure arrow occupies the inset before a session or file icon. */
+html:not(.handset) #session-list{container-type:inline-size;--icon-inset:calc(var(--rw-chat-nav-indent) - var(--rw-control-icon))}
+.session-group,.project-tree{--step:clamp(12px,8cqi,16px)}
+.tree-toggle,.group-empty,.session-group .session-item,.project-children{--indent:min(calc(var(--level) * var(--step)),max(24px,100cqi - 136px))}
+html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inset) + var(--indent,0px))}
+.group-head,.project-row{position:relative;display:flex;align-items:center;border-radius:var(--row)}
+.tree-toggle{justify-content:flex-start;width:100%;min-width:0;gap:var(--xs);padding:0 var(--sm) 0 var(--indent);min-height:var(--rw-chat-nav-height);font-weight:var(--rw-weight-group);color:var(--ink);border-radius:var(--row)}
+.tree-toggle .tree-arrow{width:calc(var(--icon-inset) - var(--xs));height:calc(var(--icon-inset) - var(--xs));color:var(--muted)}
+.tree-toggle[aria-expanded=true] .tree-arrow{transform:rotate(90deg)}
+.tree-toggle .session-symbol{color:var(--muted);margin-right:calc(var(--sm) - var(--xs))}
 .group-total{font-size:var(--note);color:var(--quiet);margin-left:auto;min-width:16px;text-align:center;font-variant-numeric:tabular-nums;font-weight:var(--rw-weight-ui)}
 .group-head.has-current{background:var(--selected)}
 .group-more{position:absolute;right:var(--xs);top:50%;transform:translateY(-50%);width:var(--rw-control-small);height:var(--rw-control-small);color:var(--muted);opacity:0;pointer-events:none;border-radius:var(--row)}
 .group-head:has(.group-more):is(:hover,:focus-within,:has(.group-more[aria-expanded=true])) .group-total{visibility:hidden}
 .group-head:is(:hover,:focus-within) .group-more,.group-more[aria-expanded=true]{opacity:1;pointer-events:auto}
+.project-head .project-add{opacity:1;pointer-events:auto}
+.project-head .project-add::before{display:none}
+.project-add svg{width:var(--rw-control-icon);height:var(--rw-control-icon)}
+.project-head:has(.project-add) .group-total{visibility:hidden}
 .group-head:has(.group-more):hover,.group-head:has(.group-more[aria-expanded=true]){background:var(--over)}
 .group-empty{font-size:var(--note);color:var(--quiet);padding:var(--xs) 0 var(--sm) calc(var(--lg) + var(--indent))}
-html:not(.handset) .session-group .session-item{padding-left:calc(var(--lg) + var(--indent))}
 #session-list button[draggable=true]{cursor:grab;user-select:none}
 #session-list button[draggable=true]:active{cursor:grabbing}
 #session-list .drag-source{opacity:.45}
@@ -4924,7 +5201,46 @@ html:not(.handset) .recording #recorder #finish-voice{color:var(--rw-color-error
   #home-intro .wordmark{width:61px}
   #home-verse{font-size:19px}
   #home-directory{border-radius:22px 0 0 22px;border:0;border-left:var(--rule);box-shadow:-6px 0 26px #00000008}
-}'
+}
+
+/* Read-only project directory picker and metadata tree. */
+#project-dialog{width:min(440px,calc(100% - var(--xxl)));padding:var(--xl);font-size:var(--ui)}
+#project-form{min-width:0;display:flex;flex-direction:column;gap:var(--sm)}
+#project-form h2{font-size:var(--rw-type-body);font-weight:var(--rw-weight-group)}
+#project-host{color:var(--muted);font-size:var(--ui);margin-top:var(--xs);overflow-wrap:anywhere}
+#project-form>label,#project-icons legend{margin-top:var(--sm);font-size:var(--note);color:var(--muted)}
+#project-form input:not([type=radio]){min-width:0;padding:var(--sm) var(--md);font-size:var(--ui);border:1px solid var(--edge);border-radius:var(--field);color:var(--ink)}
+#project-icons{display:flex;align-items:center;flex-wrap:wrap;gap:var(--xs);border:0;padding:0;margin:var(--sm) 0 0;min-width:0}
+#project-icons legend{padding:0;margin-bottom:var(--sm)}
+#project-icons label{position:relative;display:grid;place-items:center;flex:1;min-width:28px;height:var(--rw-control-normal);border-radius:var(--row);color:var(--muted);cursor:pointer}
+#project-icons input{position:absolute;width:1px;height:1px;opacity:0}
+#project-icons label:hover{background:var(--over)}
+#project-icons label:has(:checked){background:var(--selected);color:var(--ink);box-shadow:inset 0 0 0 1px var(--edge)}
+#project-icons label:has(:focus-visible){outline:2px solid var(--rw-color-focus)}
+.project-path-bar,#project-form footer{display:flex;align-items:center;gap:var(--sm)}
+#project-path{flex:1}
+.project-path-bar button,#project-form footer button{height:var(--rw-control-normal);border:var(--rule);padding-inline:var(--md)}
+#project-up{width:var(--rw-control-normal);padding-inline:0}
+#project-choices{height:clamp(85px,25dvh,184px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border:var(--rule);border-radius:var(--field);padding:var(--xs)}
+#project-choices button{width:100%;height:var(--rw-control-normal);justify-content:flex-start;min-width:0;padding-inline:var(--sm);border-radius:var(--row)}
+#project-choices button svg:last-child{margin-left:auto;width:12px}
+#project-choices svg{color:var(--muted)}
+#project-dialog .session-symbol,.project-tree .session-symbol{width:var(--rw-control-icon);height:var(--rw-control-icon);flex:none}
+#project-choices p,#project-message{color:var(--muted);font-size:var(--note);line-height:var(--rw-leading-ui);overflow-wrap:anywhere}
+#project-choices p{padding:var(--md)}
+#project-form footer{justify-content:flex-end;margin-top:var(--sm)}
+#project-form footer button{padding-inline:var(--lg)}
+#project-save:enabled{background:var(--ink);color:var(--paper)}
+.project-tree{font-size:var(--ui);color:var(--muted)}
+.project-leaf{display:flex;align-items:center;gap:var(--sm);padding-right:var(--sm);min-height:var(--rw-chat-nav-height);line-height:var(--rw-leading-ui)}
+.project-row small{margin-left:auto;color:var(--quiet);font-size:var(--note)}
+.project-row:has(.project-refresh)>button:first-child{padding-right:var(--rw-control-normal)}
+.project-refresh{position:absolute;right:var(--xs);width:var(--rw-control-small);height:var(--rw-control-small);opacity:0;color:var(--muted)}
+.project-refresh svg{width:14px;height:14px}
+.project-row:is(:hover,:focus-within) .project-refresh{opacity:1}
+.project-info,.project-more{margin-left:calc(var(--lg) + var(--indent));font-size:var(--note);line-height:var(--rw-leading-ui);color:var(--quiet);padding:var(--xs);overflow-wrap:anywhere}
+.project-more{color:var(--ink)}
+@media(hover:none){.project-refresh{opacity:1}}'
 ]
 
 { #category : 'node sessions' }

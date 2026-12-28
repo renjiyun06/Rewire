@@ -1,0 +1,308 @@
+use super::activity_tests::{press, rect, settle};
+use crate::wire::projects::{Kind, Listing, Project, Query, Reply};
+use rune::{Env, Runtime};
+
+fn sample(connected: bool) -> Event {
+    let mut event = update(Some("a"), true);
+    if let Event::Chat(page, _, _) = &mut event {
+        let g = &mut page.groups[1];
+        g.outline = Some(
+            serde_json::from_value(
+                serde_json::json!({"binding":"v1","projectGroups":true,"folders":[],"members":{}}),
+            )
+            .unwrap(),
+        );
+        g.project_binding = connected.then(|| "server-B".into());
+    }
+    event
+}
+
+fn complete(rt: &mut Runtime<Desktop>, reply: Reply) -> Query {
+    let mut q = None;
+    rt.update(|s, tx| q = Some(projects::complete_fixture(s, tx, reply)));
+    settle(rt);
+    q.unwrap()
+}
+
+fn page(path: &str, items: &[(&str, Kind)]) -> Reply {
+    Reply::Page(Listing {
+        path: path.into(),
+        separator: "/".into(),
+        items: items.iter().map(|(n, k)| (n.to_string(), *k)).collect(),
+        ..Default::default()
+    })
+}
+
+#[test]
+fn remote_picker_creates_a_project_and_expands_without_switching_chats() {
+    for scale in [1., 1.25, 2.] {
+        let (mut s, rx) = fixture();
+        s.receive(sample(true));
+        s.draft = TextEdit::new("草稿");
+        let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, scale));
+        settle(&mut rt);
+        press(&mut rt, "new-b");
+        press(&mut rt, "project-new");
+        assert!(rect(&rt, "project-dialog").is_some());
+        let bounds = rect(&rt, "project-card").unwrap();
+        assert!(
+            bounds[1] >= 0. && bounds[1] + bounds[3] <= 535.5,
+            "{bounds:?}"
+        );
+        assert!(
+            matches!(complete(&mut rt,page("",&[("/work",Kind::Dir)])), Query::Pick{path,..} if path.is_empty())
+        );
+        press(&mut rt, "project-name");
+        rt.paste(" 设计 ");
+        press(&mut rt, "project-icon-book");
+        press(&mut rt, "project-choice-0");
+        assert!(
+            matches!(complete(&mut rt,page("/work",&[("ui",Kind::Dir)])),Query::Pick{path,..} if path=="/work")
+        );
+        press(&mut rt, "project-choice-0");
+        assert!(
+            matches!(complete(&mut rt,page("/work/ui",&[])),Query::Pick{path,..} if path=="/work/ui")
+        );
+        press(&mut rt, "project-save");
+        let item = Project {
+            id: "p".into(),
+            name: "设计".into(),
+            icon: "book".into(),
+            path: "/work/ui".into(),
+        };
+        assert!(
+            matches!(complete(&mut rt,Reply::Created(item)),Query::Create{path,icon,name}
+            if path=="/work/ui" && name=="设计" && icon=="book")
+        );
+        assert!(matches!(rx.try_recv(), Ok(Action::Refresh)));
+        assert!(
+            matches!(complete(&mut rt,page("",&[("src",Kind::Dir),("notes.txt",Kind::File)])),Query::List{parts,..} if parts.is_empty())
+        );
+        assert_eq!(rt.state.groups[1].projects.len(), 1);
+        assert!(rect(&rt, "folder-p").is_some());
+        let y = |key| rect(&rt, key).unwrap()[1];
+        assert!(y("folder-p") < y("project-p-") && y("project-p-") < y("project-p-src"));
+        assert!(rt.state.groups[0].projects.is_empty());
+        assert!(rect(&rt, "project-p-notes.txt").is_none());
+        press(&mut rt, "project-p-src");
+        assert!(
+            matches!(complete(&mut rt,page("",&[("app",Kind::Dir)])),Query::List{parts,..} if parts==["src"])
+        );
+        assert!(rect(&rt, "project-p-src/app").is_some());
+        let title_x = |name| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.text.as_deref() == Some(name))
+                .unwrap()
+                .rect[0]
+        };
+        assert!(title_x("项目文件") < title_x("src"));
+        assert!(title_x("src") < title_x("app"));
+        press(&mut rt, "project-p-src");
+        assert!(rect(&rt, "project-p-src/app").is_none());
+        press(&mut rt, "refresh-project-p-");
+        complete(&mut rt, page("", &[]));
+        assert!(rect(&rt, "project-p-src").is_none());
+        assert_eq!(rt.state.selected, "a");
+        assert_eq!(rt.state.draft.text, "草稿");
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn project_menu_only_offers_new_children_and_folds_files_with_sessions() {
+    use crate::wire::Change;
+    for create in [true, false] {
+        let (mut s, rx) = fixture();
+        s.receive(sample(true));
+        s.draft = TextEdit::new("保留草稿");
+        let g = &mut s.groups[1];
+        g.projects.push(Project {
+            id: "p".into(),
+            name: "工作台".into(),
+            icon: "book".into(),
+            path: "/demo".into(),
+        });
+        g.outline = Some(
+            serde_json::from_value(serde_json::json!({
+                "binding":"v1","projectGroups":true,"folders":[
+                    {"id":"p","parent":"","name":"工作台","project":true},
+                    {"id":"n","parent":"p","name":"研发讨论"}],
+                "members":{"b":"n"}
+            }))
+            .unwrap(),
+        );
+        let mut rt = Runtime::new(s, view, (740., 585.), Env::new(true, 1.25));
+        settle(&mut rt);
+        let y = |key| rect(&rt, key).unwrap()[1];
+        assert!(
+            y("folder-p") < y("folder-n")
+                && y("folder-n") < y("item-b")
+                && y("item-b") < y("project-p-")
+        );
+        press(&mut rt, "folder-p");
+        for row in ["folder-n", "item-b", "project-p-"] {
+            assert!(rect(&rt, row).is_none());
+        }
+        press(&mut rt, "folder-more-p");
+        for key in [
+            "folder-move",
+            "folder-dissolve",
+            "folder-rename",
+            "project-new",
+        ] {
+            assert!(rect(&rt, key).is_none());
+        }
+        if create {
+            press(&mut rt, "folder-new-session");
+            press(&mut rt, "create");
+            let Action::CreateSession { target, .. } = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(target.remote_binding.as_deref(), Some("remote-b"));
+            let f = target.folder.unwrap();
+            assert_eq!((f.id.as_str(), f.binding.as_str()), ("p", "v1"));
+        } else {
+            press(&mut rt, "folder-new");
+            press(&mut rt, "folder-name");
+            rt.paste("初稿");
+            settle(&mut rt);
+            press(&mut rt, "folder-save");
+            assert!(
+                matches!(rx.try_recv(), Ok(Action::Organize(r)) if r.owner=="b" &&
+                matches!(&r.change, Change::CreateGroup{parent,name} if parent=="p" && name=="初稿"))
+            );
+        }
+        assert_eq!(rt.state.selected, "a");
+        assert_eq!(rt.state.draft.text, "保留草稿");
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn project_and_group_icons_and_titles_share_columns_at_each_depth() {
+    for (width, scale) in [(664., 1.), (740., 1.25), (940., 2.)] {
+        let (mut s, _rx) = fixture();
+        s.receive(sample(true));
+        let g = &mut s.groups[1];
+        g.sessions[0].name = "普通会话".into();
+        g.outline = Some(
+            serde_json::from_value(serde_json::json!({
+                "binding":"v1","folders":[
+                    {"id":"f","parent":"","name":"会话分组"},
+                    {"id":"n","parent":"f","name":"嵌套分组"}],
+                "members":{}
+            }))
+            .unwrap(),
+        );
+        g.projects.push(Project {
+            id: "p".into(),
+            name: "目录项目".into(),
+            icon: "book".into(),
+            path: "/demo".into(),
+        });
+        let mut rt = Runtime::new(s, view, (width, 610.), Env::new(true, scale));
+        settle(&mut rt);
+        let columns = |rt: &Runtime<Desktop>, title: &str| {
+            let elements = rt.elements();
+            let [x, y, _, h] = elements
+                .iter()
+                .find(|e| e.text.as_deref() == Some(title))
+                .unwrap()
+                .rect;
+            let glyph = elements
+                .iter()
+                .find(|e| {
+                    let [left, top, w, height] = e.rect;
+                    left < x
+                        && (w - CONTROL_ICON).abs() < 0.6
+                        && (height - CONTROL_ICON).abs() < 0.6
+                        && (top + height / 2. - y - h / 2.).abs() < 1.
+                })
+                .unwrap_or_else(|| panic!("missing icon for {title} at {x}, {y}"));
+            (glyph.rect[0], x)
+        };
+        let base = columns(&rt, "普通会话");
+        assert_eq!(columns(&rt, "会话分组"), base);
+        assert_eq!(columns(&rt, "目录项目"), base);
+        press(&mut rt, "project-p-");
+        complete(
+            &mut rt,
+            page(
+                "",
+                &[
+                    ("子目录", Kind::Dir),
+                    ("表格.XLSX", Kind::File),
+                    ("快捷方式", Kind::Link),
+                ],
+            ),
+        );
+        assert_eq!(columns(&rt, "目录项目"), base);
+        let nested = columns(&rt, "嵌套分组");
+        assert!(nested.0 > base.0);
+        for title in ["子目录", "表格.XLSX", "快捷方式"] {
+            assert_eq!(columns(&rt, title), nested);
+        }
+        press(&mut rt, "folder-f");
+        press(&mut rt, "project-p-");
+        assert_eq!(columns(&rt, "会话分组"), base);
+        assert_eq!(columns(&rt, "目录项目"), base);
+    }
+}
+
+#[test]
+fn windows_picker_can_change_drives_and_join_a_drive_root() {
+    let (mut s, _rx) = fixture();
+    s.receive(sample(true));
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+    let listing = |path: &str, names: &[&str]| {
+        Reply::Page(Listing {
+            path: path.into(),
+            separator: "\\".into(),
+            items: names
+                .iter()
+                .map(|name| (name.to_string(), Kind::Dir))
+                .collect(),
+            ..Default::default()
+        })
+    };
+    settle(&mut rt);
+    press(&mut rt, "new-b");
+    press(&mut rt, "project-new");
+    let drives = || listing("", &[r"C:\", r"D:\"]);
+    assert!(matches!(complete(&mut rt, drives()), Query::Pick {path,..} if path.is_empty()));
+    press(&mut rt, "project-choice-0");
+    assert!(
+        matches!(complete(&mut rt, listing(r"C:\", &[])), Query::Pick{path,..} if path == r"C:\")
+    );
+    press(&mut rt, "project-up");
+    assert!(matches!(complete(&mut rt, drives()), Query::Pick{path,..} if path.is_empty()));
+    press(&mut rt, "project-choice-1");
+    assert!(
+        matches!(complete(&mut rt, listing(r"D:\", &["工作区"])), Query::Pick{path,..} if path == r"D:\")
+    );
+    press(&mut rt, "project-choice-0");
+    assert!(
+        matches!(complete(&mut rt, listing(r"D:\工作区", &[])), Query::Pick{path,..} if path == r"D:\工作区")
+    );
+}
+
+#[test]
+fn old_nodes_and_reconnects_do_not_redirect_directory_requests() {
+    let (mut s, rx) = fixture();
+    s.receive(sample(false));
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+    settle(&mut rt);
+    press(&mut rt, "new-b");
+    press(&mut rt, "project-new");
+    assert!(rt.state.archive.issue.as_deref().unwrap().contains("升级"));
+    rt.update(|s, tx| s.receive_directory(sample(true), tx));
+    settle(&mut rt);
+    press(&mut rt, "new-b");
+    press(&mut rt, "project-new");
+    rt.update(|s, tx| s.receive_directory(sample(false), tx));
+    complete(&mut rt, page("", &[("/work", Kind::Dir)]));
+    assert!(rect(&rt, "project-choice-0").is_none());
+    press(&mut rt, "project-cancel");
+    assert!(!rt.state.projects.editing() && rx.try_recv().is_err());
+}

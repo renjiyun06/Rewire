@@ -5,22 +5,7 @@ use rune::{SecretInput, secret_input};
 use std::sync::mpsc::Sender;
 mod artwork;
 
-symbol!(
-    PERSON,
-    "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7ZM4 21V19Q4 14 12 14T20 19V21"
-);
-symbol!(LOCK, "M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17");
-symbol!(
-    EYE,
-    "M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z"
-);
-symbol!(
-    HIDE,
-    "M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12ZM3.5 3.5L20.5 20.5"
-);
-symbol!(NEXT, "M3 12H21M13 4L21 12L13 20");
-symbol!(OUT, "M10 3H4V21H10M9 12H21M16 7L21 12L16 17");
-pub(super) static SIGN_OUT: &Icon = &OUT;
+pub(super) static SIGN_OUT: &Icon = &LOGOUT;
 
 #[derive(Default)]
 pub(super) struct Form {
@@ -95,6 +80,12 @@ fn conceal(s: &mut Desktop) {
     s.ctl.panel_access(false);
     s.menu = None;
     s.archive.menu = None;
+    s.folders.dismiss();
+    s.projects = projects::State::default();
+    for group in &mut s.groups {
+        group.projects.clear();
+        group.project_binding = None;
+    }
     s.departure = None;
     s.usage_open = false;
     s.context = None;
@@ -156,9 +147,9 @@ pub(super) fn receive(
 
 fn field(form: &Form, pass: bool) -> El {
     let (id, title, glyph) = if pass {
-        ("login-password", "密码", &LOCK)
+        ("login-password", "密码", &LOGIN_LOCK)
     } else {
-        ("login-name", "用户名", &PERSON)
+        ("login-name", "用户名", &LOGIN_USER)
     };
     let active = form.field == Some(id);
     let style = font(TYPE_BODY, WEIGHT_BODY);
@@ -220,7 +211,17 @@ fn field(form: &Form, pass: bool) -> El {
                 .focusable(true)
                 .cursor(rune::Cursor::Pointer)
                 .hover(c(COLOR_SUBTLE))
-                .child(icon(if shown { &HIDE } else { &EYE }, 18.).color(c(QUIET)))
+                .child(
+                    icon(
+                        if shown {
+                            &HIDE_PASSWORD
+                        } else {
+                            &SHOW_PASSWORD
+                        },
+                        18.,
+                    )
+                    .color(c(QUIET)),
+                )
                 .on_press(|s: &mut Desktop| {
                     s.login.password.toggle_visibility();
                 }),
@@ -276,7 +277,7 @@ fn form(f: &Form) -> El {
             .cursor(rune::Cursor::Pointer)
             .hover(c(COLOR_ACTION_HOVER))
             .child(label("登录", TYPE_BODY, WEIGHT_GROUP, WHITE))
-            .child(icon(&NEXT, 16.).color(c(WHITE)))
+            .child(icon(&ARROW_RIGHT, 16.).color(c(WHITE)))
             .on_press(|s: &mut Desktop, tx: &mut Tx| s.login.submit(tx))
     };
     column

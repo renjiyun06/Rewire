@@ -95,21 +95,24 @@ python3 -B server/test-image-storage.py . --test-snapshot
 | 版本来源 | 版本与核对方式 |
 | --- | --- |
 | 公开镜像内置的 Windows 代理 | **0.21.5**，随 [`workbench/clean/`](workbench/clean/) 分发 |
-| 当前代理源码 | **0.28.0**，见 [`client/VERSION`](client/VERSION) |
+| 当前代理源码 | **0.31.0**，见 [`client/VERSION`](client/VERSION) |
 | 局域网页提供的 Windows 代理 | 由运行中的镜像提供，版本和 SHA-256 记录在 [`agent/lan.json`](agent/lan.json) |
 
-安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.28.0/index.html` 即可查看两端的安装包和校验清单。
+安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.31.0/index.html` 即可查看两端的安装包和校验清单。
 
 ### 桌面功能
 
 | 功能与预览 | 操作 | 代理版本要求 |
 | --- | --- | --- |
+| [只读项目目录](Windows.md#只读项目目录) | 在任一主机下选择已有目录，按需展开文件树。桌面网页和 Windows 代理共享项目。 | 目标节点和 Windows 查看端 ≥ 0.30.0，服务端加载第六项。显示盘符需 Windows 目标节点 ≥ 0.30.1 |
+| [项目下的会话和分组](Windows.md#项目下的会话和分组) | 点项目旁的「＋」新建会话或分组，拖入或移出同一主机的会话和整组。展开「项目文件」浏览目录。 | 桌面网页或 Windows 查看端 ≥ 0.31.0，服务端加载最新第六项。整理已有会话无需升级目标节点 |
+| [会话分组和排序](Windows.md#会话分组和排序) | 在主机下建分组、嵌套子分组，拖动会话或整组排序。与桌面网页同步。 | Windows 查看端 ≥ 0.29.0，服务端需加载最新第六步，目标代理无需升级 |
 | [桌面登录](Windows.md#桌面登录) | 用 Web 账号进入，本机后台接单独立运行。「视图 → 退出登录」锁定窗口。 | Windows ≥ 0.28.0，服务端需启用新版 [Web 账号](server/web-https.md#web-账号) |
 | [回复通知](Windows.md#回复通知) | 从 Windows 代理发送消息后，收到正式回复会自动提醒。点通知回到会话。 | Windows ≥ 0.27.0 |
 | 执行器与模型 | 空闲时可按会话切换 Codex 和 Pi（OpenRouter）。每次切换都会开启新上下文，保留聊天记录。配置见 [Windows](Windows.md#执行器与模型) 和 [Ubuntu](client/packaging/ubuntu/README)。 | 桌面查看端和目标代理 ≥ 0.24.0 |
 | [取消本次](client/packaging/release/header-cancel-running.png) | 在活动条或「调用队列」中取消当前调用。保留排队顺序和暂停状态，已完成的操作不会撤销。 | Windows 查看端 ≥ 0.23.5，执行端支持暂停即可 |
 | [主机版本](client/packaging/release/host-windows.png) | 在状态页右上角查看主机上报的代理版本。主机名与「＋」整行高亮，资源图表隐藏采样时长和刷新间隔。 | Windows 查看端 ≥ 0.23.4，目标代理无需为此升级 |
-| [远程新建会话](client/packaging/release/host-hover-add.png) | 点侧栏中已就绪的远程主机旁的「＋」，在该主机上新建会话。 | Windows 查看端 ≥ 0.23.3，目标代理无需升级 |
+| [远程新建会话](client/packaging/release/host-hover-add.png) | 点侧栏中已就绪的远程主机旁的「＋ → 新建会话」。 | Windows 查看端 ≥ 0.23.3，目标代理无需升级 |
 | [主机状态](client/packaging/release/host-linux.png) | 点主机名查看独立的灰阶状态页。点「返回会话」回到原会话，也可以直接切换会话。 | 独立页面从 0.23.1 起提供，状态数据要求两端 ≥ 0.23.0 |
 | 远程活动条 | 在 Windows 桌面查看其他节点上当前调用的进度。 | 两端 ≥ 0.22.3 |
 
@@ -123,9 +126,9 @@ python3 -B server/test-image-storage.py . --test-snapshot
 3. [`server/install-web-activity.st`](server/install-web-activity.st) 加载手机网页的[主机状态](server/web-https.md#手机查看主机状态)、[远程活动](server/web-https.md#手机活动条)和取消操作。
 4. [`server/install-executors.st`](server/install-executors.st) 加载执行器设置、代理能力协商和网页选项。更新网页后请刷新页面。
 5. [`server/install-agent-reconnect.st`](server/install-agent-reconnect.st) 更新代理接入和注册超时处理。已安装前四项的镜像可直接执行第五项，运行中的代理会在下次连接时使用新设置。
-6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[桌面网页会话分组和拖动排序](server/web-https.md#桌面网页的会话分组)、[手机网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.26.0 起与手机网页共享[置顶顺序](Windows.md#置顶会话)，从 v0.26.1 起支持主会话置顶。已安装归档或网页置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第六项后再开放服务。
+6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[只读项目目录](server/web-https.md#只读项目目录)、[桌面网页会话分组和拖动排序](server/web-https.md#桌面网页的会话分组)、[手机网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.29.0 起与桌面网页共享[分组和排序](Windows.md#会话分组和排序)。已安装网页分组、归档或置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第六项后再开放服务。
 
-Windows 0.28.0 的桌面窗口额外依赖 [HTTPS 和 Web 账号](server/web-https.md#web-账号)。已有账号的部署也需加载新版 `server/install-web-users.st`，以支持桌面身份查询。未配置登录服务时，窗口无法登录，后台节点仍能运行。
+从 0.28.0 起，Windows 桌面窗口额外依赖 [HTTPS 和 Web 账号](server/web-https.md#web-账号)。已有账号的部署也需加载新版 `server/install-web-users.st`，以支持桌面身份查询。未配置登录服务时，窗口无法登录，后台节点仍能运行。
 
 以上脚本共享最新源码，旧镜像请依次执行完再接入客户端。脚本都不会保存镜像。下面的回环测试使用临时镜像。第二项还需要本机 Pi、Node.js 和构建后的 Linux 代理，模型由本机模拟，无需密钥。
 
@@ -135,9 +138,12 @@ python3 -B server/test-pi.py /path/to/rewire-agent
 python3 -B server/test-agent-reconnect.py
 python3 -B server/test-session-archive.py
 python3 -B server/test-session-groups.py
+python3 -B server/test-projects.py
 ```
 
 归档和分组测试加上 `--browser` 会用 Playwright Core 的 Chromium 和 WebKit 访问临时镜像，检查桌面拖动排序、手机置顶、长列表定位、跨标签页同步、草稿、归档撤销和恢复，以及分组嵌套、拖放、组内新建和解散。
+
+项目测试在临时镜像中检查项目内新建、整组移动、只读权限、离线整理、请求隔离、重连和旧版兼容。要验证真实文件系统，可把 `REWIRE_PROJECT_NODE` 设为 `cargo test -p rewire-core --lib --no-run` 输出的测试程序绝对路径。此时加 `--browser` 还会用 Chromium 和 WebKit 在一次性目录中验证拖放、折叠、文件树、分页、草稿保留和错误提示。
 
 测试使用独立镜像，覆盖单机状态、并发查看、活动转发、暂停与继续、旧版兼容、跨主机新建、重名、重连和并发提交。取消测试还覆盖过期点击、结果先返回、暂停后取消和程序调用。
 

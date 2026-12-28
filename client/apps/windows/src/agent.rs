@@ -36,6 +36,7 @@ pub enum Event {
 pub enum Action {
     Open(String),
     Pin(PinRequest),
+    Organize(crate::wire::LayoutRequest),
     Archive(ArchiveRequest),
     CreateSession {
         target: CreateTarget,
@@ -381,7 +382,12 @@ impl Control {
             let mut cancel = None;
             let mut archive = None;
             let mut pin = None;
+            let mut organize = None;
             let (create, message, explicit) = match action {
+                Action::Organize(request) => {
+                    organize = Some(request);
+                    (None, None, true)
+                }
                 Action::Pin(request) => {
                     pin = Some(request);
                     (None, None, true)
@@ -515,7 +521,7 @@ impl Control {
                 Action::Refresh => (None, None, false),
             };
             let Some(wire) = self.connection.lock().unwrap().clone() else {
-                if archive.is_some() || pin.is_some() {
+                if archive.is_some() || pin.is_some() || organize.is_some() {
                     notify(Event::DirectoryError("本机暂时离线，请重连后再试".into()));
                 } else if explicit {
                     notify(Event::SyncError("暂时离线，草稿已保留".into(), true))
@@ -525,7 +531,9 @@ impl Control {
             };
             // The row need not be the open conversation. Refresh the original
             // selection without replaying a directory change on a lost response.
-            let directory = if let Some(request) = pin {
+            let directory = if let Some(request) = organize {
+                Some(request.check(&groups).and_then(|_| wire.organize(&request)))
+            } else if let Some(request) = pin {
                 Some(
                     request
                         .check(&groups)

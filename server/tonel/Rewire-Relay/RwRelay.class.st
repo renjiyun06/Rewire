@@ -256,6 +256,11 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
         ^ self webActivity: packet from: peer session: selectedId ].
     op = 'web-host' ifTrue: [
         ^ self webHost: packet from: peer session: selectedId ].
+    (#('project-pick' 'project-create' 'project-list') includes: op) ifTrue: [ | wait |
+        wait := lock critical: [
+            (self writableWebPeer: peer) ifFalse: [ ^ self reject: 'restricted' ].
+            self requestProject: packet owner: selectedId viewer: nil peer: peer ].
+        ^ self waitForProject: wait ].
     ^ lock critical: [ | configure creating writable targetId page view session profile issue |
         writable := self writableWebPeer: peer.
         (packet notNil and: [ writable not ]) ifTrue: [ ^ self reject: 'restricted' ].
@@ -290,6 +295,7 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
         (page includesKey: 'reason') ifTrue: [ ^ page ].
         self addWebPinsTo: page writable: writable.
         self addWebSessionGroupsTo: page writable: writable.
+        writable ifTrue: [ self addProjectsTo: page ].
         writable ifTrue: [ self addCreateBindingsTo: page ].
         view := page at: 'view'.
         view ifNil: [ ^ configure ifTrue: [ self reject: 'missing' ] ifFalse: [ page ] ].
@@ -362,7 +368,7 @@ RwRelay >> createSessionFrom: data on: node [
 { #category : 'web sessions' }
 RwRelay >> createWebSession: packet owner: ownerId [
     "Address the computer by its public main session ID, independently of the open conversation."
-    | record node folder session outline |
+    | record |
     (#(#('op' 'binding' 'name' 'icon') #('op' 'binding' 'name' 'icon' 'folder' 'outlineBinding'))
         anySatisfy: [ :keys | packet keys asSet = keys asSet ])
         ifFalse: [ ^ 'invalid-request' ].
@@ -370,13 +376,18 @@ RwRelay >> createWebSession: packet owner: ownerId [
     record := online at: ownerId ifAbsent: [ ^ 'missing' ].
     (record at: #binding) = (packet at: 'binding') ifFalse: [ ^ 'reconnected' ].
     (record at: #ready) ifFalse: [ ^ 'not-ready' ].
-    node := record at: #node.
+    ^ self createSessionInFolderFrom: packet on: (record at: #node)
+]
+
+{ #category : 'session groups' }
+RwRelay >> createSessionInFolderFrom: packet on: node [
+    "The caller has checked the request shape and the registration for this host."
+    | folder session outline |
     (packet includesKey: 'folder') ifFalse: [ ^ self createSessionFrom: packet on: node ].
     "Check the destination before creating anything, under the same relay lock."
     folder := packet at: 'folder'.
     outline := node sessionOutline.
-    ((outline at: 'binding') = (packet at: 'outlineBinding') and: [
-        (outline at: 'folders') anySatisfy: [ :row | (row at: 'id') = folder ] ])
+    ((outline at: 'binding') = (packet at: 'outlineBinding') and: [ node isOutlineParent: folder ])
         ifFalse: [ ^ 'stale-group' ].
     session := self createSessionFrom: packet on: node.
     session isString ifFalse: [ node placeSession: session inFolder: folder ].
@@ -520,10 +531,14 @@ RwRelay >> desktopCreate: data record: current [
     owner := data at: 'owner' ifAbsent: [ ^ self reject: 'invalid-request' ].
     packet := data copy.
     #('agent' 'instance' 'owner') do: [ :key | packet removeKey: key ].
+    ((packet includesKey: 'folder') and: [ (current at: #sessionGroups ifAbsent: [ false ]) not ])
+        ifTrue: [ ^ self reject: 'invalid-op' ].
     owner = (current at: #node) nodeId
         ifTrue: [
-            packet keys asSet = #('op' 'name' 'icon') asSet ifFalse: [ ^ self reject: 'invalid-request' ].
-            session := self createSessionFrom: packet on: (current at: #node) ]
+            (#(#('op' 'name' 'icon') #('op' 'name' 'icon' 'folder' 'outlineBinding'))
+                anySatisfy: [ :keys | packet keys asSet = keys asSet ])
+                ifFalse: [ ^ self reject: 'invalid-request' ].
+            session := self createSessionInFolderFrom: packet on: (current at: #node) ]
         ifFalse: [
             (packet includesKey: 'binding') ifFalse: [ ^ self reject: 'reconnected' ].
             session := self createWebSession: packet owner: owner ].
@@ -687,6 +702,9 @@ RwRelay >> handle: data from: peer [
     instance := data at: 'instance' ifAbsent: [ nil ].
     instance ifNil: [ ^ self reject: 'upgrade-required' ].
     op = 'hello' ifTrue: [ ^ lock critical: [ self register: data agent: agent from: peer ] ].
+    (#('project-pick' 'project-create' 'project-list') includes: op) ifTrue: [
+        ^ self waitForProject: (lock critical: [
+            self expire. self process: data agent: agent instance: instance op: op peer: peer ]) ].
     op = 'host-watch' ifTrue: [ | wait |
         wait := lock critical: [ self expire. self process: data agent: agent instance: instance op: op peer: peer ].
         (wait includesKey: #gate) ifFalse: [ ^ wait ].
@@ -836,20 +854,35 @@ RwRelay >> permitsSettings: settings on: record [
 { #category : 'node sessions' }
 RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     "Recheck ownership on each poll. An outstanding take must not survive an exit or upgrade."
-    | current result |
-    (#('browse' 'configure' 'new-context' 'pause' 'resume' 'cancel-call' 'appearance' 'create-session' 'voice-block' 'archive' 'unarchive' 'pin' 'unpin') includes: op) ifTrue: [ self expire ].
+    | current result organizing |
+    organizing := #('create-group' 'rename-group' 'move-group' 'dissolve-group' 'group-session' 'order-row') includes: op.
+    (organizing or: [ #('browse' 'configure' 'new-context' 'pause' 'resume' 'cancel-call' 'appearance' 'create-session' 'voice-block' 'archive' 'unarchive' 'pin' 'unpin') includes: op ]) ifTrue: [ self expire ].
     current := online detect: [ :entry | (entry at: #instance) = instance ]
         ifNone: [ ^ self reject: 'register' ].
     ((current at: #peer) = peer and: [ (current at: #name) = agent ])
         ifFalse: [ ^ self reject: 'register' ].
     op = 'host-watch' ifTrue: [ ^ self requestHost: data viewer: current ].
     op = 'host-send' ifTrue: [ ^ self forwardHost: data producer: current ].
+    op = 'project-reply' ifTrue: [ ^ self forwardProject: data producer: current ].
+    (#('project-pick' 'project-create' 'project-list') includes: op) ifTrue: [ | packet owner |
+        (current at: #projectVersion ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'invalid-op' ].
+        owner := data at: 'owner' ifAbsent: [ ^ self reject: 'invalid-request' ].
+        packet := data copy.
+        #('agent' 'instance' 'owner') do: [ :key | packet removeKey: key ].
+        ^ self requestProject: packet owner: owner viewer: current peer: peer ].
     op = 'activity-watch' ifTrue: [ ^ self requestActivity: data viewer: current ].
     op = 'activity-send' ifTrue: [ ^ self forwardActivity: data producer: current ].
     op = 'voice-block' ifTrue: [ ^ self voiceBlock: data record: current ].
     op = 'media' ifTrue: [ ^ self media: data ].
     op = 'retry-speech' ifTrue: [ self expire. ^ self retrySpeech: data record: current ].
     op = 'browse' ifTrue: [ ^ self browse: data record: current ].
+    organizing ifTrue: [ | packet owner |
+        (current at: #sessionGroups ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'invalid-op' ].
+        owner := data at: 'owner' ifAbsent: [ ^ self reject: 'invalid-request' ].
+        owner isString ifFalse: [ ^ self reject: 'invalid-request' ].
+        packet := data copy.
+        #('agent' 'instance' 'owner') do: [ :key | packet removeKey: key ].
+        ^ self webOrganize: packet owner: owner ].
     (#('pin' 'unpin') includes: op) ifTrue: [
         (current at: #sessionPin ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'invalid-op' ].
         ^ self desktopPin: data ].
@@ -869,6 +902,10 @@ RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     op = 'take' ifTrue: [
         current at: #last put: Time millisecondClockValue.
         result := self takeFor: (current at: #nodeId).
+        (current at: #projectVersion ifAbsent: [ false ]) ifTrue: [
+            (self nextProjectFor: current) ifNotNil: [ :request |
+                result ifNil: [ result := { 'ok' -> true. 'call' -> nil } asDictionary ].
+                result at: 'projectRequest' put: request ] ].
         (self hostRequested: current) ifTrue: [
             result ifNil: [ result := { 'ok' -> true. 'call' -> nil } asDictionary ].
             result at: 'hostSample' put: true ].
@@ -989,7 +1026,10 @@ RwRelay >> register: data agent: agent from: peer [
     (current at: #node) displayName: agent.
     current at: #controls put: ((data at: 'sessionControl' ifAbsent: [ nil ]) = 1).
     current at: #sessionPin put: ((data at: 'sessionPin' ifAbsent: [ nil ]) = 1).
+    current at: #sessionGroups put: ((data at: 'sessionGroups' ifAbsent: [ nil ]) = 1).
+    current at: #projectGroups put: ((data at: 'projectGroups' ifAbsent: [ nil ]) = 1).
     current at: #hostVersion put: ((data at: 'hostVersion' ifAbsent: [ nil ]) = 1).
+    current at: #projectVersion put: ((data at: 'projectVersion' ifAbsent: [ nil ]) = 1).
     current at: #activity put: ((data at: 'activityVersion' ifAbsent: [ nil ]) = 1).
     current at: #peer put: peer; at: #last put: Time millisecondClockValue;
         at: #ready put: ((data at: 'ready' ifAbsent: [ false ]) == true).
@@ -1699,18 +1739,23 @@ RwRelay >> waitingCallsFor: session [
 
 { #category : 'session groups' }
 RwRelay >> addWebSessionGroupsTo: page writable: writable [
-    "Only the browser directory gets the outline. Leave the flat session arrays
-    intact for selection, the phone, archive, and older web clients."
-    (page at: 'groups') do: [ :group | | main outline |
+    ^ self addSessionGroupsTo: page writable: writable projects: writable
+]
+
+{ #category : 'session groups' }
+RwRelay >> addSessionGroupsTo: page writable: writable projects: includeProjects [
+    "Web and capable desktop clients share one outline. Leave the flat arrays
+    intact for selection, the phone, archive and older clients."
+    (page at: 'groups' ifAbsent: [ #() ]) do: [ :group | | main outline |
         main := (group at: 'sessions') detect: [ :row | row at: 'main' ].
-        outline := (self publishedSessionAt: (main at: 'id')) node sessionOutline copy.
+        outline := (self publishedSessionAt: (main at: 'id')) node displayOutline: includeProjects.
         writable ifFalse: [ outline removeKey: 'binding' ].
         group at: 'outline' put: outline ]
 ]
 
 { #category : 'session groups' }
 RwRelay >> webOrganize: packet owner: ownerId [
-    "Under the relay lock after the browser write check. An offline host can
+    "Under the relay lock after the browser write or registered agent check. An offline host can
     still be organized. Address it by its permanent main session, never its name."
     | owner node outline op session folder result |
     owner := self publishedSessionAt: ownerId.
@@ -1729,7 +1774,7 @@ RwRelay >> webOrganize: packet owner: ownerId [
             (session notNil and: [ session node == node ]) ifFalse: [ ^ self reject: 'missing' ].
             session isArchived ifTrue: [ ^ self reject: 'archived' ].
             folder := packet at: 'folder'.
-            (folder = '' or: [ (outline at: 'folders') anySatisfy: [ :row | (row at: 'id') = folder ] ])
+            (folder = '' or: [ node isOutlineParent: folder ])
                 ifFalse: [ ^ self reject: 'stale-group' ].
             node placeSession: session inFolder: folder ]
         ifFalse: [
@@ -1737,7 +1782,7 @@ RwRelay >> webOrganize: packet owner: ownerId [
             result isString ifTrue: [ ^ self reject: result ].
             folder := result at: 'id' ].
     ^ { 'ok' -> true. 'owner' -> ownerId. 'folder' -> folder.
-        'outline' -> node sessionOutline } asDictionary
+        'outline' -> (node displayOutline: true) } asDictionary
 ]
 
 { #category : 'session groups' }
@@ -1757,7 +1802,7 @@ RwRelay >> orderWebRow: packet on: node [
         ifFalse: [ ^ self reject: 'invalid-request' ].
     outline := node sessionOutline.
     folders := outline at: 'folders'.
-    (parent isEmpty or: [ folders anySatisfy: [ :row | (row at: 'id') = parent ] ])
+    (parent isEmpty or: [ node isOutlineParent: parent ])
         ifFalse: [ ^ self reject: 'stale-group' ].
     session := self publishedSessionAt: item.
     session
@@ -1785,8 +1830,9 @@ RwRelay >> orderWebRow: packet on: node [
         ifNotNil: [
             ((outline at: 'members') at: item ifAbsent: [ '' ]) = parent
                 ifFalse: [ node placeSession: session inFolder: parent ] ].
+    node orderChildren: order in: parent.
     ^ { 'ok' -> true. 'owner' -> node nodeId. 'item' -> item.
-        'outline' -> (node orderChildren: order in: parent) } asDictionary
+        'outline' -> (node displayOutline: true) } asDictionary
 ]
 
 { #category : 'session groups' }
@@ -1813,7 +1859,7 @@ RwRelay >> changeFolder: packet on: node [
     parent := packet at: 'parent' ifAbsent: [ current at: 'parent' ].
     parent isString ifFalse: [ ^ 'invalid-request' ].
     ancestor := parent.
-    [ ancestor isNotEmpty ] whileTrue: [
+    [ ancestor isNotEmpty and: [ (node isProjectRoot: ancestor) not ] ] whileTrue: [
         ancestor = id ifTrue: [ ^ 'group-cycle' ].
         ancestor := (byId at: ancestor ifAbsent: [ ^ 'stale-group' ]) at: 'parent' ].
     op = 'dissolve-group' ifTrue: [ | siblings |
@@ -2123,8 +2169,13 @@ RwRelay >> withExecution: page [
 RwRelay >> withExecution: page viewer: caller [
     | view session profile |
     self addCreateBindingsTo: page includeAgentVersions: true.
-    (caller at: #sessionPin ifAbsent: [ false ]) ifTrue: [
-        self addWebPinsTo: page writable: true ].
+    (caller at: #projectVersion ifAbsent: [ false ]) ifTrue: [ self addProjectsTo: page ].
+    (caller at: #sessionGroups ifAbsent: [ false ])
+        ifTrue: [ self addSessionGroupsTo: page writable: true
+            projects: ((caller at: #projectGroups ifAbsent: [ false ]) and: [
+                caller at: #projectVersion ifAbsent: [ false ] ]) ]
+        ifFalse: [ (caller at: #sessionPin ifAbsent: [ false ]) ifTrue: [
+            self addWebPinsTo: page writable: true ] ].
     view := page at: 'view' ifAbsent: [ nil ].
     view ifNil: [ ^ page ].
     self markCancellable: view.
@@ -2480,4 +2531,168 @@ RwRelay >> validHostFrame: frame [
     timestamp := [ :v | v isNil or: [ v isInteger and: [ v between: 0 and: 253402300799 ] ] ].
     ^ (percent value: (quota at: 'remaining')) and: [
         (timestamp value: (quota at: 'reset')) and: [ timestamp value: (quota at: 'updated') ] ]
+]
+
+{ #category : 'projects' }
+RwRelay >> addProjectsTo: page [
+    "For authorized desktop views only. The binding identifies a particular
+    registration even while its language model is still starting."
+    (page at: 'groups' ifAbsent: [ #() ]) do: [ :group | | owner |
+        owner := ((group at: 'sessions') detect: [ :s | s at: 'main' ]) at: 'id'.
+        group at: 'projects' put: (self publishedSessionAt: owner) node projects.
+        online at: owner ifPresent: [ :record |
+            (record at: #projectVersion ifAbsent: [ false ])
+                ifTrue: [ group at: 'projectBinding' put: (record at: #binding) ] ] ]
+]
+
+{ #category : 'projects' }
+RwRelay >> requestProject: packet owner: owner viewer: viewer peer: peer [
+    "Under the relay lock. A list request carries a project ID and single
+    components. Only the owning node knows how to interpret filesystem paths."
+    | producer op action path parts offset waits request wait node |
+    self expire.
+    owner isString ifFalse: [ ^ self reject: 'invalid-request' ].
+    producer := online at: owner ifAbsent: [ ^ self reject: 'host-offline' ].
+    (producer at: #projectVersion ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'project-legacy' ].
+    (packet at: 'binding' ifAbsent: [ nil ]) = (producer at: #binding)
+        ifFalse: [ ^ self reject: 'reconnected' ].
+    node := producer at: #node.
+    op := packet at: 'op'.
+    offset := packet at: 'offset' ifAbsent: [ 0 ].
+    (offset isInteger and: [ offset between: 0 and: 1000000 ])
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    parts := Array new.
+    op = 'project-list' ifTrue: [ | project |
+        packet keys asSet = #('op' 'binding' 'project' 'parts' 'offset') asSet
+            ifFalse: [ ^ self reject: 'invalid-request' ].
+        project := node projects detect: [ :item | (item at: 'id') = (packet at: 'project') ]
+            ifNone: [ ^ self reject: 'project-missing' ].
+        path := project at: 'path'.
+        parts := packet at: 'parts'.
+        (parts isArray and: [ parts size <= 128 and: [ parts allSatisfy: [ :name |
+            name isString and: [ (name size between: 1 and: 255) and: [
+                (#('.' '..') includes: name) not and: [ (name includes: $/) not ] ] ] ] ] ])
+            ifFalse: [ ^ self reject: 'invalid-request' ].
+        action := 'list'
+    ] ifFalse: [
+        path := packet at: 'path' ifAbsent: [ nil ].
+        (path isString and: [ path size <= 4096 ]) ifFalse: [ ^ self reject: 'invalid-request' ].
+        op = 'project-pick' ifTrue: [
+            packet keys asSet = #('op' 'binding' 'path' 'offset') asSet
+                ifFalse: [ ^ self reject: 'invalid-request' ].
+            action := 'pick'
+        ] ifFalse: [ | title icon |
+            packet keys asSet = #('op' 'binding' 'name' 'icon' 'path') asSet
+                ifFalse: [ ^ self reject: 'invalid-request' ].
+            title := packet at: 'name'.
+            icon := packet at: 'icon'.
+            (path notEmpty and: [ title isString and: [ title = title trimBoth and: [
+                icon isString and: [ icon size <= 32 and: [
+                    node mainSession acceptsAppearanceName: title icon: icon ] ] ] ] ])
+                ifFalse: [ ^ self reject: 'invalid-appearance' ].
+            action := 'check' ] ].
+    waits := producer at: #projectWaits ifAbsentPut: [ OrderedCollection new ].
+    waits size >= 8 ifTrue: [ ^ self reject: 'busy' ].
+    request := { 'key' -> UUID new asString. 'action' -> action. 'path' -> path.
+        'parts' -> parts. 'offset' -> offset } asDictionary.
+    wait := { #producer -> producer. #viewer -> viewer. #peer -> peer. #owner -> owner.
+        #packet -> packet. #request -> request. #gate -> Semaphore new. #sent -> false } asDictionary.
+    waits add: wait.
+    ^ wait
+]
+
+{ #category : 'projects' }
+RwRelay >> nextProjectFor: record [
+    "One request per take, independent of the optional conversation lease."
+    record at: #projectWaits ifPresent: [ :waits |
+        waits do: [ :wait |
+            (wait at: #sent) ifFalse: [
+                wait at: #sent put: true.
+                ^ wait at: #request ] ] ].
+    ^ nil
+]
+
+{ #category : 'projects' }
+RwRelay >> waitForProject: wait [
+    "Never wait under the relay lock. Drop replies after reconnect, timeout,
+    or loss of viewer access. Only a confirmed check can add a project."
+    | producer viewer owner packet response page |
+    (wait includesKey: #gate) ifFalse: [ ^ wait ].
+    producer := wait at: #producer.
+    viewer := wait at: #viewer.
+    owner := wait at: #owner.
+    packet := wait at: #packet.
+    [ (wait at: #gate) waitTimeoutMilliseconds: 5000 ] ensure: [
+        lock critical: [
+            producer at: #projectWaits ifPresent: [ :waits |
+                waits remove: wait ifAbsent: [ ].
+                waits ifEmpty: [ producer removeKey: #projectWaits ] ] ] ].
+    ^ lock critical: [
+        viewer ifNil: [
+            (self writableWebPeer: (wait at: #peer)) ifFalse: [ ^ self reject: 'restricted' ]
+        ] ifNotNil: [
+            ((online at: (viewer at: #nodeId) ifAbsent: [ nil ]) == viewer and: [
+                (viewer at: #peer) = (wait at: #peer) ]) ifFalse: [ ^ self reject: 'register' ] ].
+        ((online at: owner ifAbsent: [ nil ]) == producer and: [
+            (producer at: #binding) = (packet at: 'binding') ])
+            ifFalse: [ ^ self reject: 'reconnected' ].
+        wait at: #error ifPresent: [ :error | ^ self reject: error ].
+        page := wait at: #page ifAbsent: [ ^ self reject: 'project-timeout' ].
+        response := { 'ok' -> true. 'owner' -> owner. 'binding' -> (producer at: #binding) } asDictionary.
+        (packet at: 'op') = 'project-create'
+            ifTrue: [ | item |
+                item := (producer at: #node) addProject: (packet at: 'name')
+                    icon: (packet at: 'icon') path: (page at: 'path').
+                item isString ifTrue: [ ^ self reject: item ].
+                response at: 'project' put: item ]
+            ifFalse: [ response at: 'page' put: page ].
+        response ]
+]
+
+{ #category : 'projects' }
+RwRelay >> validProjectPage: page for: request [
+    | items next action |
+    ((page isKindOf: Dictionary) and: [
+        page keys asSet = #('path' 'parent' 'separator' 'items' 'next' 'skipped') asSet ])
+        ifFalse: [ ^ false ].
+    (#('path' 'parent') allSatisfy: [ :field | | path |
+        path := page at: field.
+        path isString and: [ path size <= 4096 ] ]) ifFalse: [ ^ false ].
+    (#('/' '\') includes: (page at: 'separator')) ifFalse: [ ^ false ].
+    (#(true false) includes: (page at: 'skipped')) ifFalse: [ ^ false ].
+    action := request at: 'action'.
+    items := page at: 'items'.
+    (items isArray and: [ items size <= 64 ]) ifFalse: [ ^ false ].
+    next := page at: 'next'.
+    next ifNotNil: [
+        (next isInteger and: [ items size = 64 and: [ next = ((request at: 'offset') + 64) ] ])
+            ifFalse: [ ^ false ] ].
+    action = 'check' ifTrue: [
+        ^ (page at: 'path') notEmpty and: [ items isEmpty and: [ next isNil ] ] ].
+    ^ items allSatisfy: [ :item |
+        item isArray and: [ item size = 2 and: [
+            item first isString and: [ (item first size between: 1 and: 4096) and: [
+                item second = 'dir' or: [ action = 'list' and: [ #('file' 'link') includes: item second ] ] ] ] ] ] ]
+]
+
+{ #category : 'projects' }
+RwRelay >> forwardProject: data producer: producer [
+    "Match an outstanding read on this exact connection. No broadcast or cache."
+    | waits wait key |
+    key := data at: 'key' ifAbsent: [ ^ self reject: 'invalid-request' ].
+    waits := producer at: #projectWaits ifAbsent: [ ^ self reject: 'project-missing' ].
+    wait := waits detect: [ :w | (w at: #sent) and: [ ((w at: #request) at: 'key') = key ] ]
+        ifNone: [ ^ self reject: 'project-missing' ].
+    data at: 'error' ifPresent: [ :error |
+        (#('project-denied' 'project-missing') includes: error)
+            ifFalse: [ ^ self reject: 'invalid-request' ].
+        wait at: #error put: error
+    ] ifAbsent: [ | page |
+        page := data at: 'page' ifAbsent: [ nil ].
+        (self validProjectPage: page for: (wait at: #request))
+            ifFalse: [ ^ self reject: 'invalid-request' ].
+        wait at: #page put: page ].
+    waits remove: wait.
+    (wait at: #gate) signal.
+    ^ { 'ok' -> true } asDictionary
 ]

@@ -44,19 +44,21 @@ def run(port):
     assert evaluate("Smalltalk imageDirectory parent basename") == "sandbox"
     assert evaluate("Rewire relay executionPeers: #('127.0.0.1' '127.0.0.3') webChat: 'devices'") == "true"
 
-    def register(name, peer, machine):
+    def register(name, peer, machine, groups=False):
         credentials = dict(agent=name, instance=secrets.token_hex(16))
 
         def send(op, **args):
             return request("/agent", dict(credentials, op=op, **args), peer=peer)
 
-        assert send("hello", machine=machine, version="0.27.1", protocol="object-v1",
-                    ready=True, sessionPin=True, sessionControl=1)["ok"]
+        assert send("hello", machine=machine, version="0.29.0" if groups else "0.27.1",
+                    protocol="object-v1", ready=True, sessionPin=1, sessionGroups=int(groups),
+                    executionVersion=1, sessionControl=1,
+                    models=[dict(id="gpt-6.3-astra", efforts=["low", "high"], fast=True)])["ok"]
         return send
 
     machine = secrets.token_hex(32)
     desk = register("Office", 1, machine)
-    remote = register("Studio", 3, secrets.token_hex(32))
+    remote = register("Studio", 3, secrets.token_hex(32), groups=True)
     main = desk("browse")["view"]["id"]
     sid = desk("browse", create="login")["view"]["id"]
     twin = remote("browse", create="login")["view"]["id"]
@@ -153,6 +155,46 @@ def run(port):
     assert parent not in outline()["orders"] and parent not in outline()["orders"][""]
     assert web(key=sid)["view"]["turns"][-1]["answer"] == "测试已完成"
     print("PASS move during a running turn without changing the session, lease or history", flush=True)
+    def desktop_host(owner):
+        return next(g for g in remote("browse")["groups"]
+                    if any(s["id"] == owner and s["main"] for s in g["sessions"]))
+
+    remote_main = remote("browse")["view"]["id"]
+    def change(op, owner=main, **fields):
+        return remote(op, owner=owner, binding=desktop_host(owner)["outline"]["binding"], **fields)
+
+    assert desktop_host(main)["outline"] == outline()
+    assert "pinBinding" not in desktop_host(main)["sessions"][0]
+    assert desk("create-group", owner=main, parent="", name="旧版", binding=outline()["binding"])["reason"] == "invalid-op"
+    assert change("create-group", parent="", name="禁用", extra=True)["reason"] == "invalid-request"
+    old = outline()["binding"]
+    tree = change("create-group", parent="", name="桌面测试")["folder"]
+    assert remote("rename-group", owner=main, binding=old, folder=tree, name="过期")["reason"] == "stale-group"
+    sub = edit("create-group", parent=tree, name="网页新建")["folder"]
+    assert change("order-row", item=tree, parent=sub, anchor="", edge="inside")["reason"] == "group-cycle"
+    assert change("group-session", session=twin, folder=sub)["reason"] == "missing"
+    assert change("group-session", session=main, folder=sub)["ok"]
+    assert change("order-row", item=sid, parent=sub, anchor=main, edge="before")["ok"]
+    assert outline()["orders"][sub] == [sid, main]
+    assert change("rename-group", folder=sub, name="新名称")["ok"]
+    assert change("move-group", folder=sub, parent="")["ok"]
+    for owner, folder in [(main, sub), (remote_main, change("create-group", remote_main, parent="", name="本机")["folder"])]:
+        g = desktop_host(owner)
+        dest = dict(owner=owner, name="组内新建", icon="chat", folder=folder)
+        if owner != remote_main:
+            dest["binding"] = g["createBinding"]
+            assert remote("create-session", **dict(dest, binding="old"), outlineBinding=g["outline"]["binding"])["reason"] == "reconnected"
+        assert remote("create-session", **dest, outlineBinding=old)["reason"] == "stale-group"
+        assert not any(r["name"] == dest["name"] for r in desktop_host(owner)["sessions"])
+        result = remote("create-session", **dest, outlineBinding=g["outline"]["binding"])
+        key = result["view"]["id"]
+        assert desktop_host(owner)["outline"]["members"][key] == folder
+        assert change("dissolve-group", owner, folder=folder)["ok"]
+        assert key not in desktop_host(owner)["outline"]["members"]
+    assert change("dissolve-group", folder=tree)["ok"]
+    assert desktop_host(main)["outline"] == outline()
+    assert remote("browse")["view"]["id"] == remote_main
+    print("PASS desktop and web share order, groups, atomic local/remote creation and conflict checks", flush=True)
     if "--browser" in sys.argv:
         subprocess.run(["node", str(HERE / "test-web-groups.cjs"), str(port), main, sid, created, twin],
                        check=True)

@@ -13,6 +13,10 @@ pub(super) fn pin_icon() -> &'static Icon {
     &SESSION_PIN
 }
 
+pub(super) fn folder_icon() -> &'static Icon {
+    &SESSION_FOLDER
+}
+
 enum Mode {
     Existing {
         id: String,
@@ -35,7 +39,7 @@ pub(super) struct Editor {
     loading: Option<Receiver<photo::Selection>>,
     feedback: Option<&'static str>,
 }
-fn choice(key: &str) -> (&'static str, &'static str, &'static Icon) {
+pub(super) fn choice(key: &str) -> (&'static str, &'static str, &'static Icon) {
     ICONS
         .iter()
         .find(|i| i.0 == key)
@@ -225,7 +229,7 @@ fn show(s: &mut Desktop, tx: &mut Tx, editor: Editor) {
     s.appearance = Some(editor);
 }
 
-fn valid_title(title: &str) -> bool {
+pub(super) fn valid_title(title: &str) -> bool {
     (1..=64).contains(&title.chars().count())
         && !title
             .chars()

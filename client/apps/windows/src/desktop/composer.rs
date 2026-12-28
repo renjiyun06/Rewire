@@ -13,7 +13,7 @@ use std::{
 const LIMIT: usize = 8 * 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 16;
 const LIMIT_MESSAGE: &str = "最多 16 个附件，普通文件合计不超过 8 MiB。";
-fn file_icon(name: &str) -> &'static Icon {
+pub(super) fn file_icon(name: &str) -> &'static Icon {
     match name
         .rsplit_once('.')
         .map(|(_, x)| x.to_ascii_lowercase())

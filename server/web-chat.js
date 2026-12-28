@@ -222,6 +222,11 @@ function svgIcon(id,cls){
   return svg;
 }
 function actionIcon(key,cls){return svgIcon("rw-"+key,cls)}
+function branchTitle(button,expanded,icon,title){
+  button.classList.add("tree-toggle");
+  button.setAttribute("aria-expanded",String(expanded));
+  button.append(actionIcon("chevron-right","tree-arrow"),sessionIcon(icon),label("span",title,"pick-name"));
+}
 function editable(){
   return !!(canWrite&&!isArchived()&&!posting&&view?.id===id&&view.binding&&Number.isSafeInteger(target?.entry.appearanceVersion));
 }
@@ -995,11 +1000,15 @@ function duration(seconds,roundUp=true){
   const pad=n=>String(n).padStart(2,"0");
   return (t>=3600?pad(Math.floor(t/3600))+":":"")+pad(Math.floor(t/60)%60)+":"+pad(t%60);
 }
-function sentParts(parent,parts,bind,editable=false){
-  const files={pdf:"pdf",xls:"sheet",xlsx:"sheet",csv:"sheet",ods:"sheet",tsv:"sheet",ppt:"slides",pptx:"slides",odp:"slides",
+const fileIconsByExtension={pdf:"pdf",xls:"sheet",xlsx:"sheet",csv:"sheet",ods:"sheet",tsv:"sheet",ppt:"slides",pptx:"slides",odp:"slides",
     zip:"archive",tar:"archive",rar:"archive","7z":"archive",gz:"archive",jpg:"image",jpeg:"image",png:"image",gif:"image",webp:"image",
     bmp:"image",svg:"image",heic:"image",mp3:"sound",wav:"sound",m4a:"sound",flac:"sound",aac:"sound",ogg:"sound",mp4:"movie",avi:"movie",
     mov:"movie",mkv:"movie",webm:"movie",json:"code",rs:"code",go:"code",js:"code",ts:"code",py:"code",java:"code",xml:"code",sql:"code",html:"code",css:"code"};
+function fileIconName(name){
+  const i=name.lastIndexOf("."),ext=i<0?"":name.slice(i+1).toLowerCase();
+  return Object.hasOwn(fileIconsByExtension,ext)?fileIconsByExtension[ext]:"file";
+}
+function sentParts(parent,parts,bind,editable=false){
   for(const p of parts){
     if(p.kind==="text"){parent.append(p.text);continue}
     const chip=document.createElement("span");
@@ -1012,8 +1021,7 @@ function sentParts(parent,parts,bind,editable=false){
       icon="mic";
     }else if(p.kind==="file"){
       const name=String(p.name||"附件"),chars=Array.from(name);
-      const ext=name.includes(".")?name.split(".").pop().toLowerCase():"";
-      icon=Object.hasOwn(files,ext)?files[ext]:"file";
+      icon=fileIconName(name);
       caption=chars.length>27?chars.slice(0,17).join("")+"…"+chars.slice(-8).join(""):name;
       chip.title=name;
     }else continue;
@@ -1098,6 +1106,8 @@ function headerAgent(group){
   return !handset&&unique?group.agent:agentTitle(group);
 }
 /* @SESSION_GROUPS@ */
+/* @PROJECTS@ */
+const projects=phone?null:createProjects();
 const grouping=phone?null:createSessionGroups();
 function drawPicker(){
   // Preserve the native drag source across status-only poll responses.
@@ -1105,6 +1115,7 @@ function drawPicker(){
   const stamp=JSON.stringify([groups,id,canWrite,inArchive]);
   if(stamp===signature)return;
   signature=stamp;
+  projects?.reconcile();
   grouping?.hideMenu();
   const focused=document.activeElement?.dataset;
   // A different session can start or finish while the phone sheet is open.
@@ -1150,7 +1161,7 @@ function drawPicker(){
       const menu=!!(grouping&&group.outline?.binding);
       const add=document.createElement("button");
       add.type="button";add.className="create-session";add.dataset.owner=owner;
-      add.dataset.tip="在 "+name+(menu?" 新建会话或分组":" 新建会话");
+      add.dataset.tip="在 "+name+(menu?" 新建会话、分组或项目":" 新建会话");
       add.setAttribute("aria-label",add.dataset.tip);
       add.setAttribute("aria-haspopup",menu?"menu":"dialog");add.setAttribute("aria-controls",menu?"group-menu":"appearance-dialog");
       if(menu)add.setAttribute("aria-expanded","false");
@@ -1192,11 +1203,13 @@ function drawPicker(){
     }
     if(grouping&&!inArchive&&group.outline)grouping.draw(group,entries,block,sessionRow);
     else for(const item of entries)sessionRow(item,block);
+    if(canWrite&&!inArchive&&!group.outline?.projectGroups)projects?.draw(group,block);
     frag.append(block);
   }
   picker.replaceChildren(frag);picker.scrollTop=top;
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.folder?row.dataset.folder===focused.folder:focused?.manage?row.dataset.manage===focused.manage:
+    focused?.branch?row.dataset.branch===focused.branch:
     focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
   if(focusPicker&&groups.length)focusList();
@@ -1249,7 +1262,7 @@ function closePicker(){
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
-  if(appearance.open||dialog.open||el("group-dialog").open||e.key!=="Escape")return;
+  if(appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
   if(!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
   if(!appMenu.hidden){e.preventDefault();hideAppMenu(true);return}
   if(menuEntry){e.preventDefault();hideActions(true);return}

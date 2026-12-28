@@ -125,6 +125,9 @@ for selector, asset in (("script", "web-home.js"), ("chatLayout", "web-chat.html
         outline = (root / "web-session-groups.js").read_text(encoding="utf-8").rstrip()
         assert text.count("/* @SESSION_GROUPS@ */") == 1 and "</script" not in outline.lower()
         text = text.replace("/* @SESSION_GROUPS@ */", outline)
+        projects = (root / "web-projects.js").read_text(encoding="utf-8").rstrip()
+        assert text.count("/* @PROJECTS@ */") == 1 and "</script" not in projects.lower()
+        text = text.replace("/* @PROJECTS@ */", projects)
         for name in ("media", "activity", "host", "home"):
             phone = (root/f"web-phone-{name}.js").read_text(encoding="utf-8").rstrip()
             marker = f"/* @PHONE_{name.upper()}@ */"

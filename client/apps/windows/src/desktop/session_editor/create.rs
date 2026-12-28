@@ -3,9 +3,7 @@ use super::*;
 use std::collections::HashSet;
 
 fn destination<'a>(s: &'a Desktop, target: &CreateTarget) -> Option<&'a Group> {
-    s.groups
-        .iter()
-        .find(|g| agent_id(g) == target.owner && g.create_target().as_ref() == Some(target))
+    s.groups.iter().find(|g| target.matches(g))
 }
 
 pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx, target: CreateTarget) {
@@ -27,13 +25,22 @@ pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx, target: Crea
         .map(|n| format!("会话 {n:02}"))
         .find(|name| !taken.contains(name.as_str()))
         .unwrap();
+    let mut device = if group.local {
+        format!("本机 · {}", group.agent)
+    } else {
+        format!("远程 · {}", agent_title(&s.groups, group))
+    };
+    if let Some(folder) = &target.folder
+        && let Some(tree) = &group.outline
+    {
+        for node in tree.ancestors(&folder.id).into_iter().rev() {
+            device.push_str(" / ");
+            device.push_str(&node.name);
+        }
+    }
     let editor = Editor {
         mode: Mode::New { target },
-        device: if group.local {
-            format!("本机 · {}", group.agent)
-        } else {
-            format!("远程 · {}", agent_title(&s.groups, group))
-        },
+        device,
         expanded: false,
         name: TextEdit::new(&suggestion),
         icon: "chat".into(),
@@ -48,6 +55,9 @@ pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx, target: Crea
 
 pub(super) fn intent<'a>(s: &'a Desktop, target: &'a CreateTarget, title: &str) -> Intent<'a> {
     let Some(group) = destination(s, target) else {
+        if target.folder.is_some() {
+            return Intent::Problem("分组或主机连接已变化，请关闭后重新选择。");
+        }
         return Intent::Problem("目标主机已离线或连接已变化，请关闭后重新打开。");
     };
     if matches!(

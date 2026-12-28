@@ -583,6 +583,94 @@ fn context_usage_calls_refresh_without_chat_revision_or_local_thread() -> Result
 }
 
 #[test]
+fn desktop_outline_checks_host_revision_and_grouped_creation_receipts() -> Result<()> {
+    use wire::{Change, Edge, FolderTarget, LayoutRequest};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let client = wire::local(listener.local_addr()?);
+    let group: wire::Group = serde_json::from_value(json!({
+        "agent":"LocalProbe", "local":true, "ready":true,
+        "sessions":[{"id":"host","main":true,"pending":false,"name":"开发"}],
+        "outline":{"binding":"v1","members":{},"folders":[
+            {"id":"p","parent":"","name":"项目"},{"id":"q","parent":"p","name":"资料"}]}
+    }))?;
+    let request = LayoutRequest {
+        owner: "host".into(),
+        binding: "v1".into(),
+        change: Change::OrderRow {
+            item: "host".into(),
+            parent: "p".into(),
+            anchor: "q".into(),
+            edge: Edge::After,
+        },
+    };
+    let mut target = group.create_target().unwrap();
+    target.folder = Some(FolderTarget {
+        id: "q".into(),
+        binding: "v1".into(),
+    });
+    assert!(target.matches(&group));
+    request.check(std::slice::from_ref(&group))?;
+    let mut stale = group.clone();
+    stale.outline.as_mut().unwrap().binding = "v2".into();
+    assert!(!target.matches(&stale) && request.check(&[stale]).is_err());
+    let mock = std::thread::spawn(move || -> Result<()> {
+        for step in 0..3 {
+            let (stream, r) = receive(&listener, "/agent")?;
+            assert_eq!(r["agent"], "LocalProbe");
+            assert_eq!(r["op"], "order-row");
+            assert_eq!(r["binding"], "v1");
+            assert_eq!(r["owner"], "host");
+            assert_eq!(r["item"], "host");
+            assert_eq!(r["parent"], "p");
+            assert_eq!(r["anchor"], "q");
+            assert_eq!(r["edge"], "after");
+            assert_eq!(r.as_object().unwrap().len(), 9);
+            respond(
+                stream,
+                json!({"ok":true,"owner":if step==1{"wrong"}else{"host"},
+                "item":"host","outline":{"binding":if step==2{"v1"}else{"v2"}}})
+                .to_string(),
+            )?;
+        }
+        for step in 0..3 {
+            let (stream, r) = receive(&listener, "/agent")?;
+            assert_eq!(r["op"], "create-session");
+            assert_eq!(r["folder"], "q");
+            assert_eq!(r["outlineBinding"], "v1");
+            assert!(r.get("binding").is_none());
+            assert!(r.get("message").is_none());
+            let answer = json!({"ok":true,"groups":[{"agent":"LocalProbe","local":true,"ready":true,
+                "outline":{"binding":if step==2{"v1"}else{"v2"},"members":{"two":if step==1{"other"}else{"q"}},
+                    "folders":[{"id":"q","name":"资料","parent":""}]},
+                "sessions":[{"id":"host","main":true,"pending":false,"name":"开发"},
+                    {"id":"two","key":"two","main":false,"name":"设计","icon":"chat","appearanceVersion":1,"pending":false}]}],
+                "view":{"id":"two","binding":"B/two","pending":false,"stored":true,"revision":"B/two/1","turns":[]}});
+            respond(stream, answer.to_string())?;
+        }
+        Ok(())
+    });
+    for step in 0..3 {
+        assert_eq!(client.organize(&request).is_ok(), step == 0);
+    }
+    for step in 0..3 {
+        let result = client.page(
+            wire::Target::NewSession {
+                target: &target,
+                name: "设计",
+                icon: "chat",
+            },
+            "",
+            None,
+            None,
+            #[cfg(windows)]
+            |_| {},
+        );
+        assert_eq!(result.is_ok(), step == 0);
+    }
+    mock.join().unwrap()
+}
+
+#[test]
 fn create_session_calls_require_local_owner_and_exact_appearance() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let w = wire::local(listener.local_addr()?);
@@ -621,6 +709,7 @@ fn create_session_calls_require_local_owner_and_exact_appearance() -> Result<()>
                 target: &wire::CreateTarget {
                     owner: "local-main".into(),
                     remote_binding: None,
+                    folder: None,
                 },
                 name: "会话 02",
                 icon: "compass",
@@ -646,6 +735,7 @@ fn remote_creation_uses_the_selected_registration_and_rejects_misdirected_replie
     let target = wire::CreateTarget {
         owner: "remote-main".into(),
         remote_binding: Some("selected-registration".into()),
+        folder: None,
     };
     let mock = std::thread::spawn(move || -> Result<()> {
         for step in 0..8 {

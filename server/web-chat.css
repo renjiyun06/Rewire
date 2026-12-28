@@ -422,24 +422,27 @@ html.handset{overflow:hidden;--touch:44px;--phone-height:100dvh;--phone-top:0px}
 .handset .host-link svg:last-child{width:14px;height:14px;color:var(--quiet)}
 :where(html:not(.handset)) .host-link:is(:active,:focus-visible){background:var(--over)}
 html:not(.handset) .node-label .create-session{margin-right:var(--xs)}
-html:not(.handset) .session-item{padding-left:var(--lg)}
-/* Group rows keep a full-width hit area and a usable title in a narrow rail. */
-html:not(.handset) #session-list{container-type:inline-size}
-.session-group{--step:clamp(12px,8cqi,16px)}
-.group-head{position:relative;display:flex;border-radius:var(--row)}
-.group-toggle,.group-empty,.session-group .session-item{--indent:min(calc(var(--level) * var(--step)),max(24px,100cqi - 136px))}
-.group-toggle{justify-content:flex-start;width:100%;min-width:0;gap:var(--xs);padding:0 var(--sm) 0 calc(var(--xs) + var(--indent));min-height:var(--rw-chat-nav-height);font-weight:var(--rw-weight-group);color:var(--ink);border-radius:var(--row)}
-.group-toggle .group-arrow:not(.art){width:12px;height:12px;color:var(--muted)}
-.group-toggle[aria-expanded=true] .group-arrow{transform:rotate(90deg)}
-.group-toggle .folder-icon{color:var(--muted);margin-right:2px}
+/* The disclosure arrow occupies the inset before a session or file icon. */
+html:not(.handset) #session-list{container-type:inline-size;--icon-inset:calc(var(--rw-chat-nav-indent) - var(--rw-control-icon))}
+.session-group,.project-tree{--step:clamp(12px,8cqi,16px)}
+.tree-toggle,.group-empty,.session-group .session-item,.project-children{--indent:min(calc(var(--level) * var(--step)),max(24px,100cqi - 136px))}
+html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inset) + var(--indent,0px))}
+.group-head,.project-row{position:relative;display:flex;align-items:center;border-radius:var(--row)}
+.tree-toggle{justify-content:flex-start;width:100%;min-width:0;gap:var(--xs);padding:0 var(--sm) 0 var(--indent);min-height:var(--rw-chat-nav-height);font-weight:var(--rw-weight-group);color:var(--ink);border-radius:var(--row)}
+.tree-toggle .tree-arrow{width:calc(var(--icon-inset) - var(--xs));height:calc(var(--icon-inset) - var(--xs));color:var(--muted)}
+.tree-toggle[aria-expanded=true] .tree-arrow{transform:rotate(90deg)}
+.tree-toggle .session-symbol{color:var(--muted);margin-right:calc(var(--sm) - var(--xs))}
 .group-total{font-size:var(--note);color:var(--quiet);margin-left:auto;min-width:16px;text-align:center;font-variant-numeric:tabular-nums;font-weight:var(--rw-weight-ui)}
 .group-head.has-current{background:var(--selected)}
 .group-more{position:absolute;right:var(--xs);top:50%;transform:translateY(-50%);width:var(--rw-control-small);height:var(--rw-control-small);color:var(--muted);opacity:0;pointer-events:none;border-radius:var(--row)}
 .group-head:has(.group-more):is(:hover,:focus-within,:has(.group-more[aria-expanded=true])) .group-total{visibility:hidden}
 .group-head:is(:hover,:focus-within) .group-more,.group-more[aria-expanded=true]{opacity:1;pointer-events:auto}
+.project-head .project-add{opacity:1;pointer-events:auto}
+.project-head .project-add::before{display:none}
+.project-add svg{width:var(--rw-control-icon);height:var(--rw-control-icon)}
+.project-head:has(.project-add) .group-total{visibility:hidden}
 .group-head:has(.group-more):hover,.group-head:has(.group-more[aria-expanded=true]){background:var(--over)}
 .group-empty{font-size:var(--note);color:var(--quiet);padding:var(--xs) 0 var(--sm) calc(var(--lg) + var(--indent))}
-html:not(.handset) .session-group .session-item{padding-left:calc(var(--lg) + var(--indent))}
 #session-list button[draggable=true]{cursor:grab;user-select:none}
 #session-list button[draggable=true]:active{cursor:grabbing}
 #session-list .drag-source{opacity:.45}
@@ -868,3 +871,42 @@ html:not(.handset) .recording #recorder #finish-voice{color:var(--rw-color-error
   #home-verse{font-size:19px}
   #home-directory{border-radius:22px 0 0 22px;border:0;border-left:var(--rule);box-shadow:-6px 0 26px #00000008}
 }
+
+/* Read-only project directory picker and metadata tree. */
+#project-dialog{width:min(440px,calc(100% - var(--xxl)));padding:var(--xl);font-size:var(--ui)}
+#project-form{min-width:0;display:flex;flex-direction:column;gap:var(--sm)}
+#project-form h2{font-size:var(--rw-type-body);font-weight:var(--rw-weight-group)}
+#project-host{color:var(--muted);font-size:var(--ui);margin-top:var(--xs);overflow-wrap:anywhere}
+#project-form>label,#project-icons legend{margin-top:var(--sm);font-size:var(--note);color:var(--muted)}
+#project-form input:not([type=radio]){min-width:0;padding:var(--sm) var(--md);font-size:var(--ui);border:1px solid var(--edge);border-radius:var(--field);color:var(--ink)}
+#project-icons{display:flex;align-items:center;flex-wrap:wrap;gap:var(--xs);border:0;padding:0;margin:var(--sm) 0 0;min-width:0}
+#project-icons legend{padding:0;margin-bottom:var(--sm)}
+#project-icons label{position:relative;display:grid;place-items:center;flex:1;min-width:28px;height:var(--rw-control-normal);border-radius:var(--row);color:var(--muted);cursor:pointer}
+#project-icons input{position:absolute;width:1px;height:1px;opacity:0}
+#project-icons label:hover{background:var(--over)}
+#project-icons label:has(:checked){background:var(--selected);color:var(--ink);box-shadow:inset 0 0 0 1px var(--edge)}
+#project-icons label:has(:focus-visible){outline:2px solid var(--rw-color-focus)}
+.project-path-bar,#project-form footer{display:flex;align-items:center;gap:var(--sm)}
+#project-path{flex:1}
+.project-path-bar button,#project-form footer button{height:var(--rw-control-normal);border:var(--rule);padding-inline:var(--md)}
+#project-up{width:var(--rw-control-normal);padding-inline:0}
+#project-choices{height:clamp(85px,25dvh,184px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border:var(--rule);border-radius:var(--field);padding:var(--xs)}
+#project-choices button{width:100%;height:var(--rw-control-normal);justify-content:flex-start;min-width:0;padding-inline:var(--sm);border-radius:var(--row)}
+#project-choices button svg:last-child{margin-left:auto;width:12px}
+#project-choices svg{color:var(--muted)}
+#project-dialog .session-symbol,.project-tree .session-symbol{width:var(--rw-control-icon);height:var(--rw-control-icon);flex:none}
+#project-choices p,#project-message{color:var(--muted);font-size:var(--note);line-height:var(--rw-leading-ui);overflow-wrap:anywhere}
+#project-choices p{padding:var(--md)}
+#project-form footer{justify-content:flex-end;margin-top:var(--sm)}
+#project-form footer button{padding-inline:var(--lg)}
+#project-save:enabled{background:var(--ink);color:var(--paper)}
+.project-tree{font-size:var(--ui);color:var(--muted)}
+.project-leaf{display:flex;align-items:center;gap:var(--sm);padding-right:var(--sm);min-height:var(--rw-chat-nav-height);line-height:var(--rw-leading-ui)}
+.project-row small{margin-left:auto;color:var(--quiet);font-size:var(--note)}
+.project-row:has(.project-refresh)>button:first-child{padding-right:var(--rw-control-normal)}
+.project-refresh{position:absolute;right:var(--xs);width:var(--rw-control-small);height:var(--rw-control-small);opacity:0;color:var(--muted)}
+.project-refresh svg{width:14px;height:14px}
+.project-row:is(:hover,:focus-within) .project-refresh{opacity:1}
+.project-info,.project-more{margin-left:calc(var(--lg) + var(--indent));font-size:var(--note);line-height:var(--rw-leading-ui);color:var(--quiet);padding:var(--xs);overflow-wrap:anywhere}
+.project-more{color:var(--ink)}
+@media(hover:none){.project-refresh{opacity:1}}

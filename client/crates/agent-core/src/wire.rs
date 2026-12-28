@@ -9,6 +9,10 @@ use std::sync::{
 };
 use std::time::Duration;
 
+mod outline;
+pub mod projects;
+pub use outline::{Change, Edge, Folder, FolderTarget, LayoutRequest, Outline};
+
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
 // A negative application reply (especially Revoked), invalid JSON, or an
@@ -125,6 +129,12 @@ pub struct Session {
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Group {
     pub agent: String,
+    #[serde(default)]
+    pub projects: Vec<projects::Project>,
+    #[serde(default, rename = "projectBinding")]
+    pub project_binding: Option<String>,
+    #[serde(default)]
+    pub outline: Option<Outline>,
     #[serde(default, rename = "agentVersion")]
     pub agent_version: Option<String>,
     pub local: bool,
@@ -206,6 +216,7 @@ impl ArchiveRequest {
 pub struct CreateTarget {
     pub owner: String,
     pub remote_binding: Option<String>,
+    pub folder: Option<FolderTarget>,
 }
 impl Group {
     pub fn directory(&self) -> impl Iterator<Item = &Session> {
@@ -227,6 +238,7 @@ impl Group {
         Some(CreateTarget {
             owner: main.id.clone(),
             remote_binding,
+            folder: None,
         })
     }
 }
@@ -689,6 +701,13 @@ impl Wire {
                     "no-context" => "当前会话已经是新上下文",
                     "storage" if op == "new-context" => "无法保存上下文分隔，请检查服务端存储",
                     "host-offline" => "主机离线",
+                    "project-legacy" => "请将目标代理升级至 v0.30.0 或更高版本",
+                    "project-denied" => "目录不在允许范围内，或代理没有读取权限",
+                    "project-missing" => "目录不存在，或已移到其他位置",
+                    "project-exists" => "这台主机已有同名项目，请换个名称",
+                    "project-timeout" => "目录请求超时，请重试",
+                    "project-full" => "这台主机的项目数已达上限",
+                    "busy" if op.starts_with("project-") => "主机繁忙，请稍后重试",
                     "stale-host" => "主机未及时响应，正在重试",
                     "host-legacy" => "这台主机的代理暂不支持状态查看，需 0.23.0 或更高版本",
                     "invalid-op" if op == "host-watch" => "服务端尚未启用主机状态",
@@ -701,6 +720,10 @@ impl Wire {
                     "main-session" if matches!(op, "pin" | "unpin") => "服务端尚未启用主会话置顶",
                     "main-session" => "主会话不能归档",
                     "stale-pin" => "置顶状态已变化，请重新选择",
+                    "stale-group" => "分组或顺序已变化，请重新选择",
+                    "invalid-group-name" => "分组名请使用 1–64 个字符的单行文字",
+                    "group-cycle" => "无法移入自身或子分组",
+                    "group-exists" => "同一层已有同名分组，请换个名称",
                     "invalid-op" if matches!(op, "pin" | "unpin") => "服务端尚未启用会话置顶",
                     "stale-archive" => "会话已变化，请重新选择",
                     "invalid-op" if matches!(op, "archive" | "unarchive") =>
@@ -744,7 +767,9 @@ impl Wire {
             "hello",
             json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,
                 "executionVersion":1,"executorVersion":1,"sessionControl":1,
-                "sessionPin":u8::from(cfg!(feature = "desktop")),"activityVersion":1,"hostVersion":1,
+                "sessionPin":u8::from(cfg!(feature = "desktop")),
+                "sessionGroups":u8::from(cfg!(feature = "desktop")),"activityVersion":1,"hostVersion":1,
+                "projectVersion":1,"projectGroups":u8::from(cfg!(feature = "desktop")),
                 "models":codex,"piModels":pi}),
         )?;
         if response["protocol"] != PROTOCOL || response["executionVersion"] != 1 {
@@ -760,10 +785,17 @@ impl Wire {
         let _ = self.op("leave", json!({}));
     }
     pub fn take(&self) -> Result<Option<Lease>> {
-        self.take_with_host(|| {})
+        self.take_with_host(|| {}, |_| {})
     }
-    pub(crate) fn take_with_host(&self, report: impl FnOnce()) -> Result<Option<Lease>> {
+    pub(crate) fn take_with_host(
+        &self,
+        report: impl FnOnce(),
+        project: impl FnOnce(Value),
+    ) -> Result<Option<Lease>> {
         let r = self.op("take", json!({}))?;
+        if let Some(request) = r.get("projectRequest") {
+            project(request.clone());
+        }
         if r["hostSample"] == true {
             report();
         }
@@ -1021,6 +1053,14 @@ impl Wire {
                     ensure!(!binding.is_empty(), "请重新选择目标主机");
                     data["binding"] = json!(binding);
                 }
+                if let Some(folder) = &target.folder {
+                    ensure!(
+                        !folder.id.is_empty() && !folder.binding.is_empty(),
+                        "请重新选择分组"
+                    );
+                    data["folder"] = json!(folder.id);
+                    data["outlineBinding"] = json!(folder.binding);
+                }
             }
             Target::Session(id) => data["id"] = json!(id),
         }
@@ -1060,7 +1100,7 @@ impl Wire {
                         }
                 }
                 Target::NewSession { target, name, icon } => {
-                    group.create_target().as_ref() == Some(target)
+                    target.confirmed(group, &session.id)
                         && (group.local || view.local_thread_id.is_none())
                         && !session.main
                         && session.id != target.owner

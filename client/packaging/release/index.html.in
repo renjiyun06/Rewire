@@ -53,10 +53,15 @@ footer{display:flex;align-items:center;justify-content:space-between;gap:12px;fl
 <div class="get"><a download="@DEB@" href="@DEB@">@ICON@下载 DEB</a><span class="meta">@DEB_SIZE@</span></div>
 <p class="meta"><a href="Ubuntu.txt">Ubuntu 使用说明</a> SHA-256</p><code>@DEB_SHA@</code></article>
 </div>
+<section><h2>项目里的会话、分组和文件</h2><p>在桌面网页或 Windows 窗口点目标主机旁的「＋ → 新建项目」，选择已有目录。点项目旁的「＋」新建会话或分组。将同一主机的会话或整组拖到项目名上即可移入，拖到主机名上即可移出。整理会话保留草稿、历史和工作目录。</p>
+<p>展开「项目文件」可逐层浏览只读目录，目标代理需 v0.30.0 或更高版本。Windows 目标代理从 v0.30.1 起默认列出可见盘符，在盘根目录点向上箭头可换盘。Ubuntu 默认从用户主目录开始。</p>
+<p class="meta"><a href="host-project-picker.png">选择目录</a> <a href="host-projects.png">展开文件树</a></p></section>
+<section><h2>会话分组和排序</h2><p>在 Windows 代理的主机旁点「＋ → 新建分组」。拖动会话或整个分组即可调整顺序，拖到分组中央即可移入。分组和顺序与桌面网页同步。</p>
+<p class="meta"><a href="host-groups.png">嵌套分组</a> <a href="host-group-menu.png">分组操作</a></p></section>
 <section><h2>执行器与模型</h2><p>默认使用 Codex。目标电脑配置好 Pi 和 OpenRouter 后，在空闲会话中选择「会话 → 执行器与模型」，再选 Pi 和模型。每次切换执行器会开启新上下文，聊天记录保留。</p></section>
 <section><h2>取消本次</h2><p>在活动条右端或「调用队列」里，单击「取消本次」即可停止当前调用。会话会继续处理下一条，已暂停的会话保持暂停。已经完成的操作不会撤销。</p>
 <p class="meta"><a href="header-cancel-running.png">活动条</a> <a href="header-cancel-paused.png">暂停后的队列</a> <a href="header-cancel-done.png">原消息的取消标记</a></p></section>
-<section><h2>主机状态</h2><p>点左侧主机名，查看这台电脑的代理版本、资源趋势和 Codex 周额度。点同一行的「＋」可在这台电脑上新建会话。点「返回会话」回到原会话，也可直接点左侧会话。以下预览使用示例数据。</p></section>
+<section><h2>主机状态</h2><p>点左侧主机名，查看这台电脑的代理版本、资源趋势和 Codex 周额度。点同一行的「＋」可新建会话、分组或项目。点「返回会话」回到原会话，也可直接点左侧会话。以下预览使用示例数据。</p></section>
 <section><h2>桌面预览</h2><p class="meta"><a href="host-linux.png">Linux 主机</a> <a href="host-windows.png">Windows 主机</a> <a href="host-hover-name.png">悬停主机名</a> <a href="host-hover-add.png">悬停加号</a> <a href="header-normal.png">常规窗口</a> <a href="header-pausing.png">等待确认</a> <a href="header-paused.png">已暂停</a> <a href="header-hover.png">悬停提示</a> <a href="header-narrow.png">窄窗口</a> <a href="header-queue.png">侧栏收起</a></p></section>
 <section><h2>桌面登录</h2><p>需启用新版 Web 账号。拥有者登录后可查看会话，普通用户只看到自己的账号。收回托盘保留登录。退出登录会锁定窗口并停止新的回复通知，后台任务继续执行。</p></section>
 <section><h2>更新 Windows</h2><p>等本机任务完成并保存草稿后，双击新版 EXE。旧版会退出，新版从所在位置运行，请保留该文件。</p></section>
