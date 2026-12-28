@@ -953,6 +953,7 @@ pub(super) fn incoming(s: &Desktop, i: usize, t: &Turn) -> El {
         );
     if !s.archived() && !s.turns[i..].iter().any(|turn| turn.context_after) {
         let turn = t.id.clone();
+        let request = t.request.clone();
         status = status.child(button(
             "speech-retry",
             "重试语音转录",
@@ -961,8 +962,13 @@ pub(super) fn incoming(s: &Desktop, i: usize, t: &Turn) -> El {
                 if let (Some(client), Some(binding)) = (s.ctl.media_client(), s.binding.clone()) {
                     let session = s.selected.clone();
                     let turn = turn.clone();
+                    let request = request.clone();
+                    let ctl = s.ctl.clone();
                     run(s, tx, Purpose::History, move || {
                         client.retry_speech(&session, &binding, &turn)?;
+                        if let Some(key) = request {
+                            ctl.replies.track(&session, &key, Some(turn));
+                        }
                         Ok(Response::Retried)
                     });
                 } else {

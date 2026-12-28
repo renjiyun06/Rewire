@@ -75,11 +75,14 @@ pub enum Action {
         settings: Settings,
     },
     Refresh,
+    Unlock,
 }
 pub(crate) type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 pub struct Control {
     worker: Worker,
+    pub(crate) replies: crate::replies::Replies,
     visible: AtomicBool,
+    panel_owner: AtomicBool,
 
     connection: Mutex<Option<Wire>>,
     watching: Mutex<Option<Watch>>,
@@ -96,7 +99,9 @@ impl Control {
         (
             Arc::new(Self {
                 worker: Worker::new(cfg),
+                replies: Default::default(),
                 visible: visible.into(),
+                panel_owner: false.into(),
 
                 connection: Mutex::new(None),
                 watching: Default::default(),
@@ -116,6 +121,24 @@ impl Control {
     }
     pub fn request(&self, action: Action) {
         let _ = self.actions.send(action);
+    }
+    // Only the local panel is gated. Worker::run, lease polling and model startup
+    // must be available with no interactive user, including --tray launches.
+    pub fn authorized(&self) -> bool {
+        self.panel_owner.load(Ordering::Acquire)
+    }
+    fn viewing(&self) -> bool {
+        self.authorized() && self.visible.load(Ordering::Acquire)
+    }
+    pub fn panel_access(&self, owner: bool) {
+        self.panel_owner.store(owner, Ordering::Release);
+        if owner {
+            self.request(Action::Unlock);
+        } else {
+            self.watch(None);
+            self.host(None);
+            self.replies.forget();
+        }
     }
     pub fn visible(&self, value: bool) {
         {
@@ -138,6 +161,7 @@ impl Control {
         if !self.worker.request_stop() {
             return;
         }
+        self.replies.stop();
         self.watch(None);
         self.host(None);
         // A blocked HTTP request or a full stdin pipe must not prevent exit.
@@ -150,6 +174,9 @@ impl Control {
     }
     #[cfg(feature = "desktop")]
     pub(crate) fn media_client(&self) -> Option<Wire> {
+        if !self.authorized() {
+            return None;
+        }
         self.connection.lock().unwrap().clone()
     }
     fn connection(&self, wire: Option<Wire>) {
@@ -170,10 +197,7 @@ impl Control {
             if self.closing() {
                 return;
             }
-            let Some(target) = wanted
-                .clone()
-                .filter(|_| self.visible.load(Ordering::Acquire))
-            else {
+            let Some(target) = wanted.clone().filter(|_| self.viewing()) else {
                 wanted = self.host_changed.wait(wanted).unwrap();
                 continue;
             };
@@ -196,7 +220,7 @@ impl Control {
                 .as_ref()
                 .map(|w| w.instance.clone());
             if matches(&wanted)
-                && self.visible.load(Ordering::Acquire)
+                && self.viewing()
                 && current.as_deref() == wire.as_ref().map(|w| w.instance.as_str())
             {
                 drop(wanted);
@@ -221,7 +245,7 @@ impl Control {
         while !self.closing() {
             let target = {
                 let mut wanted = self.watching.lock().unwrap();
-                while wanted.is_none() || !self.visible.load(Ordering::Acquire) {
+                while wanted.is_none() || !self.viewing() {
                     if self.closing() {
                         return;
                     }
@@ -244,7 +268,7 @@ impl Control {
                 snapshot = None;
             }
             if self.watching.lock().unwrap().as_ref() != Some(&target)
-                || !self.visible.load(Ordering::Acquire)
+                || !self.viewing()
                 || !self
                     .connection
                     .lock()
@@ -262,6 +286,23 @@ impl Control {
         }
     }
     pub fn start(self: &Arc<Self>, machine: String, rx: mpsc::Receiver<Action>, notify: Notify) {
+        let desk = self.clone();
+        if thread::Builder::new()
+            .name("session-replies".into())
+            .spawn(move || {
+                desk.replies.run(
+                    || desk.media_client(),
+                    |reply| {
+                        if desk.authorized() {
+                            crate::replies::show(reply);
+                        }
+                    },
+                )
+            })
+            .is_err()
+        {
+            self.replies.stop();
+        }
         #[cfg(feature = "desktop")]
         self.transcript.start(notify.clone());
         let (reader, events) = (self.clone(), notify.clone());
@@ -313,7 +354,7 @@ impl Control {
         let mut binding = String::new();
         let mut last_error = String::new();
         while !self.closing() {
-            let action = if self.visible.load(Ordering::Acquire) {
+            let action = if self.viewing() {
                 match rx.recv_timeout(Duration::from_secs(2)) {
                     Ok(a) => a,
                     Err(mpsc::RecvTimeoutError::Timeout) => Action::Refresh,
@@ -327,6 +368,11 @@ impl Control {
             };
             if self.closing() {
                 return;
+            }
+            if !self.authorized() {
+                // Drop a stale panel request after locking. The worker uses a separate channel.
+                revision.clear();
+                continue;
             }
             let mut appearance = None;
             let mut change = None;
@@ -457,7 +503,15 @@ impl Control {
                     }
                     (None, Some(msg), true)
                 }
-                Action::Refresh if !self.visible.load(Ordering::Acquire) => continue,
+                Action::Unlock => {
+                    revision.clear();
+                    last_error.clear();
+                    if !self.viewing() {
+                        continue;
+                    }
+                    (None, None, false)
+                }
+                Action::Refresh if !self.viewing() => continue,
                 Action::Refresh => (None, None, false),
             };
             let Some(wire) = self.connection.lock().unwrap().clone() else {
@@ -534,6 +588,11 @@ impl Control {
                     ),
                 }
             };
+            // A send may have succeeded even if its HTTP response or the
+            // registration was lost. Only the matching history row can alert.
+            if let Some(msg) = &message {
+                self.replies.track(&selected, &msg.request, None);
+            }
             if !self
                 .connection
                 .lock()
@@ -552,6 +611,7 @@ impl Control {
             }
             match result {
                 Ok(mut page) => {
+                    self.replies.observe(&page);
                     // Only browse requests the local binding. Other operations
                     // can reuse it only for the very same session and context.
                     if let Some(view) = &mut page.view

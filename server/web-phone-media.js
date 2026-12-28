@@ -393,7 +393,7 @@ function createMedia(){
       const headers={"X-Rewire":"node-sessions","X-Rewire-View":"chat-controls-v1",
         "X-Rewire-Session":key,"Content-Type":"application/json"};
       if(op==="web-block")headers["X-Rewire-Upload"]="block-v1";
-      const res=await fetch("/node/sessions",{method:"POST",headers,cache:"no-store",credentials:"omit",
+      const res=await sessionFetch({method:"POST",headers,cache:"no-store",
         body:JSON.stringify({...payload,binding,op}),signal:controller.signal});
       const data=await res.json();
       if(!res.ok||data.ok!==true)throw Error(problems[data.reason]||"附件处理失败，请稍后重试。");

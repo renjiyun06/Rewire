@@ -154,11 +154,7 @@ pub struct PinRequest {
 
 impl Session {
     pub fn pin_request(&self) -> Option<PinRequest> {
-        if self.main
-            || self.archived_at.is_some()
-            || self.pin_binding.is_empty()
-            || self.id.is_empty()
-        {
+        if self.archived_at.is_some() || self.pin_binding.is_empty() || self.id.is_empty() {
             return None;
         }
         Some(PinRequest {
@@ -702,7 +698,7 @@ impl Wire {
                         "请升级 Rewire 服务端至 v0.9.7 或更高版本",
                     "busy" => "会话还有调用未结束",
                     "archived" => "会话已归档，移回列表后可以继续",
-                    "main-session" if matches!(op, "pin" | "unpin") => "主会话不能置顶",
+                    "main-session" if matches!(op, "pin" | "unpin") => "服务端尚未启用主会话置顶",
                     "main-session" => "主会话不能归档",
                     "stale-pin" => "置顶状态已变化，请重新选择",
                     "invalid-op" if matches!(op, "pin" | "unpin") => "服务端尚未启用会话置顶",

@@ -5,15 +5,21 @@ use crate::wire::{ArchiveRequest, PinRequest, Session};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct RowMenu {
-    pub archive: ArchiveRequest,
+    pub id: String,
+    pub archive: Option<ArchiveRequest>,
     pub pin: Option<PinRequest>,
 }
 
 impl RowMenu {
     pub(super) fn for_session(row: &Session) -> Option<Self> {
-        Some(Self {
-            archive: row.archive_request()?,
-            pin: row.pin_request(),
+        // A main session can be pinned but never archived. Older servers
+        // may offer only archive actions, or no actions on a given row.
+        let pin = row.pin_request();
+        let archive = row.archive_request();
+        (pin.is_some() || archive.is_some()).then(|| Self {
+            id: row.id.clone(),
+            archive,
+            pin,
         })
     }
 }
@@ -282,7 +288,7 @@ pub(super) fn session_row(s: &Desktop, session: &Session, item: El, chosen: bool
             }
         });
     // Keep the button in the tab order and at its normal hit position, but
-    // take it out of the row layout while hidden so status aligns with main.
+    // take it out of the row layout while hidden so all statuses align.
     let item = if visible {
         for _ in 0..3 {
             more = more.child(el().size(3., 3.).radius(1.5).fill(c(SUB)));
@@ -319,8 +325,7 @@ pub(super) fn session_row(s: &Desktop, session: &Session, item: El, chosen: bool
 }
 
 pub(super) fn menu(s: &Desktop, menu: &RowMenu) -> El {
-    let request = &menu.archive;
-    let anchor = key(&request.id);
+    let anchor = key(&menu.id);
     let mut popover = col()
         .key("archive-menu")
         .role("menu")
@@ -349,6 +354,9 @@ pub(super) fn menu(s: &Desktop, menu: &RowMenu) -> El {
             move |s, _| s.pin_session(pin.clone()),
         ));
     }
+    let Some(request) = &menu.archive else {
+        return popover;
+    };
     let error = request.check(&s.groups).err();
     let enabled = error.is_none() && !s.working;
     let request = request.clone();

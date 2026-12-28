@@ -259,6 +259,8 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
     ^ lock critical: [ | configure creating writable targetId page view session profile issue |
         writable := self writableWebPeer: peer.
         (packet notNil and: [ writable not ]) ifTrue: [ ^ self reject: 'restricted' ].
+        (#('create-group' 'rename-group' 'move-group' 'dissolve-group' 'group-session' 'order-row') includes: op)
+            ifTrue: [ ^ self webOrganize: packet owner: selectedId ].
         (#('pin' 'unpin') includes: op) ifTrue: [
             ^ self webPin: packet session: selectedId ].
         (#('archive' 'unarchive') includes: op) ifTrue: [
@@ -287,6 +289,7 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
             sending: ((configure or: [ creating ]) ifFalse: [ packet ]).
         (page includesKey: 'reason') ifTrue: [ ^ page ].
         self addWebPinsTo: page writable: writable.
+        self addWebSessionGroupsTo: page writable: writable.
         writable ifTrue: [ self addCreateBindingsTo: page ].
         view := page at: 'view'.
         view ifNil: [ ^ configure ifTrue: [ self reject: 'missing' ] ifFalse: [ page ] ].
@@ -359,14 +362,25 @@ RwRelay >> createSessionFrom: data on: node [
 { #category : 'web sessions' }
 RwRelay >> createWebSession: packet owner: ownerId [
     "Address the computer by its public main session ID, independently of the open conversation."
-    | record |
-    packet keys asSet = #('op' 'binding' 'name' 'icon') asSet
+    | record node folder session outline |
+    (#(#('op' 'binding' 'name' 'icon') #('op' 'binding' 'name' 'icon' 'folder' 'outlineBinding'))
+        anySatisfy: [ :keys | packet keys asSet = keys asSet ])
         ifFalse: [ ^ 'invalid-request' ].
     self expire.
     record := online at: ownerId ifAbsent: [ ^ 'missing' ].
     (record at: #binding) = (packet at: 'binding') ifFalse: [ ^ 'reconnected' ].
     (record at: #ready) ifFalse: [ ^ 'not-ready' ].
-    ^ self createSessionFrom: packet on: (record at: #node)
+    node := record at: #node.
+    (packet includesKey: 'folder') ifFalse: [ ^ self createSessionFrom: packet on: node ].
+    "Check the destination before creating anything, under the same relay lock."
+    folder := packet at: 'folder'.
+    outline := node sessionOutline.
+    ((outline at: 'binding') = (packet at: 'outlineBinding') and: [
+        (outline at: 'folders') anySatisfy: [ :row | (row at: 'id') = folder ] ])
+        ifFalse: [ ^ 'stale-group' ].
+    session := self createSessionFrom: packet on: node.
+    session isString ifFalse: [ node placeSession: session inFolder: folder ].
+    ^ session
 ]
 
 { #category : 'routing' }
@@ -1683,15 +1697,166 @@ RwRelay >> waitingCallsFor: session [
     ^ (self sessionStatusFor: session) at: #waitingCalls
 ]
 
+{ #category : 'session groups' }
+RwRelay >> addWebSessionGroupsTo: page writable: writable [
+    "Only the browser directory gets the outline. Leave the flat session arrays
+    intact for selection, the phone, archive, and older web clients."
+    (page at: 'groups') do: [ :group | | main outline |
+        main := (group at: 'sessions') detect: [ :row | row at: 'main' ].
+        outline := (self publishedSessionAt: (main at: 'id')) node sessionOutline copy.
+        writable ifFalse: [ outline removeKey: 'binding' ].
+        group at: 'outline' put: outline ]
+]
+
+{ #category : 'session groups' }
+RwRelay >> webOrganize: packet owner: ownerId [
+    "Under the relay lock after the browser write check. An offline host can
+    still be organized. Address it by its permanent main session, never its name."
+    | owner node outline op session folder result |
+    owner := self publishedSessionAt: ownerId.
+    (owner notNil and: [ owner key = 'main' ]) ifFalse: [ ^ self reject: 'missing' ].
+    node := owner node.
+    outline := node sessionOutline.
+    (packet at: 'binding' ifAbsent: [ nil ]) = (outline at: 'binding')
+        ifFalse: [ ^ self reject: 'stale-group' ].
+    op := packet at: 'op'.
+    op = 'order-row' ifTrue: [ ^ self orderWebRow: packet on: node ].
+    op = 'group-session'
+        ifTrue: [
+            packet keys asSet = #('op' 'binding' 'session' 'folder') asSet
+                ifFalse: [ ^ self reject: 'invalid-request' ].
+            session := self publishedSessionAt: (packet at: 'session').
+            (session notNil and: [ session node == node ]) ifFalse: [ ^ self reject: 'missing' ].
+            session isArchived ifTrue: [ ^ self reject: 'archived' ].
+            folder := packet at: 'folder'.
+            (folder = '' or: [ (outline at: 'folders') anySatisfy: [ :row | (row at: 'id') = folder ] ])
+                ifFalse: [ ^ self reject: 'stale-group' ].
+            node placeSession: session inFolder: folder ]
+        ifFalse: [
+            result := self changeFolder: packet on: node.
+            result isString ifTrue: [ ^ self reject: result ].
+            folder := result at: 'id' ].
+    ^ { 'ok' -> true. 'owner' -> ownerId. 'folder' -> folder.
+        'outline' -> node sessionOutline } asDictionary
+]
+
+{ #category : 'session groups' }
+RwRelay >> orderWebRow: packet on: node [
+    "Only accept a single relative move. Resolve both identities here instead
+    of trusting row numbers from a potentially stale, filtered browser list."
+    | item parent anchor edge outline folders session order result |
+    packet keys asSet = #('op' 'binding' 'item' 'parent' 'anchor' 'edge') asSet
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    item := packet at: 'item'.
+    parent := packet at: 'parent'.
+    anchor := packet at: 'anchor'.
+    edge := packet at: 'edge'.
+    (({ item. parent. anchor } allSatisfy: #isString) and: [
+        item isNotEmpty and: [ item ~= anchor and: [
+            anchor isEmpty ifTrue: [ edge = 'inside' ] ifFalse: [ #('before' 'after') includes: edge ] ] ] ])
+        ifFalse: [ ^ self reject: 'invalid-request' ].
+    outline := node sessionOutline.
+    folders := outline at: 'folders'.
+    (parent isEmpty or: [ folders anySatisfy: [ :row | (row at: 'id') = parent ] ])
+        ifFalse: [ ^ self reject: 'stale-group' ].
+    session := self publishedSessionAt: item.
+    session
+        ifNil: [ (folders anySatisfy: [ :row | (row at: 'id') = item ])
+            ifFalse: [ ^ self reject: 'missing' ] ]
+        ifNotNil: [
+            session node == node ifFalse: [ ^ self reject: 'missing' ].
+            session isArchived ifTrue: [ ^ self reject: 'archived' ] ].
+    order := node outlineChildrenIn: parent.
+    order remove: item ifAbsent: [].
+    anchor isEmpty
+        ifTrue: [ order add: item ]
+        ifFalse: [
+            (order includes: anchor) ifFalse: [ ^ self reject: 'stale-group' ].
+            (self publishedSessionAt: anchor) ifNotNil: [ :relative |
+                relative isArchived ifTrue: [ ^ self reject: 'stale-group' ] ].
+            edge = 'before'
+                ifTrue: [ order add: item before: anchor ]
+                ifFalse: [ order add: item after: anchor ] ].
+    session
+        ifNil: [
+            result := self changeFolder: { 'op' -> 'move-group'. 'binding' -> (packet at: 'binding').
+                'folder' -> item. 'parent' -> parent } asDictionary on: node.
+            result isString ifTrue: [ ^ self reject: result ] ]
+        ifNotNil: [
+            ((outline at: 'members') at: item ifAbsent: [ '' ]) = parent
+                ifFalse: [ node placeSession: session inFolder: parent ] ].
+    ^ { 'ok' -> true. 'owner' -> node nodeId. 'item' -> item.
+        'outline' -> (node orderChildren: order in: parent) } asDictionary
+]
+
+{ #category : 'session groups' }
+RwRelay >> changeFolder: packet on: node [
+    "Validate a proposed edit before replacing the immutable per-host snapshot.
+    An empty parent ID denotes the host. Return the affected folder or an error."
+    | outline folders members op keys byId current parent name id ancestor replacement next |
+    op := packet at: 'op'.
+    keys := { 'create-group' -> #('parent' 'name'). 'rename-group' -> #('folder' 'name').
+        'move-group' -> #('folder' 'parent'). 'dissolve-group' -> #('folder') } asDictionary.
+    packet keys asSet = (#('op' 'binding'), (keys at: op)) asSet
+        ifFalse: [ ^ 'invalid-request' ].
+    outline := node sessionOutline.
+    folders := outline at: 'folders'.
+    members := outline at: 'members'.
+    byId := Dictionary new.
+    folders do: [ :row | byId at: (row at: 'id') put: row ].
+    op = 'create-group'
+        ifTrue: [ id := UUID new asString ]
+        ifFalse: [
+            id := packet at: 'folder'.
+            id isString ifFalse: [ ^ 'invalid-request' ].
+            current := byId at: id ifAbsent: [ ^ 'stale-group' ] ].
+    parent := packet at: 'parent' ifAbsent: [ current at: 'parent' ].
+    parent isString ifFalse: [ ^ 'invalid-request' ].
+    ancestor := parent.
+    [ ancestor isNotEmpty ] whileTrue: [
+        ancestor = id ifTrue: [ ^ 'group-cycle' ].
+        ancestor := (byId at: ancestor ifAbsent: [ ^ 'stale-group' ]) at: 'parent' ].
+    op = 'dissolve-group' ifTrue: [ | siblings |
+        "Lift direct children, including archived sessions. Never delete a session."
+        siblings := ((folders select: [ :row | (row at: 'parent') = parent and: [ row ~~ current ] ])
+            collect: [ :row | row at: 'name' ]) asSet.
+        next := (folders reject: [ :row | row == current ]) collect: [ :row |
+            (row at: 'parent') = id
+                ifTrue: [
+                    (siblings includes: (row at: 'name')) ifTrue: [ ^ 'group-exists' ].
+                    row copy at: 'parent' put: parent; yourself ]
+                ifFalse: [ row ] ].
+        members := members copy.
+        members keys asArray do: [ :key |
+            (members at: key) = id ifTrue: [
+                parent isEmpty
+                    ifTrue: [ members removeKey: key ]
+                    ifFalse: [ members at: key put: parent ] ] ].
+        node replaceFolders: next members: members.
+        ^ current ].
+    name := packet at: 'name' ifAbsent: [ current at: 'name' ].
+    (name isString and: [ name = name trimBoth and: [
+        node mainSession acceptsAppearanceName: name icon: 'chat' ] ])
+        ifFalse: [ ^ 'invalid-group-name' ].
+    (folders anySatisfy: [ :row | row ~~ current and: [
+        (row at: 'parent') = parent and: [ (row at: 'name') = name ] ] ])
+        ifTrue: [ ^ 'group-exists' ].
+    replacement := { 'id' -> id. 'parent' -> parent. 'name' -> name copy } asDictionary.
+    next := current
+        ifNil: [ folders copyWith: replacement ]
+        ifNotNil: [ folders collect: [ :row | row == current ifTrue: [ replacement ] ifFalse: [ row ] ] ].
+    node replaceFolders: next members: members.
+    ^ replacement
+]
+
 { #category : 'session pinning' }
 RwRelay >> addWebPinsTo: page writable: writable [
     "Web and opted-in desktops sort a copy of each group, preserving the original order."
     (page at: 'groups' ifAbsent: [ #() ]) do: [ :group |
         (group at: 'sessions') do: [ :row |
-            (row at: 'main') ifFalse: [
-                (self publishedSessionAt: (row at: 'id')) ifNotNil: [ :session |
-                    row at: 'pinOrder' put: session pinOrder.
-                    writable ifTrue: [ row at: 'pinBinding' put: session pinBinding ] ] ] ] ]
+            (self publishedSessionAt: (row at: 'id')) ifNotNil: [ :session |
+                row at: 'pinOrder' put: session pinOrder.
+                writable ifTrue: [ row at: 'pinBinding' put: session pinBinding ] ] ] ]
 ]
 
 { #category : 'session pinning' }
@@ -1703,7 +1868,6 @@ RwRelay >> webPin: packet session: id [
         ifFalse: [ ^ self reject: 'invalid-request' ].
     session := self publishedSessionAt: id.
     session ifNil: [ ^ self reject: 'missing' ].
-    session key = 'main' ifTrue: [ ^ self reject: 'main-session' ].
     session isArchived ifTrue: [ ^ self reject: 'archived' ].
     pin := (packet at: 'op') = 'pin'.
     ((packet at: 'binding') = session pinBinding and: [ pin ~= (session pinOrder > 0) ])

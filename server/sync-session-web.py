@@ -122,7 +122,10 @@ for selector, asset in (("script", "web-home.js"), ("chatLayout", "web-chat.html
                         ("chatScript", "web-chat.js"), ("chatStyles", "web-chat.css")):
     text = (root / asset).read_text(encoding="utf-8").rstrip()
     if selector == "chatScript":
-        for name in ("media", "activity", "host"):
+        outline = (root / "web-session-groups.js").read_text(encoding="utf-8").rstrip()
+        assert text.count("/* @SESSION_GROUPS@ */") == 1 and "</script" not in outline.lower()
+        text = text.replace("/* @SESSION_GROUPS@ */", outline)
+        for name in ("media", "activity", "host", "home"):
             phone = (root/f"web-phone-{name}.js").read_text(encoding="utf-8").rstrip()
             marker = f"/* @PHONE_{name.upper()}@ */"
             assert text.count(marker) == 1 and "</script" not in phone.lower()

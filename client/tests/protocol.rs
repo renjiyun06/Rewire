@@ -10,6 +10,12 @@ mod wire {
 #[cfg(windows)]
 use rewire_core::{guide, message_time};
 #[cfg(windows)]
+#[path = "../apps/windows/src/host_label.rs"]
+mod host_label;
+#[cfg(windows)]
+#[path = "../apps/windows/src/replies.rs"]
+mod replies;
+#[cfg(windows)]
 #[path = "../apps/windows/src/transcript.rs"]
 mod transcript;
 #[cfg(windows)]
@@ -22,7 +28,13 @@ mod agent {
             rx: std::sync::mpsc::Receiver<Action>,
             notify: Notify,
         ) -> std::thread::JoinHandle<()> {
-            self.connection(Some(wire));
+            // Start with an already registered node. A successful owner sign-in
+            // must initiate the first browse even without a new registration.
+            *self.connection.lock().unwrap() = Some(wire);
+            assert!(!self.authorized());
+            #[cfg(feature = "desktop")]
+            assert!(self.media_client().is_none());
+            self.panel_access(true);
             let panel = self.clone();
             std::thread::spawn(move || panel.panel(rx, notify))
         }
@@ -182,7 +194,7 @@ fn pin_requests_check_both_directory_and_receipt() -> Result<()> {
     let mut groups: [wire::Group; 1] = serde_json::from_value(json!([{
         "agent":"Other", "local":false,"ready":false,
         "sessions":[
-            {"id":"main","name":"主会话","main":true,"pending":false,"pinBinding":"m"},
+            {"id":"main","name":"主会话","main":true,"pending":true,"pinBinding":"m","archiveBinding":"a"},
             {"id":"s","name":"项目","main":false,"pending":true,"paused":true,"waiting":2,
              "pinBinding":"s/p0","pinOrder":0},
             {"id":"old","name":"旧版本","main":false,"pending":false}],
@@ -190,7 +202,10 @@ fn pin_requests_check_both_directory_and_receipt() -> Result<()> {
             "archivedAt":1,"pinBinding":"a/p0"}]
     }]))?;
     let row = |id| wire::locate(&groups, id).unwrap().1.pin_request();
-    assert!(row("main").is_none() && row("a").is_none() && row("old").is_none());
+    assert!(row("a").is_none() && row("old").is_none());
+    let main = row("main").unwrap();
+    assert!(main.pin && main.id == "main" && groups[0].sessions[0].archive_request().is_none());
+    main.check(&groups)?;
     let pin = row("s").unwrap();
     assert!(pin.pin);
     pin.check(&groups)?;

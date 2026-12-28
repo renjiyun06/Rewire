@@ -5,7 +5,7 @@ exclude = ["out"]
 default-members = ["apps/windows"]
 
 [workspace.package]
-version = "0.26.0"
+version = "0.28.0"
 edition = "2024"
 publish = false
 
@@ -19,6 +19,7 @@ uuid = { version = "1", features = ["v4"] }
 libc = "0.2"
 rune-kit-core = { path = "out/build-rust/rune-6df64091da05baec40e37acff4fcc251d8a0d827/crates/rune-kit-core", default-features = false, features = ["markdown"] }
 rune-base64 = { path = "out/build-rust/rune-6df64091da05baec40e37acff4fcc251d8a0d827/crates/rune-base64" }
+rune-notify = { path = "out/build-rust/rune-6df64091da05baec40e37acff4fcc251d8a0d827/crates/rune-notify" }
 rune = { path = "out/build-rust/rune-6df64091da05baec40e37acff4fcc251d8a0d827/crates/rune", default-features = false, features = ["desktop-shell", "text-full", "text-edit", "png", "icons", "cpu-boot", "native-file-dialog", "jpeg", "webp", "virtual-list", "wgsl-compiler", "retained-paint", "partial-damage"] }
 [workspace.dependencies.windows-sys]
 version = "0.61"

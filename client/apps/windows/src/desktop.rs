@@ -5,6 +5,7 @@ mod markdown;
 use crate::{
     agent::{Action, Control, Event, State},
     config::{Config, VERSION},
+    host_label::{agent_id, agent_title},
     instance::Instance,
     message_time::MessageTime,
     wire::{CreateTarget, Delivery, Group, Message, Turn, locate},
@@ -42,6 +43,7 @@ mod composer;
 mod context_ui;
 mod execution_ui;
 mod host_ui;
+mod login;
 mod queue_ui;
 mod recording;
 mod session_editor;
@@ -130,6 +132,7 @@ struct Desktop {
     ctl: Arc<Control>,
     cfg: Config,
     logo: brand::Mark,
+    login: login::Form,
     state: State,
     detail: String,
     selected: String,
@@ -177,6 +180,7 @@ impl Desktop {
         Self {
             ctl,
             logo: brand::Mark::new(icon),
+            login: login::Form::default(),
             name: TextEdit::new(&cfg.name),
 
             heading: format!("{} · 会话", cfg.name),
@@ -325,7 +329,7 @@ impl Desktop {
                 let watch = crate::activity::remote::Watch::for_page(&page);
                 self.groups = page.groups;
                 if self.archive.menu.as_ref().is_some_and(|r| {
-                    locate(&self.groups, &r.archive.id)
+                    locate(&self.groups, &r.id)
                         .and_then(|(_, row)| archive_ui::RowMenu::for_session(row))
                         .as_ref()
                         != Some(r)
@@ -465,6 +469,25 @@ impl Desktop {
             self.binding = None;
         }
     }
+    fn open_reply(&mut self, id: &str, tx: &mut Tx) {
+        // A late click should not dismiss a dialog, stop a recording, or
+        // redirect the user to another session with the same display name.
+        if !self.ctl.authorized()
+            || self.working
+            || self.departure.is_some()
+            || self.appearance.is_some()
+            || self.editor.is_some()
+            || self.context.is_some()
+            || self.media.busy()
+            || locate(&self.groups, id).is_none()
+        {
+            return;
+        }
+        self.archive.menu = None;
+        self.show_transcript(false);
+        self.usage_open = false;
+        self.navigate(Destination::Session(id.to_owned()), tx);
+    }
     fn open(&mut self, id: &str) {
         if self.working || locate(&self.groups, id).is_none() {
             return;
@@ -549,44 +572,12 @@ impl Desktop {
         }
     }
     fn close(&mut self) {
+        self.login.sender.take();
         self.media = composer::State::default();
         self.state = State::Stopping;
         self.detail = "正在关闭执行器".into();
         self.ctl.close()
     }
-}
-// Every online agent has a main session. Its ID is stable across renames
-// and independent of directory order. It is never used as a send binding.
-fn agent_id(g: &Group) -> &str {
-    g.sessions
-        .iter()
-        .find(|s| s.main)
-        .or_else(|| g.sessions.first())
-        .map_or("", |s| s.id.as_str())
-}
-fn agent_title(groups: &[Group], g: &Group) -> String {
-    let id = agent_id(g);
-    let peers = groups
-        .iter()
-        .filter(|other| other.agent == g.agent && agent_id(other) != id);
-    if peers.clone().next().is_none() {
-        return g.agent.clone();
-    }
-    if g.local {
-        return format!("{} · 本机", g.agent);
-    }
-    // Take the shortest distinctive tail, even for time-ordered session IDs.
-    let mut tail = id;
-    for (start, _) in id.char_indices().rev().skip(3) {
-        tail = &id[start..];
-        if !peers
-            .clone()
-            .any(|other| !other.local && agent_id(other).ends_with(tail))
-        {
-            break;
-        }
-    }
-    format!("{} · {}", g.agent, tail)
 }
 
 fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
@@ -1299,6 +1290,11 @@ fn session_identity(s: &Desktop, agent_min: f32) -> El {
 fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     cx.focus_ring(CONTROL_RING, 1., c(COLOR_FOCUS));
     cx.help_look(help_look());
+    // A separate root keeps every workspace control, modal, shortcut and
+    // accessibility node out of the tree until the server grants owner access.
+    if !s.ctl.authorized() {
+        return login::view(s, cx);
+    }
     let scale = cx.env().scale;
     let window_width = cx.window_size().0;
     let width = s.sidebar_size.visible(window_width);
@@ -1481,6 +1477,9 @@ fn tray_icon(dark: bool) -> Result<TrayIcon> {
 
 pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) -> Result<()> {
     let (ctl, rx) = Control::new(cfg.clone(), !background);
+    if !crate::replies::register(&cfg.workspace) {
+        ctl.replies.stop();
+    }
     let icon = TrayIcon::from_png(LOGO).map_err(|e| anyhow!("图标加载失败 {e:?}"))?;
     let current_window = Arc::new(Mutex::new(None));
     let created = current_window.clone();
@@ -1488,6 +1487,9 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
         min_size: Some((740., 535.)),
         poll: Some(|s, now, tx| {
             let brand = s.logo.poll(now, tx);
+            if !s.ctl.authorized() {
+                return s.login.poll(now, tx) || brand;
+            }
             let activity = activity_ui::poll(s, now, tx);
             let media = composer::poll(s, tx);
             session_editor::poll(s, tx) || activity || media || brand
@@ -1499,6 +1501,8 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
     if let Some(dir) = initial.cfg.workspace.parent() {
         initial.sidebar_size = sidebar_size::Width::load(dir);
     }
+    let (account_tx, account_rx) = std::sync::mpsc::channel();
+    initial.login.sender = Some(account_tx);
     let mut app = spec
         .with_state(initial)
         .keep_running()
@@ -1515,6 +1519,7 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
                 page.data = None;
             }
             s.logo.stop();
+            s.login.close_window();
             s.media.suspend();
             s.menu = None;
             s.show_transcript(false);
@@ -1526,6 +1531,26 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
         app = app.windowless()
     }
     let handle = app.handle();
+    let account_window = handle.clone();
+    thread::Builder::new()
+        .name("panel-login".into())
+        .spawn(move || {
+            crate::account::run(account_rx, move |attempt, result| {
+                account_window.update(move |s, tx| login::receive(s, tx, attempt, result));
+            });
+        })?;
+    let reply_window = handle.clone();
+    let control = ctl.clone();
+    rune_notify::on_click(move |click| {
+        if control.closing() {
+            return;
+        }
+        control.visible(true);
+        reply_window.open();
+        if let Some(id) = click.get("session").map(str::to_owned) {
+            reply_window.update(move |s, tx| s.open_reply(&id, tx));
+        }
+    });
     let tray_handle = handle.clone();
     let tray_ctl = ctl.clone();
     let live_tray = Arc::new(std::sync::OnceLock::<std::sync::Weak<Tray>>::new());
@@ -1562,9 +1587,13 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
             tray_ctl.visible(true);
             tray_handle.open();
         }
-        TrayEvent::Menu(id) if id == "exit" => {
-            tray_handle.update(|s, tx| s.navigate(Destination::Exit, tx))
-        }
+        TrayEvent::Menu(id) if id == "exit" => tray_handle.update(|s, tx| {
+            if s.ctl.authorized() {
+                s.navigate(Destination::Exit, tx)
+            } else {
+                s.close()
+            }
+        }),
         TrayEvent::Menu(id) if id == "open" || id == "settings" => {
             tray_ctl.visible(true);
             if id == "settings" {
@@ -1660,6 +1689,8 @@ mod tests {
         };
         let (ctl, rx) = Control::new(cfg.clone(), true);
         let mut s = Desktop::init(cfg, ctl, TrayIcon::from_png(LOGO).unwrap());
+        s.ctl.panel_access(true);
+        assert!(matches!(rx.try_recv(), Ok(Action::Unlock)));
         s.state = State::Busy;
         (s, rx)
     }
@@ -1746,6 +1777,30 @@ mod tests {
             None,
             explicit,
         )
+    }
+
+    #[test]
+    fn reply_click_uses_session_id_and_protects_drafts_and_settings() {
+        use rune::{Env, Runtime};
+        let (mut state, rx) = fixture();
+        state.receive(update(Some("a"), true));
+        state.draft = TextEdit::new("未发送的草稿");
+        let mut rt = Runtime::new(state, view, (740., 535.), Env::new(true, 1.));
+        rt.update(|s, tx| s.open_reply("missing", tx));
+        assert_eq!(rt.state.selected, "a");
+        assert!(rx.try_recv().is_err());
+        rt.update(|s, tx| s.open_reply("b", tx));
+        assert!(matches!(rx.try_recv(), Ok(Action::Open(id)) if id == "b"));
+        assert_eq!(rt.state.drafts["a"].edit.text, "未发送的草稿");
+        rt.update(|s, tx| {
+            s.receive(update(Some("b"), true));
+            s.enter_settings();
+            s.name = TextEdit::new("未保存");
+            s.open_reply("a", tx);
+        });
+        assert!(rt.state.settings && rt.state.dirty());
+        assert_eq!(rt.state.departure, Some(Destination::Session("a".into())));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -2640,7 +2695,7 @@ mod tests {
         use super::*;
         include!("desktop/sidebar_size_tests.rs");
     }
-    mod caption_tests {
+    pub(super) mod caption_tests {
         use super::*;
         include!("desktop/caption_tests.rs");
     }

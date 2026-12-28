@@ -27,11 +27,14 @@ button,#connect-help{
   display:inline-flex;justify-content:center;align-items:center;gap:var(--sm);font-size:var(--ui);
   font-weight:var(--rw-weight-control);line-height:var(--rw-leading-ui);border-radius:var(--field);white-space:nowrap
 }
-button:not(:disabled):hover,#connect-help:hover{background:var(--soft);color:var(--ink)}
+/* Touch browsers can keep :hover on the last control under a finger after a swipe. */
+@media(hover:hover) and (pointer:fine){
+  button:not(:disabled):hover,#connect-help:hover{background:var(--soft);color:var(--ink)}
+  #context-confirm:hover{background:var(--rw-color-action-hover);color:var(--rw-color-inverse)}
+}
 button:disabled{color:var(--rw-color-soft-icon);cursor:default}
-button:active:not(:disabled){background:var(--selected)}
+:where(html:not(.handset)) button:active:not(:disabled){background:var(--selected)}
 #context-confirm{background:var(--rw-color-action);color:var(--rw-color-inverse)}
-#context-confirm:hover{background:var(--rw-color-action-hover);color:var(--rw-color-inverse)}
 .icon-button{width:var(--rw-control-small);height:var(--rw-control-small);flex:none}
 a:focus-visible,button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible,[tabindex="0"]:focus-visible{
   outline:var(--rw-control-ring) solid var(--rw-color-focus);outline-offset:2px

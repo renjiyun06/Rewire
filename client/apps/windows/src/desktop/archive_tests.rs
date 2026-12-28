@@ -66,6 +66,7 @@ fn spinner_yields_the_right_edge_only_while_more_is_visible() {
         s.receive(page(selected, false, true));
         let sessions = &mut s.groups[1].sessions;
         sessions[0].busy = true;
+        sessions[0].pin_binding = "b/p0".into();
         sessions[1].pending = true;
         sessions[1].name = "需要在侧栏里截断的很长的会话名称".into();
         let mut rt = Runtime::new(s, view, (width, 535.), Env::new(true, scale));
@@ -86,6 +87,7 @@ fn spinner_yields_the_right_edge_only_while_more_is_visible() {
         rt.pointer_move(main[0], main[1]);
         settle(&mut rt);
         assert_eq!(rect(&rt, "session-spinner-c"), Some(idle));
+        assert_eq!(rect(&rt, "session-spinner-b").unwrap()[0], shifted[0]);
         // Tab from a pointer-focused row must reveal its adjacent action.
         rt.update(|_, tx| tx.focus("item-c", false));
         settle(&mut rt);
@@ -111,6 +113,57 @@ fn spinner_yields_the_right_edge_only_while_more_is_visible() {
 }
 
 #[test]
+fn main_menu_can_only_pin_and_unpin_even_while_busy() {
+    let snapshot = |version: u64, explicit: bool| {
+        let mut event = page("a", false, explicit);
+        let Event::Chat(p, _, _) = &mut event else {
+            unreachable!()
+        };
+        for group in &mut p.groups {
+            let main = &mut group.sessions[0];
+            main.archive_binding = format!("{}/a0", main.id);
+            main.pin_binding = format!("{}/p{version}", main.id);
+        }
+        let rows = &mut p.groups[1].sessions;
+        rows[0].busy = true;
+        rows[0].pin_order = if version == 1 { 2 } else { 0 };
+        rows[1].pin_order = 1;
+        rows[1].pin_binding = "c/p1".into();
+        event
+    };
+    let (mut s, rx) = fixture();
+    s.receive(snapshot(0, true));
+    s.draft = TextEdit::new("当前对话的草稿");
+    let mut rt = Runtime::new(s, view, (664., 535.), Env::new(true, 1.5));
+    settle(&mut rt);
+    let y = |rt: &Runtime<Desktop>, id: &str| rect(rt, &format!("item-{id}")).unwrap()[1];
+    assert!(y(&rt, "c") < y(&rt, "b"));
+    for (version, pin) in [(1, true), (2, false)] {
+        press(&mut rt, "session-more-b");
+        assert!(rect(&rt, "pin-action").is_some() && rect(&rt, "archive-action").is_none());
+        let menu = rt.state.archive.menu.as_ref().unwrap();
+        assert!(menu.archive.is_none() && menu.pin.as_ref().unwrap().pin == pin);
+        press(&mut rt, "pin-action");
+        assert!(
+            matches!(rx.try_recv(), Ok(Action::Pin(r)) if r.id=="b" && r.pin==pin && r.binding==format!("b/p{}", version-1))
+        );
+        rt.update(|s, tx| s.receive_directory(snapshot(version, true), tx));
+        settle(&mut rt);
+        assert!(rt.state.archive.menu.is_none());
+        assert_eq!(rect(&rt, "session-pin-b").is_some(), pin);
+        assert_eq!(y(&rt, "b") < y(&rt, "c"), pin);
+        assert!(y(&rt, "a") < y(&rt, "b") && y(&rt, "a") < y(&rt, "c"));
+        assert_eq!(rt.state.selected, "a");
+        assert_eq!(rt.state.draft.text, "当前对话的草稿");
+    }
+    press(&mut rt, "session-more-a");
+    assert!(rect(&rt, "pin-action").is_some() && rect(&rt, "archive-action").is_none());
+    rt.update(|s, tx| s.receive_directory(snapshot(3, false), tx));
+    settle(&mut rt);
+    assert!(rt.state.archive.menu.is_none() && rx.try_recv().is_err());
+}
+
+#[test]
 fn row_menu_moves_only_its_target_and_wont_follow_a_changed_binding() {
     let (mut s, rx) = fixture();
     s.receive(page("a", false, true));
@@ -120,7 +173,7 @@ fn row_menu_moves_only_its_target_and_wont_follow_a_changed_binding() {
     assert!(rect(&rt, "session-more-a").is_none());
     assert!(rect(&rt, "session-more-b").is_none());
     press(&mut rt, "session-more-c");
-    let request = rt.state.archive.menu.clone().unwrap().archive;
+    let request = rt.state.archive.menu.clone().unwrap().archive.unwrap();
     assert!(rect(&rt, "pin-action").is_none()); // older server
     press(&mut rt, "archive-action");
     assert!(

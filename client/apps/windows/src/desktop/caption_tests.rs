@@ -1,7 +1,7 @@
 use super::super::caption::Menu;
 use rune::{Env, Key, KeyEvent, Runtime};
 
-pub(super) fn settle(rt: &mut Runtime<Desktop>) {
+pub(in crate::desktop) fn settle(rt: &mut Runtime<Desktop>) {
     for _ in 0..120 {
         rt.frame(1. / 60.);
         if !rt.animating() {
@@ -9,7 +9,7 @@ pub(super) fn settle(rt: &mut Runtime<Desktop>) {
         }
     }
 }
-pub(super) fn press(rt: &mut Runtime<Desktop>, key: &str) {
+pub(in crate::desktop) fn press(rt: &mut Runtime<Desktop>, key: &str) {
     let [x, y, w, h] = rt
         .elements()
         .iter()
@@ -22,7 +22,7 @@ pub(super) fn press(rt: &mut Runtime<Desktop>, key: &str) {
     settle(rt);
     assert_eq!(rt.take_titlebar_action(), None, "{key} must not drag");
 }
-pub(super) fn key(rt: &mut Runtime<Desktop>, key: Key) {
+pub(in crate::desktop) fn key(rt: &mut Runtime<Desktop>, key: Key) {
     rt.key(KeyEvent {
         key,
         mods: Default::default(),

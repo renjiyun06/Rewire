@@ -150,7 +150,7 @@ function createHostPage(){
     const deadline=setTimeout(()=>request.abort(),5000);
     let delay=2000;
     try{
-      const res=await fetch("/node/sessions",{method:"POST",credentials:"omit",cache:"no-store",signal:request.signal,
+      const res=await sessionFetch({method:"POST",cache:"no-store",signal:request.signal,
         headers:{"X-Rewire":"node-sessions","X-Rewire-View":"chat-controls-v1","X-Rewire-Session":p.id,"Content-Type":"application/json"},
         body:JSON.stringify({op:"web-host"})});
       const data=res.status===403?{reason:"restricted"}:await res.json();
@@ -196,7 +196,7 @@ function createHostPage(){
     if(handset)sheet.showModal();
     else{
       closePanel();
-      if(fullPicker())toggle(false);
+      if(singleColumn())toggle(false);
       media.leave();
       switchPage(true);
       if(!sheet.open)sheet.show();

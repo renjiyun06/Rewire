@@ -95,15 +95,17 @@ python3 -B server/test-image-storage.py . --test-snapshot
 | 版本来源 | 版本与核对方式 |
 | --- | --- |
 | 公开镜像内置的 Windows 代理 | **0.21.5**，随 [`workbench/clean/`](workbench/clean/) 分发 |
-| 当前代理源码 | **0.26.0**，见 [`client/VERSION`](client/VERSION) |
+| 当前代理源码 | **0.28.0**，见 [`client/VERSION`](client/VERSION) |
 | 局域网页提供的 Windows 代理 | 由运行中的镜像提供，版本和 SHA-256 记录在 [`agent/lan.json`](agent/lan.json) |
 
-安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.26.0/index.html` 即可查看两端的安装包和校验清单。
+安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.28.0/index.html` 即可查看两端的安装包和校验清单。
 
 ### 桌面功能
 
 | 功能与预览 | 操作 | 代理版本要求 |
 | --- | --- | --- |
+| [桌面登录](Windows.md#桌面登录) | 用 Web 账号进入，本机后台接单独立运行。「视图 → 退出登录」锁定窗口。 | Windows ≥ 0.28.0，服务端需启用新版 [Web 账号](server/web-https.md#web-账号) |
+| [回复通知](Windows.md#回复通知) | 从 Windows 代理发送消息后，收到正式回复会自动提醒。点通知回到会话。 | Windows ≥ 0.27.0 |
 | 执行器与模型 | 空闲时可按会话切换 Codex 和 Pi（OpenRouter）。每次切换都会开启新上下文，保留聊天记录。配置见 [Windows](Windows.md#执行器与模型) 和 [Ubuntu](client/packaging/ubuntu/README)。 | 桌面查看端和目标代理 ≥ 0.24.0 |
 | [取消本次](client/packaging/release/header-cancel-running.png) | 在活动条或「调用队列」中取消当前调用。保留排队顺序和暂停状态，已完成的操作不会撤销。 | Windows 查看端 ≥ 0.23.5，执行端支持暂停即可 |
 | [主机版本](client/packaging/release/host-windows.png) | 在状态页右上角查看主机上报的代理版本。主机名与「＋」整行高亮，资源图表隐藏采样时长和刷新间隔。 | Windows 查看端 ≥ 0.23.4，目标代理无需为此升级 |
@@ -121,7 +123,9 @@ python3 -B server/test-image-storage.py . --test-snapshot
 3. [`server/install-web-activity.st`](server/install-web-activity.st) 加载手机网页的[主机状态](server/web-https.md#手机查看主机状态)、[远程活动](server/web-https.md#手机活动条)和取消操作。
 4. [`server/install-executors.st`](server/install-executors.st) 加载执行器设置、代理能力协商和网页选项。更新网页后请刷新页面。
 5. [`server/install-agent-reconnect.st`](server/install-agent-reconnect.st) 更新代理接入和注册超时处理。已安装前四项的镜像可直接执行第五项，运行中的代理会在下次连接时使用新设置。
-6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.26.0 起与网页共享[置顶顺序](Windows.md#置顶会话)。已安装归档或网页置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第六项后再开放服务。
+6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[桌面网页会话分组和拖动排序](server/web-https.md#桌面网页的会话分组)、[手机网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.26.0 起与手机网页共享[置顶顺序](Windows.md#置顶会话)，从 v0.26.1 起支持主会话置顶。已安装归档或网页置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第六项后再开放服务。
+
+Windows 0.28.0 的桌面窗口额外依赖 [HTTPS 和 Web 账号](server/web-https.md#web-账号)。已有账号的部署也需加载新版 `server/install-web-users.st`，以支持桌面身份查询。未配置登录服务时，窗口无法登录，后台节点仍能运行。
 
 以上脚本共享最新源码，旧镜像请依次执行完再接入客户端。脚本都不会保存镜像。下面的回环测试使用临时镜像。第二项还需要本机 Pi、Node.js 和构建后的 Linux 代理，模型由本机模拟，无需密钥。
 
@@ -130,9 +134,10 @@ python3 -B server/test-remote-activity.py
 python3 -B server/test-pi.py /path/to/rewire-agent
 python3 -B server/test-agent-reconnect.py
 python3 -B server/test-session-archive.py
+python3 -B server/test-session-groups.py
 ```
 
-归档测试加上 `--browser` 会用 Playwright Core 的 Chromium 和 WebKit 访问同一个临时镜像，检查按主机置顶、长列表定位、跨标签页同步、草稿、归档撤销和恢复。
+归档和分组测试加上 `--browser` 会用 Playwright Core 的 Chromium 和 WebKit 访问临时镜像，检查桌面拖动排序、手机置顶、长列表定位、跨标签页同步、草稿、归档撤销和恢复，以及分组嵌套、拖放、组内新建和解散。
 
 测试使用独立镜像，覆盖单机状态、并发查看、活动转发、暂停与继续、旧版兼容、跨主机新建、重名、重连和并发提交。取消测试还覆盖过期点击、结果先返回、暂停后取消和程序调用。
 
@@ -224,7 +229,7 @@ Pharo 代码在镜像中维护。运行中的修改立即生效，只有明确�
 
 公开镜像对应的类源码位于 [`server/tonel/`](server/tonel/)。发布更新时，在新的 Pharo 镜像中加载审阅过的类、网页静态资源和已校验的代理包。不要将运行中的 `workbench/Rewire.image`、`workbench/Rewire.changes`、访问密钥或会话导出复制到公开目录。
 
-代理打包只读取 `client/` 和 `design/`，不会带入镜像、会话或网关私钥。
+代理打包读取 `client/`、`design/` 和 `server/nginx/public/rewire-ca.pem` 中的局域网公开根证书。更换 CA 后需重新构建 Windows 包。安装包不含镜像、会话、账号文件或网关私钥。
 
 ### 恢复加密备份
 

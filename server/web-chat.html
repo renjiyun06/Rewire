@@ -2,13 +2,28 @@
   @ACTION_ICONS@
   @SESSION_ICONS@
 </svg>
+<template id="web-logout"><button type="button" data-web-logout hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m6-13 5 5-5 5m-8-5h13"/></svg>退出登录<span data-web-name></span></button></template>
 <main id="session" class="room" aria-label="对话">
+  <section id="phone-home" aria-label="选择会话" hidden>
+    <div id="home-intro">
+      <header><h1 aria-label="Rewire"></h1><button type="button" data-web-logout hidden>退出登录</button></header>
+      <div id="home-orbit" aria-hidden="true">
+        <canvas></canvas>
+        <svg class="art" viewBox="0 0 42 42"><use href="#mark"/></svg>
+        <div id="home-signals"></div>
+      </div>
+      <p id="home-verse">此处，亦是远方</p>
+      <p id="home-status" role="status"></p>
+    </div>
+    <div id="home-directory"></div>
+  </section>
   <nav id="caption" aria-label="会话导航">
     <button type="button" id="picker-open" class="icon-button" aria-label="切换会话" data-tip="切换会话" aria-controls="picker" aria-expanded="false"><svg aria-hidden="true"><use href="#rw-collapse-sidebar"/></svg></button>
     <div id="phone-caption" hidden>
+      <svg class="brand-icon" viewBox="0 0 42 42" aria-hidden="true"><use href="#mark"/></svg>
       <h1>
-        <button type="button" id="phone-session" aria-haspopup="dialog" aria-controls="phone-sheet" disabled>
-          <span id="phone-name">对话</span><svg aria-hidden="true"><use href="#rw-chevron-down"/></svg>
+        <button type="button" id="phone-session" aria-haspopup="dialog" aria-controls="phone-picker" aria-expanded="false">
+          <span id="phone-name">对话</span><svg class="session-chevron" aria-hidden="true"><use href="#rw-chevron-down"/></svg>
         </button>
         <button type="button" id="phone-host-open" aria-haspopup="dialog" aria-controls="host-dialog" disabled>
           <span id="phone-agent"></span>
@@ -132,9 +147,38 @@
   </div>
   <div id="archive-menu" role="menu" aria-label="会话操作" hidden>
     <button type="button" id="pin-action" role="menuitem" hidden></button>
+    <button type="button" id="group-session" role="menuitem" hidden><svg aria-hidden="true"><use href="#session-icon-folder"/></svg>移动到分组</button>
     <button type="button" id="archive-action" role="menuitem"></button>
     <p id="archive-hint" hidden>请等任务结束后再归档</p>
   </div>
+  <div id="group-menu" role="menu" aria-label="分组操作" hidden>
+    <button type="button" role="menuitem" data-command="session"><svg aria-hidden="true"><use href="#rw-chat"/></svg>新建会话</button>
+    <button type="button" role="menuitem" data-command="create-group"><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>新建分组</span></button>
+    <button type="button" role="menuitem" data-command="rename-group"><svg aria-hidden="true"><use href="#rw-edit"/></svg>重命名</button>
+    <button type="button" role="menuitem" data-command="move-group"><svg aria-hidden="true"><use href="#session-icon-branch"/></svg>移动分组</button>
+    <button type="button" role="menuitem" data-command="dissolve-group"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>解散分组</button>
+  </div>
+  <dialog id="group-dialog" aria-labelledby="group-title" aria-describedby="group-path group-message">
+    <form id="group-form">
+      <h2 id="group-title"></h2>
+      <p id="group-path"></p>
+      <label id="group-field">分组名称<input id="group-name" autocomplete="off" spellcheck="false" placeholder="例如，需求整理" /></label>
+      <fieldset id="group-destinations" hidden><legend class="sr-only">目标位置</legend></fieldset>
+      <p id="group-message" role="status"></p>
+      <div><button type="button" id="group-cancel">取消</button><button type="submit" id="group-save">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="phone-picker" aria-labelledby="picker-title">
+    <div class="sheet-head">
+      <h2 id="picker-title" tabindex="-1" autofocus>切换会话</h2>
+    </div>
+  </dialog>
+  <dialog id="session-actions" aria-labelledby="session-actions-title">
+    <div class="sheet-head">
+      <h2 id="session-actions-title" tabindex="-1" autofocus></h2>
+      <button type="button" id="session-actions-close" aria-label="关闭会话操作"><svg aria-hidden="true"><use href="#rw-close"/></svg></button>
+    </div>
+  </dialog>
   <dialog id="phone-sheet" aria-labelledby="sheet-title">
     <div class="sheet-head">
       <button type="button" id="sheet-back" aria-label="返回会话详情" hidden><svg aria-hidden="true"><use href="#rw-chevron-left"/></svg></button>
@@ -151,6 +195,7 @@
         </div>
       </div>
       <div id="phone-actions" hidden>
+        <button type="button" id="phone-details" aria-controls="phone-info" disabled><svg aria-hidden="true"><use href="#rw-info"/></svg>会话详情</button>
         <button type="button" id="menu-appearance" aria-haspopup="dialog" aria-controls="appearance-dialog" disabled><svg aria-hidden="true"><use href="#rw-edit"/></svg>名称和图标</button>
         <p>键盘回车换行，点发送按钮发送消息。</p>
       </div>

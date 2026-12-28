@@ -121,10 +121,18 @@ class LanTests(unittest.TestCase):
         conn = http.client.HTTPConnection(CONFIG["host"], CONFIG["port"], timeout=30)
         try:
             conn.request("GET", "/")
-            home = conn.getresponse().read().decode("utf-8")
-            self.assertEqual(home.count(f'href="{path}"'), 1)
-            self.assertEqual(home.count(f'download="{name}"'), 1)
-            self.assertNotIn("Rewire-Agent-Windows-x64.zip", home)
+            homepage = conn.getresponse()
+            home = homepage.read().decode("utf-8")
+            if homepage.status == 302:
+                # A login-enabled image sends HTTP browsers to the HTTPS login.
+                location = f"https://{CONFIG['host']}:47664/"
+                self.assertEqual(homepage.getheader("Location"), location)
+                self.assertEqual(home.strip(), f"Redirect {location}")
+            else:
+                self.assertEqual(homepage.status, 200)
+                self.assertEqual(home.count(f'href="{path}"'), 1)
+                self.assertEqual(home.count(f'download="{name}"'), 1)
+                self.assertNotIn("Rewire-Agent-Windows-x64.zip", home)
             for method in ("HEAD", "GET"):
                 conn.request(method, path)
                 response = conn.getresponse()
@@ -147,7 +155,8 @@ class LanTests(unittest.TestCase):
             offset = int.from_bytes(data[60:64], "little")
             self.assertEqual(data[offset:offset + 4], b"PE\0\0")
             digest = hashlib.sha256(data).hexdigest()
-            self.assertIn(digest, home)
+            if homepage.status == 200:
+                self.assertIn(digest, home)
             self.assertEqual(digest, CONFIG["download"]["sha256"])
             release = Path(__file__).resolve().parents[1] / "releases" / version / name
             if release.is_file():

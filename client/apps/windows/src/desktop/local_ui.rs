@@ -9,6 +9,7 @@ pub(super) enum Destination {
     Session(String),
     New(CreateTarget),
     Tray,
+    Logout,
     Exit,
 }
 
@@ -17,6 +18,9 @@ impl Desktop {
         !self.settings && self.host.is_none()
     }
     pub(super) fn enter_settings(&mut self) {
+        if !self.ctl.authorized() {
+            return;
+        }
         self.menu = None;
         self.archive.menu = None;
         self.usage_open = false;
@@ -69,12 +73,19 @@ impl Desktop {
                 }
             }
             Destination::New(target) => session_editor::new_session(self, tx, target),
+            Destination::Logout => {
+                login::logout(self);
+                return;
+            }
             Destination::Tray => tx.close_window(),
             Destination::Exit => self.close(),
         }
         activity_ui::subscribe(self);
     }
     pub(super) fn close_request(&mut self) -> rune::CloseResponse {
+        if !self.ctl.authorized() {
+            return rune::CloseResponse::Close;
+        }
         self.menu = None;
         self.archive.menu = None;
         if self.settings && self.working {

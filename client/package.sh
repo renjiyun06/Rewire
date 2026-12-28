@@ -72,6 +72,8 @@ cleanup() {
 trap cleanup EXIT
 rsync -a --exclude=/out/ --exclude=/target/ --exclude=/releases/ --exclude=.git/ "$client/" "$stage/client/"
 cp -a "$root/design" "$stage/"
+# Only the public trust anchor. The gateway configuration and keys stay outside the build.
+install -Dm0600 "$root/server/nginx/public/rewire-ca.pem" "$stage/server/nginx/public/rewire-ca.pem"
 cd "$stage/client"
 mkdir -p out/build-rust "$stage/packages"
 tar -xzf "$cache/downloads/rune.tar.gz" -C out/build-rust --no-same-owner

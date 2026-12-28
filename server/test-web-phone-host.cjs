@@ -113,7 +113,7 @@ async function run(browser,engine,width,height,desktop=false){
       assert.deepEqual(errors,[]);console.log("PASS desktop host",engine,width,height);
       return;
     }
-    await $("#phone-name .session-symbol").waitFor();
+    await $("#phone-host-open:enabled").waitFor();
     await $("#question").fill("保留当前草稿");
     await $("#history").evaluate(node=>node.scrollTop=250);
     assert.equal(await page.evaluate(()=>demo.reads.length),0);
@@ -151,13 +151,13 @@ async function run(browser,engine,width,height,desktop=false){
     assert.equal(await $("#history").evaluate(node=>node.scrollTop),250);
     assert.equal(await $("#question").inputValue(),"保留当前草稿");
     assert.ok(!await visible("#phone-sheet")&&!await visible("#host-dialog"));
-    await tap("#phone-name");await tap("#sheet-host-open");
+    await tap("#phone-more");await tap("#phone-details");await tap("#sheet-host-open");
     assert.ok(await visible("#host-dialog"));
     await page.keyboard.press("Escape");
     assert.ok(await visible("#phone-sheet")&&!await visible("#host-dialog"));
     await tap("#sheet-close");
     await page.evaluate(()=>{sample.extra=true;demo.mode="late";dispatchEvent(new Event("online"))});
-    await tap("#picker-open");
+    await tap("#phone-session .session-chevron");
     const links=$(".host-link");
     assert.equal(await links.count(),2);
     assert.equal(await $(".create-session").count(),2);await proof("picker");
@@ -176,7 +176,7 @@ async function run(browser,engine,width,height,desktop=false){
     assert.doesNotMatch(await $("#host-body").innerText(),/本机|AC42E358|Linux/);
     await tap("#host-close");assert.ok(await visible("#session-list"));
     await tap("#picker-close");assert.equal(await $("#question").inputValue(),"保留当前草稿");
-    await tap("#picker-open");
+    await tap("#phone-name");
     await $(".session-item").nth(1).tap();
     await page.waitForFunction(()=>document.getElementById("phone-name").textContent==="会话 02");
     await tap("#phone-host-open");await $("#host-resources").waitFor();

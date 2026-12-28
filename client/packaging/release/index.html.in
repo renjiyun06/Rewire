@@ -45,7 +45,7 @@ footer{display:flex;align-items:center;justify-content:space-between;gap:12px;fl
 <p>按执行任务的电脑选择一个包。两端共用接单、会话恢复、暂停和继续逻辑。每台电脑独立配置执行器。</p>
 <div class="packages">
 <article><h2>Windows <small>x64 · 桌面版</small></h2>
-<p>带会话窗口、录音和托盘。保留原有工作目录和本机设置。</p>
+<p>启动后后台自动接单。用网页账号登录窗口，在「视图」里退出登录。</p>
 <div class="get"><a download="@EXE@" href="@EXE@">@ICON@下载 EXE</a><span class="meta">@EXE_SIZE@</span></div>
 <p class="meta"><a href="getting-started.txt">Windows 使用说明</a> SHA-256</p><code>@EXE_SHA@</code></article>
 <article><h2>Ubuntu <small>amd64 · 无界面版</small></h2>
@@ -58,6 +58,7 @@ footer{display:flex;align-items:center;justify-content:space-between;gap:12px;fl
 <p class="meta"><a href="header-cancel-running.png">活动条</a> <a href="header-cancel-paused.png">暂停后的队列</a> <a href="header-cancel-done.png">原消息的取消标记</a></p></section>
 <section><h2>主机状态</h2><p>点左侧主机名，查看这台电脑的代理版本、资源趋势和 Codex 周额度。点同一行的「＋」可在这台电脑上新建会话。点「返回会话」回到原会话，也可直接点左侧会话。以下预览使用示例数据。</p></section>
 <section><h2>桌面预览</h2><p class="meta"><a href="host-linux.png">Linux 主机</a> <a href="host-windows.png">Windows 主机</a> <a href="host-hover-name.png">悬停主机名</a> <a href="host-hover-add.png">悬停加号</a> <a href="header-normal.png">常规窗口</a> <a href="header-pausing.png">等待确认</a> <a href="header-paused.png">已暂停</a> <a href="header-hover.png">悬停提示</a> <a href="header-narrow.png">窄窗口</a> <a href="header-queue.png">侧栏收起</a></p></section>
+<section><h2>桌面登录</h2><p>需启用新版 Web 账号。拥有者登录后可查看会话，普通用户只看到自己的账号。收回托盘保留登录。退出登录会锁定窗口并停止新的回复通知，后台任务继续执行。</p></section>
 <section><h2>更新 Windows</h2><p>等本机任务完成并保存草稿后，双击新版 EXE。旧版会退出，新版从所在位置运行，请保留该文件。</p></section>
 <section><h2>接入 Ubuntu</h2><p>使用独立的普通用户。启用前请确认服务地址、执行权限和资源限制。本包不含 Codex、Pi 或登录凭据。</p></section>
 <footer><span>只在受信网络内使用。节点任务具有运行用户的完整权限。</span><a href="SHA256SUMS">查看 SHA-256 校验清单</a></footer>

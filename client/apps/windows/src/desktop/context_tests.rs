@@ -493,6 +493,8 @@ fn pause_wait_resume_and_offline_share_one_icon_slot() {
     use super::activity_tests::rect;
     let mut s = status_fixture("running", false, true);
     let (ctl, rx) = Control::new(s.cfg.clone(), true);
+    ctl.panel_access(true);
+    assert!(matches!(rx.try_recv(), Ok(Action::Unlock)));
     s.ctl = ctl;
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.5));
     settle(&mut rt);
@@ -555,6 +557,8 @@ fn settings_popovers_preserve_pause_and_resume_buttons() {
     for paused in [false, true] {
         let mut s = status_fixture(if paused { "suspended" } else { "running" }, paused, false);
         let (ctl, rx) = Control::new(s.cfg.clone(), true);
+        ctl.panel_access(true);
+        assert!(matches!(rx.try_recv(), Ok(Action::Unlock)));
         s.ctl = ctl;
         let mut rt = Runtime::new(s, view, (940., 680.), Env::new(true, 1.5));
         settle(&mut rt);

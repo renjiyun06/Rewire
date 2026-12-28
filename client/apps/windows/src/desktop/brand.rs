@@ -8,7 +8,7 @@ const SECONDS: f64 = 1.46;
 const STRIP: &[u8] = include_bytes!("../../../../../design/generated/42c-flow.png");
 static MOTION: OnceLock<Option<TrayIcon>> = OnceLock::new();
 
-fn animations_enabled() -> bool {
+pub(super) fn animations_enabled() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };

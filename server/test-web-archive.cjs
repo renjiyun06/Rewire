@@ -1,7 +1,7 @@
 // Called by test-session-archive.py --browser with a disposable loopback relay.
 const assert=require("node:assert/strict"),pw=require("playwright-core"),path=require("node:path");
-const [port,sid,other,twin,last]=process.argv.slice(2);
-assert.ok(/^\d+$/.test(port)&&[sid,other,twin,last].every(id=>/^node_[a-f0-9]{56}$/.test(id)));
+const [port,sid,other,twin,last,main]=process.argv.slice(2);
+assert.ok(/^\d+$/.test(port)&&[sid,other,twin,last,main].every(id=>/^node_[a-f0-9]{56}$/.test(id)));
 const origin="http://127.0.0.1:"+port;
 async function exercise(engine,browser){
   const context=await browser.newContext({viewport:{width:1120,height:730},serviceWorkers:"block"});
@@ -30,6 +30,7 @@ async function exercise(engine,browser){
     await loc(button(key)).hover();
     await loc(more(key)).click();
     await loc("#archive-action").waitFor();
+    assert.ok(!await loc("#pin-action").isVisible());
   };
   try{
     for(const page of [p,q]){
@@ -89,53 +90,64 @@ async function exercise(engine,browser){
     await q.locator("#question").fill("另一页的草稿");
     const rows=page=>page.locator(".agent-block").first().locator("[data-session]").evaluateAll(
       items=>items.map(b=>b.dataset.session));
-    const marker=key=>button(key)+" .pin-mark";
     const original=await rows(p);
-    const togglePin=async(key,wasPinned)=>{
-      await menu(key);
-      assert.equal(await loc("#pin-action").textContent(),wasPinned?"取消置顶":"置顶会话");
-      await loc("#pin-action").click();
-      await loc(marker(key)).waitFor({state:wasPinned?"detached":"visible"});
-    };
-    assert.equal(await loc(".agent-block").nth(1).locator("[data-session]").first().getAttribute("data-session"),twin);
+    assert.deepEqual(original,[main,other,sid]);
+    assert.equal(await loc(".pin-mark").count(),0);
+    assert.equal(await loc(more(main)).count(),0);
+    assert.ok(await loc(button(twin)).evaluate(b=>b.draggable));
+    assert.notEqual(await loc(".agent-block").nth(1).locator("[data-session]").first().getAttribute("data-session"),twin);
     await loc(more(other)).press("ArrowDown");
-    assert.ok(await loc("#pin-action").evaluate(b=>b===document.activeElement));
-    await p.keyboard.press("ArrowDown");
     assert.ok(await loc("#archive-action").evaluate(b=>b===document.activeElement));
-    await p.keyboard.press("Home");
-    await p.keyboard.press("Enter");
-    await loc(marker(other)).waitFor();
-    assert.equal((await rows(p))[0],other);
+    await p.keyboard.press("Escape");
+    const expectRows=async(page,ids)=>{
+      await page.waitForFunction(expected=>[...document.querySelectorAll(".agent-block:first-child [data-session]")]
+        .map(b=>b.dataset.session).join()===expected.join(),ids);
+    };
+    const drag=async(source,target,after=false)=>{
+      await loc(button(source)).dragTo(loc(button(target)),{targetPosition:{x:38,y:after?27:4}});
+    };
+    await drag(sid,main);
+    await expectRows(p,[sid,main,other]);
     assert.equal(await loc(button(sid)).getAttribute("aria-current"),"true");
     assert.equal(await loc("#question").inputValue(),"请保留这份草稿");
     await refresh(q);
-    await q.locator(marker(other)).waitFor();
-    assert.equal((await rows(q))[0],other);
+    await expectRows(q,[sid,main,other]);
     assert.equal(await q.locator("#question").inputValue(),"另一页的草稿");
-    await togglePin(sid,false);
-    assert.deepEqual((await rows(p)).slice(0,2),[sid,other]);
-    await menu(sid);
-    await shot("pinned");
-    await p.keyboard.press("Escape");
-    await togglePin(other,true);
-    await togglePin(sid,true);
-    assert.deepEqual(await rows(p),original);
-    assert.ok(await loc(marker(twin)).isVisible());
-    assert.equal(await loc("#question").inputValue(),"请保留这份草稿");
-    assert.deepEqual(pins,[["pin",other],["pin",sid],["unpin",other],["unpin",sid]]);
+    await drag(sid,other,true);
+    await expectRows(p,original);
+    await loc(button(main)).press("Alt+ArrowDown");
+    await expectRows(p,[other,main,sid]);
+    await loc(button(main)).press("Alt+ArrowUp");
+    await expectRows(p,original);
     await loc("#rail-width").press("Home");
-    await togglePin(last,false);
     const second=loc(".agent-block").nth(1);
-    assert.equal(await second.locator("[data-session]").first().getAttribute("data-session"),last);
+    await loc(button(last)).scrollIntoViewIfNeeded();
     assert.ok(await loc(button(last)).evaluate(row=>{
       const rail=document.querySelector("#session-list").getBoundingClientRect(),r=row.getBoundingClientRect();
       return r.top>=rail.top&&r.bottom<=rail.bottom&&row.scrollWidth<=row.clientWidth;
     }));
     await shot("long-list");
-    await togglePin(last,true);
+    const previous=await second.locator("[data-session]").nth(-2).getAttribute("data-session");
+    await drag(last,previous);
+    await second.locator(".session-row:nth-last-child(2) "+button(last)).waitFor();
+    await drag(last,previous,true);
+    await second.locator(".session-row:last-child "+button(last)).waitFor();
+    const list=loc("#session-list"),railBox=await list.boundingBox(),start=await loc(button(last)).boundingBox();
+    const scroll=await list.evaluate(el=>el.scrollTop);
+    assert.ok(scroll>40);
+    await p.mouse.move(start.x+44,start.y+12);
+    await p.mouse.down();
+    await p.mouse.move(start.x+44,railBox.y+15,{steps:8});
+    await p.mouse.move(start.x+43,railBox.y+12);
+    await p.waitForFunction(before=>document.getElementById("session-list").scrollTop<before-30,scroll);
+    await p.mouse.move(railBox.x+railBox.width+120,railBox.y+100);
+    await p.mouse.up();
+    await loc("#session-list.sorting").waitFor({state:"detached"});
+    assert.equal(await second.locator("[data-session]").last().getAttribute("data-session"),last);
     assert.deepEqual(await rows(p),original);
+    assert.deepEqual(pins,[]);
     await loc("#rail-width").press("Enter");
-    console.log("PASS",engine,"per-host pins, keyboard, independent drafts, narrow rail and long list");
+    console.log("PASS",engine,"desktop drag order, independent drafts, no pin actions, narrow rail and long list");
     await menu(sid);
     await shot("menu");
     await p.keyboard.press("Escape");
@@ -181,11 +193,12 @@ async function exercise(engine,browser){
     assert.deepEqual(await rows(p),original);
     await p.setViewportSize({width:390,height:680});
     await loc("#picker-open").click();
-    await togglePin(other,false);
+    await drag(other,main);
+    await expectRows(p,[other,main,sid]);
     await q.reload();
-    await q.locator(marker(other)).waitFor();
-    assert.equal((await rows(q))[0],other);
-    await togglePin(other,true);
+    await expectRows(q,[other,main,sid]);
+    await drag(other,main,true);
+    await expectRows(p,original);
     await moreApps.click();
     await appMenu.waitFor();
     await p.keyboard.press("Escape");
@@ -211,22 +224,107 @@ async function touch(engine,browser){
     userAgent:"Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148",serviceWorkers:"block"});
   const p=await ctx.newPage();
   p.setDefaultTimeout(6000);
+  const errors=[],loc=s=>p.locator(s),tap=s=>loc(s).tap();
+  p.on("pageerror",e=>errors.push(e.message));
+  const session=key=>loc('[data-session="'+key+'"]');
+  const actions=async key=>{
+    const button=loc('[data-actions="'+key+'"]');
+    const box=await button.boundingBox();
+    assert.ok(box.width>=44&&box.height>=44);
+    await button.tap();
+    await loc("#session-actions[open]").waitFor();
+    assert.equal(await loc("#session-actions-title").innerText(),await session(key).locator(".pick-name").innerText());
+  };
+  const pin=async(key,on)=>{
+    await actions(key);
+    assert.equal(await loc("#pin-action").textContent(),on?"置顶会话":"取消置顶");
+    if(key===main){
+      assert.ok(!await loc("#archive-action").isVisible()&&!await loc("#archive-hint").isVisible());
+      if(process.env.REWIRE_ARCHIVE_PROOF)await p.screenshot({path:path.join(process.env.REWIRE_ARCHIVE_PROOF,engine+(on?"-main-home.png":"-main-switcher.png"))});
+    }
+    await tap("#pin-action");
+    await session(key).locator(".pin-mark").waitFor({state:on?"visible":"detached"});
+  };
+  const archive=async key=>{
+    await actions(key);
+    await tap("#archive-action");
+    await session(key).waitFor({state:"detached"});
+    await loc("#archive-undo").waitFor();
+  };
   try{
     await p.goto(origin+"/");
-    const more=p.locator('[data-actions="'+other+'"]'),pin=p.locator("#pin-action");
-    if(!await p.locator("#session-list").isVisible())await p.locator("#picker-open").tap();
-    await more.tap();
-    assert.ok(!await p.locator("#archive-action").isVisible());
-    assert.equal(await pin.textContent(),"置顶会话");
-    await pin.tap();
-    const mark=p.locator('[data-session="'+other+'"] .pin-mark');
-    await mark.waitFor();
-    await more.tap();
-    assert.equal(await pin.textContent(),"取消置顶");
+    const home=p.locator("#phone-home"),pinned=home.locator('[data-session="'+twin+'"]');
+    await pinned.locator(".pin-mark").waitFor();
+    assert.equal(await home.locator(".agent-block").nth(1).locator("[data-session]").first().getAttribute("data-session"),twin);
+    await pin(other,true);
+    assert.equal(await home.locator("[data-session]").first().getAttribute("data-session"),other);
+    await pin(main,true);
+    assert.equal(await home.locator("[data-session]").first().getAttribute("data-session"),main);
+    await pin(other,false);
+    await archive(other);
+    await tap("#archive-undo");
+    await session(other).waitFor();
+    assert.ok(await home.isVisible());
+    await archive(other);
+    await tap("#archive-open");
+    await actions(other);
+    assert.ok(!await loc("#pin-action").isVisible());
+    assert.equal(await loc("#archive-action").textContent(),"移回列表");
+    await tap("#archive-action");
+    await home.locator("#archive-open").waitFor();
+    await session(other).waitFor();
+    assert.ok(await home.isVisible());
+    await pinned.tap();
+    await home.waitFor({state:"hidden"});
+    await loc("#question").fill("手机草稿");
+    const list=p.locator("#phone-picker #session-list"),row=id=>list.locator('[data-session="'+id+'"]');
+    await p.locator("#phone-session").tap();
+    await row(twin).locator(".current-check").waitFor();
+    await row(twin).locator(".pin-mark").waitFor();
+    await row(main).locator(".pin-mark").waitFor();
+    await pin(main,false);
+    assert.equal(await row(twin).getAttribute("aria-current"),"true");
+    assert.equal(await loc("#question").inputValue(),"手机草稿");
+    assert.equal(await list.locator(".agent-block").nth(1).locator("[data-session]").first().getAttribute("data-session"),twin);
+    await actions(twin);
+    await p.keyboard.press("Escape");
+    assert.ok(!await loc("#session-actions").isVisible()&&await list.isVisible());
+    await pin(last,true);
+    assert.equal(await list.locator(".agent-block").nth(1).locator("[data-session]").first().getAttribute("data-session"),last);
+    await pin(last,false);
+    await archive(other);
+    assert.equal(await row(twin).getAttribute("aria-current"),"true");
+    await tap("#archive-open");
+    await row(other).waitFor();
+    await tap("#archive-back");
+    await row(twin).waitFor();
+    await tap("#archive-undo");
+    await row(other).waitFor();
+    assert.equal(await loc("#question").inputValue(),"手机草稿");
+    assert.ok(await list.evaluate(el=>{
+      const style=getComputedStyle(el);
+      if(el.scrollHeight<=el.clientHeight||style.overflowY!=="auto"||style.scrollbarWidth!=="none")return false;
+      el.scrollTop=el.scrollHeight;
+      return el.scrollTop>0&&el.offsetWidth===el.clientWidth;
+    }),"long phone menu scrolls without a scrollbar");
     if(process.env.REWIRE_ARCHIVE_PROOF)await p.screenshot({path:path.join(process.env.REWIRE_ARCHIVE_PROOF,engine+"-phone.png")});
-    await pin.tap();
-    await mark.waitFor({state:"detached"});
-    console.log("PASS",engine,"mobile web pin and unpin, no archive command");
+    const rect=await row(last).boundingBox();
+    await row(last).tap({position:{x:rect.width-12,y:rect.height/2}});
+    await list.waitFor({state:"hidden"});
+    assert.equal(await row(last).getAttribute("aria-current"),"true");
+    await p.locator("#phone-session").tap();
+    await row(last).locator(".current-check").waitFor();
+    await archive(last);
+    await tap("#picker-close");
+    await loc("#archive-restore").waitFor();
+    assert.ok(!await loc("#question").isVisible());
+    await tap("#archive-restore");
+    await loc("#question:enabled").waitFor();
+    await tap("#phone-session");
+    await row(twin).tap();
+    assert.equal(await loc("#question").inputValue(),"手机草稿");
+    assert.deepEqual(errors,[]);
+    console.log("PASS",engine,"mobile home and switcher, pin, archive, undo, restore, long list, drafts");
   }finally{await ctx.close()}
 }
 (async()=>{

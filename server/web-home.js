@@ -1,5 +1,6 @@
-// One nearby hint for the controls, including unavailable actions.
-(()=>{
+// Wait for the chat script to select the layout. Even a tap can trigger focus-visible on phones.
+document.addEventListener("DOMContentLoaded",()=>{
+  if(document.documentElement.classList.contains("handset"))return;
   const tip=document.getElementById("rw-tip");
   let anchor,delay;
   function hide(){
@@ -31,7 +32,7 @@
     document.addEventListener(type,hide,true);
   window.addEventListener("resize",hide);
   window.addEventListener("hashchange",hide);
-})();
+},{once:true});
 (()=>{
   const button=document.getElementById("install"),help=document.getElementById("install-help");
   const standalone=matchMedia("(display-mode: standalone)");

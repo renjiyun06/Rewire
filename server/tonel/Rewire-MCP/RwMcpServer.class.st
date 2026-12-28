@@ -158,8 +158,10 @@ RwMcpServer >> browserListenerOn: port bridgeKey: key [
 
 { #category : 'web' }
 RwMcpServer >> browserRequest: request secure: secure [
-    | path peer headers host origin permitted node page asset download result lanChat |
+    | path peer headers host origin permitted node page asset download result lanChat access canvas |
     path := request uri pathPrintString.
+    access := self class propertyAt: #webAccess ifAbsent: [ nil ].
+    (access notNil and: [ path = '/node/main' ]) ifTrue: [ ^ self reply: nil status: 404 ].
     node := path = '/node/sessions'.
     page := path = '/'.
     asset := RwHomePage webResources at: path ifAbsent: [nil].
@@ -173,11 +175,21 @@ RwMcpServer >> browserRequest: request secure: secure [
     origin := headers at:'Origin' ifAbsent:[nil].
     (origin notNil and:[origin ~= ((secure ifTrue:['https://'] ifFalse:['http://']),host)])
         ifTrue:[^ self reply:nil status:403].
+    "Canvas uses its own credentialed service gateway and existing peer checks.
+     Never grant a Web session on the strength of a protocol header."
+    canvas := secure and: [ node and: [
+        (headers at: 'X-Rewire' ifAbsent: ['']) = 'canvas-v1' ] ].
+    (access notNil and: [ (page or: [ node ]) and: [ canvas not ] ]) ifTrue: [
+        (access authorize: request secure: secure peer: peer server: self)
+            ifNotNil: [ :response | ^ response ] ].
     "Browser write scope stays independent of LAN agent access. The socket peer has already passed the subnet check."
     lanChat := node and: [ Rewire relay webChatScope = 'lan' ].
     permitted := lanChat or:[
         (node or:[request method = #POST]) and:[Rewire relay allowsExecutionFrom: peer] ].
     (request method = #POST and:[permitted not]) ifTrue:[^ self reply:nil status:403].
+    canvas ifTrue: [
+        ^ (Smalltalk globals at: #RwCanvasService ifAbsent: [ ^ self reply: nil status: 403 ])
+            current handle: request from: peer server: self ].
     node ifTrue:[
         "Normalize only the validated TLS origin for the existing same-origin handler.
         The listener already populated the original socket address. All session checks still apply."

@@ -28,7 +28,7 @@ function fixture(){
   ];
   const profile={current:{model,effort:"high",fast:false},serial:0,options:[execution.options[0],{...execution.options[1],efforts:["high","xhigh"],fast:true}]};
   window.requests=[];
-  window.sample={control,execution,usage:{used:21000,window:100000},access:"write"};
+  window.sample={group,control,execution,usage:{used:21000,window:100000},access:"write"};
   window.fetch=async(url,init)=>{
     if(url!=="/node/sessions")throw Error("Unexpected URL");
     let id=init.headers["X-Rewire-Session"];
@@ -64,6 +64,41 @@ async function run(browser,engine,width,height,phone){
     await page.goto("https://rewire.invalid/");
     const loc=key=>page.locator("#"+key),visible=key=>loc(key).isVisible();
     const click=key=>phone?loc(key).tap():loc(key).click();
+    // Touch browsers may still match :hover after scrolling or tapping.
+    const checkHover=async item=>{
+      const colors=()=>item.evaluate(b=>[getComputedStyle(b).backgroundColor,getComputedStyle(b).color,
+        getComputedStyle(b.parentElement).backgroundColor]);
+      await page.mouse.move(1,1);
+      const idle=await colors();
+      await item.hover();
+      assert.ok(await item.evaluate(b=>b.matches(":hover")));
+      if(phone)assert.deepEqual(await colors(),idle,"touch hover changed "+item);
+      else assert.notDeepEqual(await colors(),idle,"mouse hover missing on "+item);
+    };
+    const checkPress=async(item,delayed)=>{
+      const states=await item.evaluate(async (button,delayed)=>{
+        const box=button.getBoundingClientRect(),x=box.left+box.width/2,y=box.top+box.height/2;
+        const pointer=(type,dx=0)=>button.dispatchEvent(new PointerEvent(type,{
+          pointerType:"touch",pointerId:71,isPrimary:true,button:0,clientX:x+dx,clientY:y,bubbles:true,cancelable:true
+        }));
+        const color=getComputedStyle(button).backgroundColor;
+        const state=()=>[Number(getComputedStyle(button).opacity)<1,getComputedStyle(button).backgroundColor===color];
+        const wait=()=>new Promise(done=>setTimeout(done,110));
+        const native=pointer("pointerdown"),down=state();
+        if(delayed)await wait();
+        const held=state();
+        pointer("pointermove",delayed?12:box.width);
+        const moved=state();
+        pointer("pointerup");
+        pointer("pointerdown");pointer("pointercancel");
+        if(delayed)await wait();
+        const cancelled=state();
+        pointer("pointerdown");pointer("pointerup");
+        return {native,down,held,moved,cancelled,released:state()};
+      },delayed);
+      const idle=[false,true],dim=[true,true];
+      assert.deepEqual(states,{native:true,down:delayed?idle:dim,held:dim,moved:idle,cancelled:idle,released:idle},String(item));
+    };
     const check=async name=>{
       const issue=await page.evaluate(()=>{
         const vw=innerWidth,vh=innerHeight,problems=[];
@@ -108,9 +143,17 @@ async function run(browser,engine,width,height,phone){
       assert.equal(await tool.locator("use").getAttribute("href"),glyph);
       assert.ok(await tool.locator("svg").evaluate(icon=>icon.getBBox().width>0&&icon.getBBox().height>0));
     }
+    if(width===390){
+      // The same narrow viewport can be a handset or a desktop with a mouse.
+      await loc("attach").hover();
+      if(phone)await page.waitForTimeout(550);
+      else await loc("rw-tip").waitFor();
+      assert.equal(await visible("rw-tip"),!phone,"attachment hover hint");
+      await page.mouse.move(1,1);
+    }
     const manage=async()=>{
       const tap=async item=>phone?item.tap():item.click();
-      const picker=async()=>{if(!await loc("session-list").isVisible())await click("picker-open")};
+      const picker=async()=>{if(!await loc("session-list").isVisible())await click(phone?"phone-session":"picker-open")};
       const checkEditorPosition=async()=>{
         const box=await loc("appearance-dialog").boundingBox();
         const details=JSON.stringify({phone,width,height,box});
@@ -139,6 +182,7 @@ async function run(browser,engine,width,height,phone){
         await checkEditor("名称和图标");
       };
       await edit();
+      if(phone&&width===390)await checkPress(page.locator("#appearance-icons button").nth(1),true);
       await click("appearance-more");
       await loc("appearance-body").evaluate(body=>{body.scrollTop=body.scrollHeight});
       await check("expanded edit");
@@ -201,6 +245,11 @@ async function run(browser,engine,width,height,phone){
       await loc("question").evaluate(input=>input.setSelectionRange(2,5));
       await picker();
       const items=page.locator(".session-item");
+      if(phone){
+        assert.ok(await items.last().evaluate(b=>b.matches('[aria-current="true"]:focus')));
+        assert.equal(await items.last().locator(".session-symbol use").getAttribute("href"),"#session-icon-"+icon);
+        assert.equal(await loc("phone-session").locator(".session-symbol").count(),0);
+      }
       assert.equal(await items.first().locator(".draft-flag").textContent(),"草稿");
       await tap(items.first());
       assert.equal(await loc("question").inputValue(),"留在原会话");
@@ -243,7 +292,9 @@ async function run(browser,engine,width,height,phone){
         assert.ok(pencil.left-title.right<=5);
       };
       await header();
+      await checkHover(loc("edit-session"));
       if(width>=740){
+        await checkHover(page.locator(".session-item:not([aria-current])").first());
         await loc("rail-width").press("Home");await header();
         await loc("rail-width").press("End");await header();
         await loc("rail-width").press("Enter");
@@ -269,16 +320,27 @@ async function run(browser,engine,width,height,phone){
     }
     assert.ok(!await visible("room-title")&&!await visible("model"));
     await check("header");
+    for(const key of ["phone-session","phone-host-open","phone-more","attach","voice","phone-model","phone-usage"]){
+      await checkHover(loc(key));
+      if(width===390)await checkPress(loc(key),false);
+    }
+    assert.ok(!await visible("picker-open"));
+    assert.equal(await loc("phone-session").getAttribute("aria-label"),await loc("phone-name").textContent()+"，切换会话");
+    const mark=loc("phone-caption").locator(":scope > .brand-icon");
+    assert.equal(await mark.locator("use").getAttribute("href"),"#mark");
+    assert.ok(await mark.evaluate(icon=>!icon.closest("button,a,[tabindex]")));
+    assert.equal(await loc("phone-session").getAttribute("aria-haspopup"),"dialog");
+    assert.equal(await loc("phone-session").getAttribute("aria-controls"),"phone-picker");
     const caption=await loc("caption").innerText();
     assert.doesNotMatch(caption,/处理中/);
     assert.ok(!await visible("presence"));
     assert.ok(await loc("caption").evaluate(bar=>{
       const box=s=>bar.querySelector(s).getBoundingClientRect(),mid=r=>r.top+r.height/2;
       const bounds=bar.getBoundingClientRect(),name=box("#phone-name"),agent=box("#phone-agent");
-      const arrow=box("#phone-session>svg"),host=box("#phone-host-open"),more=box("#phone-more");
+      const logo=box("#phone-caption>.brand-icon"),arrow=box(".session-chevron"),host=box("#phone-host-open"),more=box("#phone-more");
       return bounds.height===48&&box("#phone-session").height>=44&&host.height>=44&&name.width>agent.width&&agent.width>40&&
-        [box("#picker-open"),name,agent,arrow,more].every(r=>Math.abs(mid(r)-mid(bounds))<=1)&&
-        name.right<=arrow.left&&arrow.right<=host.left&&host.right<=more.left;
+        [logo,name,agent,arrow,more].every(r=>Math.abs(mid(r)-mid(bounds))<=1)&&
+        logo.width===24&&logo.right<=box("#phone-session").left&&name.right<=arrow.left&&arrow.right<=host.left&&host.right<=more.left;
     }),"long session and agent names share one line without obscuring the controls");
     assert.ok(await visible("phone-fast")&&await visible("phone-effort"));
     assert.equal(await loc("phone-model-name").textContent(),"6.3 Astra");
@@ -349,9 +411,17 @@ async function run(browser,engine,width,height,phone){
     await click("phone-usage");assert.ok(await visible("usage-panel")&&!await visible("sheet-back"));
     assert.ok(await loc("new-context").isDisabled());await click("sheet-close");
     await click("phone-model");assert.ok(await visible("models")&&!await visible("sheet-back"));
-    await click("models");await click("sheet-back");await click("cancel-options");
+    await checkHover(loc("models"));
+    await click("models");
+    if(width===390)await checkPress(loc("option-1"),true);
+    await click("sheet-back");await click("cancel-options");
     assert.ok(!await visible("phone-sheet"));
-    await click("phone-session");await check("sheet");
+    await click("phone-more");await checkHover(loc("phone-details"));
+    await click("phone-details");await check("sheet");
+    assert.equal(await loc("sheet-title").innerText(),"会话详情");
+    assert.equal(await loc("sheet-back").getAttribute("aria-label"),"返回更多操作");
+    await click("sheet-back");assert.ok(await visible("phone-actions")&&!await visible("sheet-back"));
+    await click("phone-details");
     assert.ok(await visible("presence"));
     assert.equal(await loc("presence").innerText(),"处理中");
     assert.equal(await loc("sheet-name").textContent(),await loc("phone-name").textContent());
@@ -386,14 +456,54 @@ async function run(browser,engine,width,height,phone){
     assert.equal(await loc("send-note").innerText(),"");
     assert.ok(await visible("phone-processing"));
     await click("phone-more");await check("actions");
-    assert.deepEqual(await loc("phone-actions").locator("button,a").evaluateAll(rows=>rows.map(item=>item.id)),["toggle-pause","menu-appearance","install"]);
+    assert.deepEqual(await loc("phone-actions").locator("button,a").evaluateAll(rows=>rows.map(item=>item.id)),["phone-details","toggle-pause","menu-appearance","install"]);
     await click("install");
     assert.ok(await visible("install-help")&&!await visible("phone-sheet"));
     await loc("install-help").locator("button").tap();
     assert.ok(!await visible("install-help"));
-    await click("picker-open");await check("picker");assert.ok(!await visible("caption"));
-    await click("picker-close");
     const field=loc("question");
+    await field.fill("草稿");
+    if(width===390)await checkPress(loc("send"),false);
+    await mark.tap();
+    assert.ok(await field.evaluate(el=>document.activeElement===el));
+    assert.ok(!await visible("session-list")&&!await page.locator("dialog[open]").count());
+    await loc("history").evaluate(node=>node.scrollTop=240);
+    for(const [part,dismiss] of [["#phone-name","close"],[".session-chevron","escape"],["#phone-name","backdrop"]]){
+      await loc("phone-session").locator(part).tap();
+      await loc("phone-picker").evaluate(d=>Promise.all(d.getAnimations().map(a=>a.finished)));
+      await check("picker");
+      assert.ok(await visible("caption")&&await visible("history")&&!await visible("picker"));
+      assert.equal(await loc("picker-title").innerText(),"切换会话");
+      assert.ok(await loc("phone-picker").evaluate(d=>{
+        const r=d.getBoundingClientRect();
+        return d.matches(":modal")&&d.contains(document.getElementById("session-list"))&&
+          r.top>=innerHeight*.2&&Math.abs(r.bottom-innerHeight)<1&&Math.abs(2*r.left+r.width-innerWidth)<1;
+      }),"session switcher is a bottom sheet over the current chat");
+      assert.equal(await loc("phone-session").getAttribute("aria-expanded"),"true");
+      assert.ok(await page.locator(".session-item[aria-current]").evaluate(b=>document.activeElement===b&&!!b.querySelector(".current-check")));
+      if(dismiss==="close"){
+        if(width===390){
+          // WebKit can mark the automatically focused row :focus-visible after a tap.
+          await page.waitForTimeout(550);
+          assert.ok(!await visible("rw-tip"),"session focus opened a tooltip");
+          assert.match(await page.locator(".session-item[aria-current]").getAttribute("aria-label"),/产品发布/);
+          await checkPress(page.locator(".session-item:not([aria-current])").first(),true);
+        }
+        await checkHover(page.locator(".host-link").first());
+        await checkHover(page.locator(".session-item:not([aria-current])").first());
+        assert.ok(await loc("session-list").evaluate(list=>{
+          const tinted=[...list.querySelectorAll(".session-item")].filter(b=>getComputedStyle(b).backgroundColor!=="rgba(0, 0, 0, 0)");
+          return tinted.length===1&&tinted[0].hasAttribute("aria-current");
+        }),"only the selected session is highlighted after a swipe");
+      }
+      if(dismiss==="escape")await page.keyboard.press("Escape");
+      else if(dismiss==="backdrop")await page.touchscreen.tap(4,4);
+      else await click("picker-close");
+      assert.equal(await loc("phone-session").getAttribute("aria-expanded"),"false");
+      assert.ok(await loc("phone-session").evaluate(b=>document.activeElement===b));
+      assert.equal(await loc("history").evaluate(node=>node.scrollTop),240);
+      assert.equal(await field.inputValue(),"草稿");
+    }
     await field.fill("第一行");await field.press("Enter");await field.pressSequentially("test");
     assert.equal(await field.inputValue(),"第一行\ntest");assert.equal(await page.evaluate(()=>requests.length),3);
     await loc("history").evaluate(el=>{el.scrollTop=250});
@@ -446,7 +556,11 @@ async function run(browser,engine,width,height,phone){
     await toggleSession("暂停会话");assert.equal(await page.evaluate(()=>requests.at(-1).op),"pause");
     await toggleSession("继续会话");assert.equal(await page.evaluate(()=>requests.at(-1).op),"resume");
     await manage();
-    await page.evaluate(()=>{sample.access="read";window.dispatchEvent(new Event("online"))});
+    await page.evaluate(()=>{sample.group.ready=false;window.dispatchEvent(new Event("online"))});
+    assert.equal(await loc("send-note").innerText(),"重新上线后可发送");
+    assert.ok(await loc("send").isDisabled());
+    await page.evaluate(()=>{sample.group.ready=true;sample.access="read";window.dispatchEvent(new Event("online"))});
+    assert.equal(await loc("send-note").innerText(),"此设备仅可查看");
     assert.equal(await page.locator(".create-session").count(),0);
     await click("phone-more");
     assert.ok(!await visible("toggle-pause")&&await loc("send").isDisabled());
@@ -456,11 +570,166 @@ async function run(browser,engine,width,height,phone){
     console.log("PASS phone",engine,width,height);
   }finally{await ctx.close()}
 }
+// Test gesture cancellation independently of the browser's own scroll chaining.
+async function checkSheetScroll(page){
+  const get=s=>page.locator(s),history=get("#history"),list=get("#session-list");
+  const state=target=>target.evaluate(el=>[getComputedStyle(el).overflowY,el.scrollTop]);
+  const allowsPan=(target,dy,fingers=1)=>target.evaluate((node,[dy,fingers])=>{
+    const send=(type,y)=>node.dispatchEvent(Object.assign(new Event(type,{bubbles:true,cancelable:true}),{
+      touches:Array.from({length:fingers},()=>({clientX:100,clientY:y}))
+    }));
+    send("touchstart",120);
+    return send("touchmove",120-dy);
+  },[dy,fingers]);
+  await history.locator(".bubble").first().waitFor();
+  await history.evaluate(el=>el.scrollTop=240);
+  await get("#phone-more").tap();
+  assert.deepEqual(await state(history),["hidden",240]);
+  assert.equal(await allowsPan(get("#phone-details"),50),false);
+  assert.equal(await allowsPan(get("#sheet-title"),-50),false);
+  assert.equal(await allowsPan(get("#phone-sheet"),50),false);
+  assert.equal(await allowsPan(get("#phone-details"),50,2),true);
+  await get("#sheet-close").tap();
+  assert.deepEqual(await state(history),["auto",240]);
+  await get("#phone-session").tap();
+  const row=list.locator(".session-item").first();
+  assert.equal(await allowsPan(row,50),false,"short picker consumes a swipe");
+  await page.evaluate(()=>{
+    for(let i=0;i<18;i++)sample.group.sessions.push({...sample.group.sessions[1],
+      id:"node_"+String(i).padStart(56,"0"),name:"会话 "+(i+3),pinOrder:0});
+    dispatchEvent(new Event("online"));
+  });
+  await list.locator(".session-item").nth(18).waitFor();
+  await list.evaluate(el=>el.scrollTop=0);
+  assert.equal(await allowsPan(row,-50),false);
+  assert.equal(await allowsPan(row,50),true);
+  await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+  assert.equal(await allowsPan(list,50),false);
+  assert.equal(await allowsPan(list,-50),true);
+  await list.evaluate(el=>el.scrollTop=200);
+  await list.locator(".session-more").nth(6).tap();
+  assert.deepEqual(await state(list),["hidden",200]);
+  assert.equal(await allowsPan(get("#pin-action"),50),false);
+  await get("#session-actions-close").tap();
+  assert.deepEqual(await state(list),["auto",200]);
+  assert.deepEqual(await state(history),["hidden",240]);
+  await get("#picker-close").tap();
+  assert.deepEqual(await state(history),["auto",240]);
+}
+// First visit, the same directory after a selection, and the next page load.
+async function checkHome(browser,engine){
+  const viewport={width:390,height:844},errors=[];
+  const page=await browser.newPage({viewport,screen:viewport,isMobile:true,hasTouch:true,
+    userAgent:"Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148",serviceWorkers:"block"});
+  page.setDefaultTimeout(4500);
+  page.on("pageerror",e=>errors.push(e.message));
+  const get=s=>page.locator(s),home=get("#phone-home"),rows=home.locator(".session-item");
+  const refresh=changes=>page.evaluate(changes=>{
+    Object.assign(sample,changes);dispatchEvent(new Event("online"));
+  },changes);
+  function directory(){
+    sample.extra=true;
+    sample.group.archivedSessions=[];
+    Object.assign(sample.group.sessions[1],{pinOrder:1,pinBinding:"pin-v1",archiveBinding:"move-v1"});
+    const normal=window.fetch;
+    window.fetch=async(...args)=>{
+      if(sample.fail)throw Error("offline");
+      const res=await normal(...args);
+      return sample.empty?{...res,json:async()=>({groups:[],view:null})}:res;
+    };
+  }
+  try{
+    await page.addInitScript("("+fixture.toString()+")();("+directory.toString()+")()");
+    await page.route("**/*",r=>r.request().isNavigationRequest()?r.fulfill({contentType:"text/html",body:html,
+      headers:{"Content-Security-Policy":process.env.REWIRE_CSP||""}}):r.abort());
+    await page.goto("https://rewire.invalid/");
+    await rows.first().waitFor();
+    assert.equal(await get("#session-list").count(),1);
+    assert.ok(!await get("#caption").isVisible()&&!await get(".compose").isVisible());
+    assert.ok(await home.evaluate(h=>{
+      const style=s=>getComputedStyle(document.querySelector(s));
+      const paper=style("#caption").backgroundColor,ink=style("#phone-name").color;
+      return getComputedStyle(h).backgroundColor===paper&&style("#home-directory").backgroundColor===paper&&
+        style("#home-verse").color===ink&&style("#home-directory .session-item").color===ink&&
+        style("#home-status").color===style("#phone-agent").color;
+    }),"phone home and chat use the same light palette");
+    assert.match(await get("#home-status").innerText(),/2 台主机在线.*3 个会话/);
+    assert.equal(await home.locator(".agent-block").count(),2);
+    assert.equal(await rows.first().locator(".pin-mark").count(),1);
+    const more=home.locator(".session-more");
+    assert.equal(await more.count(),1,"only ordinary writable sessions have row actions");
+    await more.tap();
+    assert.equal(await home.evaluate(el=>getComputedStyle(el).overflowY),"hidden");
+    assert.equal(await get("#pin-action").innerText(),"取消置顶");
+    await page.evaluate(()=>{sample.group.sessions[0].busy=true;dispatchEvent(new Event("online"))});
+    assert.ok(await get("#session-actions").isVisible()&&await get("#archive-action").isEnabled());
+    await page.evaluate(()=>{sample.group.sessions[1].waiting=2;dispatchEvent(new Event("online"))});
+    assert.ok(await get("#archive-hint").isVisible()&&await get("#archive-action").isDisabled());
+    assert.ok(await get("#pin-action").isEnabled());
+    await page.evaluate(()=>{sample.group.sessions[1].pinBinding="pin-v2";dispatchEvent(new Event("online"))});
+    assert.ok(!await get("#session-actions").isVisible());
+    assert.equal(await home.evaluate(el=>getComputedStyle(el).overflowY),"auto");
+    assert.equal(await page.evaluate(()=>requests.length),0);
+    assert.equal(await get("#home-signals i").count(),2);
+    assert.ok(await get("#home-orbit canvas").evaluate(c=>c.width>=c.clientWidth&&c.height>=c.clientHeight));
+    assert.ok(await get("#home-signals i").first().evaluate(i=>i.getAnimations().length>0));
+    const signal=await get("#home-signals i").first().elementHandle();
+    await refresh({});
+    assert.ok(await signal.evaluate(i=>i.isConnected),"regular poll reset the motion");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    assert.equal(await home.evaluate(h=>h.querySelector("#home-signals").getAnimations({subtree:true}).length),0);
+    await get("#install").tap();await get("#install-help button").tap();
+    for(const size of [{width:320,height:568},{width:844,height:390},viewport]){
+      await page.setViewportSize(size);
+      await page.waitForFunction(()=>document.querySelector("#phone-home").clientHeight===innerHeight);
+      assert.ok(await home.evaluate(h=>{
+        const box=s=>h.querySelector(s).getBoundingClientRect();
+        return h.scrollWidth<=h.clientWidth+1&&box(".session-item").bottom<=innerHeight&&
+          box("#home-status").bottom<=innerHeight&&box("#home-verse").width<=innerWidth;
+      }),engine+" home "+size.width);
+    }
+    await refresh({fail:true});
+    assert.match(await get("#home-status").innerText(),/重新连接/);
+    assert.equal(await get("#home-signals i").count(),0);
+    await refresh({fail:false,empty:true});
+    assert.equal(await rows.count(),0);
+    assert.match(await home.innerText(),/等待主机上线/);
+    await refresh({empty:false,access:"read"});
+    assert.equal(await home.locator(".create-session").count(),0);
+    assert.equal(await more.count(),0);
+    await get("#archive-open").tap();
+    assert.equal(await home.locator(".directory-note").textContent(),"暂无已归档的会话");
+    await get("#archive-back").tap();
+    await home.locator(".host-link").first().tap();
+    assert.match(await get("#host-note").innerText(),/权限/);
+    await get("#host-close").tap();
+    assert.ok(await home.isVisible());
+    await refresh({access:"write"});
+    await home.locator(".create-session").last().tap();
+    await get("#appearance-name").fill("新会话");
+    await get("#appearance-save").tap();
+    await get("#phone-session").waitFor();
+    assert.ok(!await home.isVisible());
+    assert.equal(await get("#phone-name").textContent(),"新会话");
+    assert.equal(await get("#phone-actions #install").count(),1);
+    assert.equal(await get("#home-signals i").count(),0);
+    await get("#phone-session").tap();
+    await get("#phone-picker .session-item").first().tap();
+    await page.reload();
+    await get("#phone-picker .session-item[aria-current]").waitFor({state:"attached"});
+    assert.ok(!await home.isVisible());
+    assert.equal(await get("#phone-name").textContent(),"会话 02");
+    await checkSheetScroll(page);
+    assert.deepEqual(errors,[]);
+    console.log("PASS",engine,"phone home, motion, rotation, reconnect, read only, creation, reload and sheet scrolling");
+  }finally{await page.close()}
+}
 module.exports={fixture,html};
 if(require.main===module)(async()=>{
   for(const engine of process.argv.length>2?process.argv.slice(2):["chromium","webkit"]){
     const browser=await pw[engine].launch({headless:true});
     try{
+      await checkHome(browser,engine);
       for(const [width,height,phone] of [[320,568,true],[390,844,true],[844,390,true],[430,932,true],[390,844,false],[740,535,false],[1280,768,false]]){
         try{await run(browser,engine,width,height,phone)}catch(e){console.error(engine,width,height);throw e}
       }

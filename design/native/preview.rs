@@ -8,6 +8,8 @@ fn archive_reference() {
     render_reference("archive-busy", (740., 535.), "1.25", false, false);
     render_reference("archive-hover", (740., 535.), "1.25", false, false);
     render_reference("archive-menu", (740., 535.), "1.25", false, false);
+    render_reference("archive-main", (740., 535.), "1.25", false, false);
+    render_reference("archive-main-pinned", (664., 535.), "1.5", false, false);
     render_reference("archive-pinned", (740., 535.), "1.25", false, false);
     render_reference("archive-unpin", (664., 535.), "1.5", false, false);
     render_reference("archive-history", (740., 535.), "1.5", false, false);
@@ -194,7 +196,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
                 icon: "chat".into(),
                 appearance_version: Some(0),
                 archive_binding: format!("main-{i}"),
-                pin_binding: String::new(),
+                pin_binding: format!("main-{i}/p0"),
                 pin_order: 0,
                 archived_at: None,
                 id: format!("m{i}"),
@@ -343,6 +345,14 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
             s.detail = "本机连接断开".into();
         } else if name == "archive-menu" {
             s.archive.menu = archive_ui::RowMenu::for_session(&s.groups[1].sessions[1]);
+        } else if matches!(name, "archive-main" | "archive-main-pinned") {
+            s.groups[0].sessions[1].pin_order = 1;
+            let main = &mut s.groups[0].sessions[0];
+            main.busy = true;
+            if name == "archive-main-pinned" {
+                main.pin_order = 2;
+            }
+            s.archive.menu = archive_ui::RowMenu::for_session(main);
         } else if matches!(name, "archive-pinned" | "archive-unpin") {
             s.groups[0].sessions[1].pin_order = 1;
             s.groups[0].sessions[0].busy = true;

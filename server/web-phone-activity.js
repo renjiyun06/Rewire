@@ -181,7 +181,7 @@ function createActivity(){
     let ok=false;
     try{
       const {session,binding,call,stream,after}=w;
-      const response=await fetch("/node/sessions",{method:"POST",credentials:"omit",cache:"no-store",signal:ac.signal,
+      const response=await sessionFetch({method:"POST",cache:"no-store",signal:ac.signal,
         headers:{"X-Rewire":"node-sessions","X-Rewire-View":"chat-controls-v1","X-Rewire-Session":session,"Content-Type":"application/json"},
         body:JSON.stringify({op:"web-activity",binding,call,stream,after})});
       const data=await response.json();

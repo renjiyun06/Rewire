@@ -209,7 +209,7 @@ async function run(engine,browser,w,h,desktop=false){
     await until(()=>document.querySelector("#mixed-editor [data-audio] use").getAttribute("href")==="#rw-pause");
     await click(editor.locator("[data-audio] bdi"));
     const switchTo=async index=>{
-      if(!await loc("session-list").isVisible())await tap("picker-open");
+      if(!await loc("session-list").isVisible())await tap(desktop?"picker-open":"phone-session");
       await click(page.locator("button[data-session]").nth(index));
       await until(()=>!document.getElementById("attach").disabled);
     };

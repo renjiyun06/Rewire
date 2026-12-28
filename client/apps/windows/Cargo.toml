@@ -17,10 +17,16 @@ serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
 rune.workspace = true
+rune-notify.workspace = true
 rune-kit-core.workspace = true
 rune-base64.workspace = true
 windows-sys.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# Desktop identity uses the Web service's HTTPS listener, independent of the node channel.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+zeroize = "1"
 
 [build-dependencies]
 winresource = { version = "0.1", default-features = false }

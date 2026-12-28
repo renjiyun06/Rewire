@@ -1,10 +1,13 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 use rewire_core::{activity, config, execution, guide, message_time, process, wire};
+mod account;
 mod agent;
 mod desktop;
+mod host_label;
 mod instance;
 #[cfg(test)]
 mod lifecycle_tests;
+mod replies;
 mod transcript;
 
 fn boot() -> anyhow::Result<()> {

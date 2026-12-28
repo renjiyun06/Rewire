@@ -52,7 +52,9 @@ function check(doc,name,chat){
     }
     const mark=fs.readFileSync(path.join(__dirname,"../client/assets/rewire.png"));
     assert.ok(doc.querySelector("#mark image")?.getAttribute("href")==="data:image/png;base64,"+mark.toString("base64"),name+" 42C");
-    assert.equal(doc.querySelectorAll('svg.brand-icon use[href="#mark"]').length,2);
+    for(const region of ["#phone-caption >",".picker-head","#welcome"]){
+      assert.equal(doc.querySelectorAll(region+' svg.brand-icon use[href="#mark"]').length,1,name+" "+region);
+    }
   }
   const ids=[...doc.querySelectorAll("symbol")].map(s=>s.id);
   assert.equal(new Set(ids).size,ids.length,name+" duplicate symbol");

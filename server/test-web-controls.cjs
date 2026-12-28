@@ -13,7 +13,8 @@ const fixture=async narrow=>{
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
   w.HTMLDialogElement.prototype.close=function(){this.open=false};
   const entry=(token,name)=>({id:"node_"+token.repeat(56),name,icon:"chat",main:token==="a",online:true,appearanceVersion:0});
-  const sessions=[entry("a","会话 01"),entry("b","会话 02")];
+  const sessions=[{...entry("a","会话 01"),busy:true,pinBinding:"main-v1",archiveBinding:"main-a1"},
+    {...entry("b","会话 02"),pinBinding:"pin-v1",archiveBinding:"other-a1"}];
   const group={agent:"工作电脑",ready:true,local:true,sessions,createBinding:"current"};
   const current={model:"gpt-6.3-astra",effort:"high",fast:false};
   const execution={current,serial:2,options:[{id:current.model,efforts:["high","low"],fast:false},{id:"gpt-6.2-sol",efforts:["high","xhigh"],fast:true}]};
@@ -96,17 +97,34 @@ const fixture=async narrow=>{
     assert.equal($("presence").textContent,"空闲");
     click("usage");click("new-context");assert.equal($("context-dialog").open,true);click("context-cancel");
     assert.equal(d.querySelector("#caption details,#session-tools,#view-tools,#help-tools"),null);
-    const toggle=$("picker-open");
+    const toggle=$(narrow?"phone-session":"picker-open");
+    assert.equal($("picker-open").hidden,narrow);
+    assert.equal(toggle.getAttribute("aria-controls"),narrow?"phone-picker":"picker");
     assert.equal(toggle.getAttribute("aria-expanded"),String(!narrow));
-    assert.equal(toggle.getAttribute("aria-label"),narrow?"切换会话":"收起侧边栏");
-    checkGlyph("#picker-open",narrow?"expand-sidebar":"collapse-sidebar");
-    click("picker-open");
-    assert.equal($("session").classList.contains(narrow?"choosing":"collapsed"),true);
+    assert.equal(toggle.getAttribute("aria-label"),narrow?"会话 01，切换会话":"收起侧边栏");
+    if(!narrow)checkGlyph("#picker-open","collapse-sidebar");
+    toggle.click();
+    assert.equal($("session").classList.contains("choosing"),false);
+    assert.equal($("phone-picker").open,narrow);
+    assert.equal($("session").classList.contains("collapsed"),!narrow);
     assert.equal(toggle.getAttribute("aria-expanded"),String(narrow));
     if(!narrow)assert.equal(toggle.getAttribute("aria-label"),"展开侧边栏");
-    checkGlyph("#picker-open",narrow?"collapse-sidebar":"expand-sidebar");
+    assert.equal($("session-list").querySelectorAll(".session-more").length,narrow?2:1);
+    if(narrow){
+      assert.ok($("phone-picker").contains($("session-list"))&&$("session-actions").contains($("archive-menu")));
+      d.querySelector(".session-more").click();
+      assert.ok($("session-actions").open&&!$("pin-action").hidden&&$("archive-action").hidden);
+      assert.ok($("archive-hint").hidden&&!$("pin-action").disabled);
+      click("session-actions-close");
+      assert.ok($("phone-picker").open&&!$("session-actions").open);
+    }
+    else checkGlyph("#picker-open","expand-sidebar");
     click(narrow?"picker-close":"picker-open");
     assert.equal(toggle.getAttribute("aria-expanded"),String(!narrow));
+    if(narrow){
+      assert.equal($("phone-picker").open,false);
+      assert.equal(d.activeElement,toggle);
+    }
     const input=$("question"),type=value=>{input.value=value;input.dispatchEvent(new w.Event("input"))};
     input.setSelectionRange(1,3,"backward");
     let done;hold=new Promise(r=>done=r);await refresh();
@@ -142,6 +160,7 @@ const fixture=async narrow=>{
     assert.equal($("appearance-save").disabled,true);assert.equal(d.querySelector(".create-session"),null);
     click("appearance-close");
     writable=false;await refresh();click("model");
+    assert.equal(d.querySelector(".session-more"),null);
     assert.equal($("save-options"),null);assert.equal($("models").disabled,true);
     assert.equal($("send").disabled,true);assert.equal($("toggle-pause").disabled,true);
     assert.equal(post.length,5);assert.deepEqual(errors,[]);

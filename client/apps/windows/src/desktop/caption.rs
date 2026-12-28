@@ -270,6 +270,25 @@ pub(super) fn panel(s: &Desktop, tab: Menu) -> El {
                         s.enter_settings()
                     }
                 },
+            ))
+            .child(line())
+            .child(
+                label(
+                    s.login.name().unwrap_or_default(),
+                    TYPE_NOTE,
+                    WEIGHT_UI,
+                    QUIET,
+                )
+                .px(SPACE_SM)
+                .py(SPACE_XS)
+                .max_lines(1),
+            )
+            .child(command(
+                "menu-logout",
+                super::login::SIGN_OUT,
+                "退出登录",
+                true,
+                |s, tx| s.navigate(Destination::Logout, tx),
             )),
         Menu::Help => unreachable!(),
     }

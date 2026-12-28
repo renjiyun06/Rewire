@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-title" content="Rewire">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/rewire-180.png">
+<link rel="icon" type="image/png" href="/rewire-192.png">
+<title>Rewire · 登录</title>
+<style>
+@STYLES@
+/* 42C carries the colour. Fields and actions use the shared workspace palette. */
+body{
+  --mark:112px;--control:48px;--blue:#115ffe;--teal:#0bd2be;
+  min-height:100vh;min-height:100dvh;display:grid;place-items:center;
+  grid-template-columns:minmax(0,1fr);position:relative;isolation:isolate;
+  padding-block:max(var(--xxl),env(safe-area-inset-top)) max(6vh,env(safe-area-inset-bottom))
+}
+body::before{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
+  background:radial-gradient(circle,var(--edge) .85px,transparent 1px) center / 24px 24px;
+  mask-image:radial-gradient(ellipse 64% 75%,transparent 22%,#0006 74%,#0002);
+  -webkit-mask-image:radial-gradient(ellipse 64% 75%,transparent 22%,#0006 74%,#0002)
+}
+main{width:100%;overflow:clip visible}
+header{display:grid;place-items:center;gap:var(--md);margin-bottom:var(--rw-space-block)}
+header .wordmark{width:104px;height:auto;color:var(--rw-brand-ink);z-index:1}
+.beacon{width:100%;display:grid;place-items:center;position:relative;pointer-events:none;user-select:none}
+.beacon img{position:relative;width:calc(var(--mark) * .75);height:auto;border-radius:50%;grid-area:1/1}
+.orbit{width:var(--mark);height:var(--mark);grid-area:1/1;overflow:visible}
+.streams{
+  height:clamp(148px,37vw,620px);width:100%;position:absolute;top:50%;transform:translateY(-50%);
+  z-index:-1;overflow:hidden;background:radial-gradient(ellipse 48% 32% at center,#e9f7ff 0%,transparent 100%)
+}
+.wave{position:absolute;width:calc(50% - var(--mark) * .45);height:100%;left:0;top:0;fill:none}
+.wave.back{left:auto;right:0;transform:rotate(180deg)}
+.fibers{stroke:url(#spectrum);stroke-width:.88}
+.signal{stroke-linecap:round;stroke-dasharray:0 1000;stroke-dashoffset:-720;opacity:.8}
+.signal.second{stroke-dashoffset:-370}
+.signal .core{stroke-width:5}
+.signal .bloom{stroke-width:15;stroke-opacity:.14}
+.terminal{fill:var(--paper);stroke:var(--blue);stroke-width:1.3}
+#web-login,#web-empty,noscript{
+  position:relative;width:min(344px,100% - 2 * var(--xxl));margin-inline:auto;
+  padding-inline:max(0px,env(safe-area-inset-left) - var(--xxl)) max(0px,env(safe-area-inset-right) - var(--xxl))
+}
+label{display:block;color:var(--ink);font-weight:var(--rw-weight-group);margin-bottom:var(--sm)}
+.password-label{margin-top:var(--xl)}
+.field{position:relative;display:flex;align-items:center}
+input{
+  width:100%;min-width:0;height:var(--control);appearance:none;border:var(--rw-control-stroke) solid var(--edge);
+  border-radius:var(--rw-radius-soft);padding:0 var(--lg) 0 44px;color:var(--ink);background:var(--paper);
+  box-shadow:0 1px 2px #00000006
+}
+.field>svg{position:absolute;left:var(--lg);pointer-events:none;color:var(--rw-color-soft-icon)}
+svg.icon{stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65}
+.field:focus-within>svg{color:var(--ink)}
+input:focus{outline:none;border-color:var(--rw-color-focus);box-shadow:0 0 0 3px #1919190d}
+#web-password{padding-right:var(--control)}
+#web-eye{width:44px;height:44px;position:absolute;right:2px;color:var(--quiet);border-radius:var(--rw-radius-soft)}
+#web-eye svg{width:var(--rw-chat-tool-icon);height:var(--rw-chat-tool-icon)}
+#web-eye[aria-pressed=false] path:last-child{display:none}
+button.primary{
+  width:100%;height:var(--control);border-radius:var(--rw-radius-soft);
+  color:var(--rw-color-inverse);background:var(--rw-color-action);font-size:var(--rw-type-body);
+  font-weight:var(--rw-weight-selected);box-shadow:0 2px 4px #0001
+}
+#web-login .primary::after{
+  content:"";width:16px;height:16px;background:currentColor;
+  clip-path:polygon(9% 45%,73% 45%,46% 18%,53% 11%,92% 50%,53% 89%,46% 82%,73% 55%,9% 55%)
+}
+button.primary:disabled{background:var(--rw-color-action-hover);cursor:progress}
+#web-login .primary:disabled::after{display:none}
+#web-notice{
+  min-height:var(--rw-space-block);margin:0;display:flex;align-items:center;gap:var(--sm);
+  font:var(--ui)/var(--rw-leading-ui) var(--rw-font-ui);color:var(--rw-color-error)
+}
+#web-notice:not(:empty){padding-block:var(--xs)}
+#web-notice:not(:empty)::before{
+  content:"!";display:grid;place-items:center;width:14px;height:14px;border:1px solid;border-radius:50%;
+  font:var(--rw-font-strong) 10px/1 var(--rw-font-ui);flex:none
+}
+#web-empty{text-align:center}
+#web-empty p{margin:var(--sm) auto var(--xxl);color:var(--quiet);overflow-wrap:anywhere}
+#web-identity{color:var(--ink);font-weight:var(--rw-weight-group)}
+@media(hover:hover) and (pointer:fine){
+  input:not(:focus):hover{border-color:var(--rw-color-soft-icon)}
+  button.primary:not(:disabled):hover{background:var(--rw-color-action-hover);color:var(--rw-color-inverse)}
+  #web-eye:hover{background:var(--soft);color:var(--ink)}
+}
+button.primary:not(:disabled):active{background:var(--rw-color-action);color:var(--rw-color-inverse);opacity:.8}
+#web-eye:active{opacity:.6}
+@media(pointer:coarse),(max-width:640px){input{font-size:max(16px,var(--rw-type-body))}}
+@media(max-width:640px){
+  body{--mark:96px}
+  .fibers{stroke-width:.78}
+  .fibers path:nth-child(even):not([id]){display:none}
+  .signal .core{stroke-width:14}
+  .signal .bloom{stroke-width:38}
+  header .wordmark{width:92px}
+}
+@media(max-height:540px){
+  body{--mark:72px;--control:44px;padding-block:max(var(--lg),env(safe-area-inset-top)) max(var(--lg),env(safe-area-inset-bottom))}
+  header{gap:var(--xs);margin-bottom:var(--lg)}
+  header .wordmark{width:80px}
+  .streams{height:140px}
+  .password-label{margin-top:var(--md)}
+  #web-notice{min-height:var(--xxl)}
+}
+@media(max-height:390px) and (min-width:480px){
+  body{--mark:64px}
+  header{grid-auto-flow:column;justify-content:center;gap:var(--sm);margin-bottom:var(--md)}
+  .streams{display:none}
+}
+@media(max-height:342px){
+  body{--mark:48px;padding-block:var(--sm)}
+  label{margin-bottom:var(--xs)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .signal{animation:flow 4.8s cubic-bezier(.33,0,.55,1) -.65s infinite}
+  .signal.second{animation-delay:-2.2s;animation-duration:5.6s}
+  .dial{transform-origin:60px 60px;animation:calibrate 1.46s ease-out;transition:rotate .85s cubic-bezier(.22,1,.36,1)}
+  .streams{animation:drift 6s ease-in-out infinite alternate}
+  /* Keep the background still while typing and on the signed-in empty page. */
+  main:has(#web-login:focus-within,#web-login[hidden]) :is(.streams,.signal){animation-play-state:paused}
+  body:has(#web-username:focus) .dial{rotate:35deg}
+  body:has(#web-password:focus) .dial{rotate:110deg}
+  input,.field>svg,.primary,.primary::after{transition:box-shadow .18s,border-color .18s,background-color .18s,color .18s,transform .18s}
+  @media(hover:hover) and (pointer:fine){.primary:hover::after{transform:translateX(3px)}}
+  .primary:active{transform:scale(.99)}
+}
+@keyframes flow{
+  from{stroke-dashoffset:0;opacity:0}
+  17%,74%{opacity:.82}
+  88%,to{stroke-dashoffset:-1000;opacity:0}
+}
+@keyframes drift{from{transform:translateY(-50%) scaleY(.91)}to{transform:translateY(-50%) scaleY(1.08)}}
+@keyframes calibrate{from{transform:rotate(-65deg);opacity:.4}}
+@media(forced-colors:active){
+  .streams,.orbit,body::before{visibility:hidden}
+  button.primary,input:focus{border:1px solid ButtonText}
+  input:focus{outline:2px solid Highlight}
+}
+</style>
+</head>
+<body>
+<main>
+  <header aria-label="Rewire">
+    <div class="beacon" aria-hidden="true">
+      <div class="streams">
+        <svg class="wave art" viewBox="0 0 720 480" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="spectrum" x1="0%" x2="100%">
+              <stop stop-color="#115ffe" stop-opacity=".11"/>
+              <stop offset=".38" stop-color="#115ffe" stop-opacity=".28"/>
+              <stop offset=".75" stop-color="#009bcf" stop-opacity=".34"/>
+              <stop offset="1" stop-color="#0bd2be" stop-opacity=".12"/>
+            </linearGradient>
+          </defs>
+          <!-- Both sides use the same curves. The lights follow two of the strands. -->
+          <g id="bundle">
+            <g class="fibers">
+              <path vector-effect="non-scaling-stroke" d="M-40 112C152 26 186 427 378 267S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 129C152 23 186 408 378 269S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 146C152 20 186 389 378 270S614 240 726 240"/>
+              <path id="fast" pathLength="1000" d="M-40 163C152 18 186 371 378 271S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 180C152 17 186 353 378 272S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 198C152 16 186 335 378 273S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 215C152 17 186 319 378 273S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 232C152 20 186 303 378 272S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 249C152 24 186 288 378 271S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 266C152 30 186 273 378 269S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 283C152 38 186 260 378 266S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 300C152 48 186 248 378 263S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 317C152 59 186 236 378 258S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 334C152 73 186 226 378 253S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 351C152 88 186 216 378 248S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 368C152 104 186 207 378 242S614 240 726 240"/>
+              <path id="slow" pathLength="1000" d="M-40 386C152 122 186 199 378 235S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 403C152 141 186 192 378 228S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 420C152 161 186 185 378 220S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 437C152 181 186 178 378 213S614 240 726 240"/>
+              <path vector-effect="non-scaling-stroke" d="M-40 454C152 202 186 171 378 205S614 240 726 240"/>
+            </g>
+            <g class="signal" stroke="var(--blue)">
+              <use class="bloom" href="#fast"/><use class="core" href="#fast"/>
+            </g>
+            <g class="signal second" stroke="var(--teal)">
+              <use class="bloom" href="#slow"/><use class="core" href="#slow"/>
+            </g>
+          </g>
+        </svg>
+        <svg class="wave back art" viewBox="0 0 720 480" preserveAspectRatio="none"><use href="#bundle"/></svg>
+      </div>
+      <svg class="orbit art" viewBox="0 0 120 120" fill="none">
+        <circle cx="60" cy="60" r="55" fill="var(--paper)" stroke="#dce8f5"/>
+        <g class="dial">
+          <circle cx="60" cy="60" r="60" stroke="#b5cce4" stroke-dasharray="1 6.854"/>
+          <circle cx="60" cy="60" r="55" stroke="var(--blue)" stroke-dasharray="24 148.788" stroke-dashoffset="-30"/>
+          <circle cx="60" cy="60" r="55" stroke="var(--teal)" stroke-dasharray="11 161.788" stroke-dashoffset="-121"/>
+        </g>
+        <circle class="terminal" cx="5" cy="60" r="2.8"/>
+        <circle class="terminal" cx="115" cy="60" r="2.8"/>
+      </svg>
+      <img alt="" src="/rewire-192.png" width="84" height="84">
+    </div>
+    @WORDMARK@
+  </header>
+  <form id="web-login" method="post" hidden>
+    <h1 class="sr-only">登录 Rewire</h1>
+    <label for="web-username">用户名</label>
+    <div class="field">
+      <input id="web-username" name="username" autocomplete="username" maxlength="48" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7ZM4 21V19Q4 14 12 14T20 19V21"/></svg>
+    </div>
+    <label for="web-password" class="password-label">密码</label>
+    <div class="field">
+      <input id="web-password" name="password" type="password" autocomplete="current-password" maxlength="512" required>
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17"/></svg>
+      <button type="button" id="web-eye" aria-pressed="false" aria-label="显示密码">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q6 4.5 12 4.5T22 12Q18 19.5 12 19.5T2 12Z"/><circle cx="12" cy="12" r="3.3"/><path d="M3.5 3.5 20.5 20.5"/></svg>
+      </button>
+    </div>
+    <p id="web-notice" role="alert"></p>
+    <button class="primary" type="submit">登录</button>
+  </form>
+  <section id="web-empty" hidden>
+    <h1>暂无可访问的内容</h1>
+    <p>已登录为 <span id="web-identity"></span></p>
+    <button class="primary" type="button" data-web-logout>退出登录</button>
+  </section>
+  <noscript>请启用 JavaScript 后重新打开 Rewire。</noscript>
+</main>
+</body>
+</html>

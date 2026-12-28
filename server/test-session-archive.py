@@ -80,8 +80,8 @@ def run(port):
     original_rows = agent("browse")["groups"][0]["sessions"]
     first = pin()
     web(first, 403, peer=2)
-    assert "pinBinding" not in entry(main)
-    assert web(first, 409, main)["reason"] == "main-session"
+    assert entry(main)["pinOrder"] == 0 and entry(main)["pinBinding"]
+    assert web(first, 409, main)["reason"] == "stale-pin"
     assert web(first, 409, other)["reason"] == "stale-pin"
     assert web(dict(first, extra=1), 409)["reason"] == "invalid-request"
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -89,10 +89,17 @@ def run(port):
     assert sum(r.get("pinOrder") == 1 for r in pair) == 1
     assert sum(r.get("reason") == "stale-pin" for r in pair) == 1
     assert web(pin(other), key=other)["pinOrder"] > entry()["pinOrder"] > 0
+    main_pin = pin(main)
+    web(main_pin, 403, main, peer=2)
+    assert web(main_pin, key=main)["pinOrder"] > entry(other)["pinOrder"]
+    assert web(move(key=main), 409, main)["reason"] == "main-session"
     readonly = web(peer=2)["groups"][0]["sessions"]
-    assert all("pinBinding" not in s for s in readonly) and any(s.get("pinOrder") for s in readonly)
+    assert all("pinBinding" not in s for s in readonly)
+    assert next(s["pinOrder"] for s in readonly if s["main"]) == entry(main)["pinOrder"] > 0
     assert web()["view"] == original_view
     assert agent("browse")["groups"][0]["sessions"] == original_rows
+    assert web(pin(main, True), key=main)["pinOrder"] == 0
+    assert web(main_pin, 409, main)["reason"] == "stale-pin"
     assert web(pin(remove=True))["pinOrder"] == 0
     assert web(first, 409)["reason"] == "stale-pin"
     assert web(pin(other, True), key=other)["pinOrder"] == 0
@@ -105,9 +112,9 @@ def run(port):
         return {s["id"]: s for s in agent("browse", id=main)["groups"][0]["sessions"]}
 
     rows = native_rows()
-    assert "pinBinding" not in rows[main] and rows[sid]["pinOrder"] == 0
+    assert rows[main]["pinBinding"] == entry(main)["pinBinding"] and rows[sid]["pinOrder"] == 0
     binding = rows[sid]["pinBinding"]
-    assert agent("pin", id=main, binding=binding)["reason"] == "main-session"
+    assert agent("pin", id=main, binding=binding)["reason"] == "stale-pin"
     assert agent("pin", id=sid, binding=binding, message={})["reason"] == "invalid-request"
     assert agent("pin", id=other, binding=binding)["reason"] == "stale-pin"
     assert request("/agent", dict(agent=name, instance=secrets.token_hex(16), op="pin",
@@ -119,6 +126,15 @@ def run(port):
     assert web(pin(other), key=other)["pinOrder"] > receipt["pinOrder"]
     rows = native_rows()
     assert rows[other]["pinOrder"] > rows[sid]["pinOrder"] > 0
+    main_receipt = agent("pin", id=main, binding=rows[main]["pinBinding"])
+    assert main_receipt["pinOrder"] == entry(main)["pinOrder"] > rows[other]["pinOrder"]
+    assert agent("archive", id=main, binding=rows[main]["archiveBinding"])["reason"] == "main-session"
+    assert web(pin(main, True), key=main)["pinOrder"] == 0
+    assert agent("unpin", id=main, binding=main_receipt["pinBinding"])["reason"] == "stale-pin"
+    assert web(pin(main), key=main)["pinOrder"] > rows[other]["pinOrder"]
+    assert agent("unpin", id=main, binding=native_rows()[main]["pinBinding"])["pinOrder"] == 0
+    assert entry(main)["pinOrder"] == 0
+    print("PASS main pins in both directions, read-only rank, stale clicks and archive protection", flush=True)
     assert web(pin(remove=True))["pinOrder"] == 0
     assert agent("unpin", id=sid, binding=receipt["pinBinding"])["reason"] == "stale-pin"
     assert agent("unpin", id=other, binding=rows[other]["pinBinding"])["pinOrder"] == 0
@@ -272,7 +288,7 @@ def run(port):
         for i in range(24):
             last = request("/agent", dict(second, op="browse", create=f"session-number-{i:02}"), peer=3)["view"]["id"]
         subprocess.run(["node", str(Path(__file__).with_name("test-web-archive.cjs")),
-                        str(port), sid, other, twin, last], check=True)
+                        str(port), sid, other, twin, last, main], check=True)
 
 
 if __name__ == "__main__":
