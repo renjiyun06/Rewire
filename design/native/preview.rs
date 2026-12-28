@@ -481,7 +481,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
         }
     }
     if name.starts_with("host-project") {
-        projects::preview(&mut s, name == "host-project-picker");
+        projects::preview(&mut s, name);
     }
     let spec = AppSpec::<Desktop> {
         scenes: &[
@@ -558,6 +558,7 @@ fn projects_reference() {
     std::fs::create_dir_all("../../out/design-proof").unwrap();
     render_reference("host-projects", (940., 680.), "1", false, false);
     render_reference("host-project-picker", (740., 535.), "1.25", false, false);
+    render_reference("host-project-icons", (740., 535.), "1.25", false, false);
 }
 
 #[test]

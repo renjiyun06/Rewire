@@ -1,9 +1,20 @@
 use super::*;
 
 fn error<'a>(e: &'a Editor, groups: &[Group]) -> Option<&'a str> {
-    let Some(g) = current(groups, &e.owner, &e.binding) else {
+    let Some(g) = e.host(groups) else {
         return Some("主机连接已变化，请重新选择。");
     };
+    if let Some(p) = &e.existing {
+        if !e.picker.saving()
+            && !g
+                .projects
+                .iter()
+                .any(|live| live.id == p.id && live.icon_version == p.icon_version)
+        {
+            return Some("项目图标已在别处更新，请重新打开。");
+        }
+        return e.icons.feedback.or(e.picker.error.as_deref());
+    }
     let title = e.name.text.trim();
     if !title.is_empty() && !session_editor::valid_title(title) {
         return Some("名称限 1–64 个单行字符。");
@@ -11,30 +22,45 @@ fn error<'a>(e: &'a Editor, groups: &[Group]) -> Option<&'a str> {
     if g.projects.iter().any(|p| p.name == title) {
         return Some("这台主机已有同名项目，请换个名称。");
     }
-    e.picker.error.as_deref()
+    e.icons.feedback.or(e.picker.error.as_deref())
 }
 
 fn ready(e: &Editor, groups: &[Group]) -> bool {
+    if e.icons.loading() || e.picker.loading.is_some() {
+        return false;
+    }
+    let Some(g) = e.host(groups) else {
+        return false;
+    };
+    if let Some(p) = &e.existing {
+        return e.icons.icon != p.icon
+            && g.projects
+                .iter()
+                .any(|live| live.id == p.id && live.icon_version == p.icon_version);
+    }
     let title = e.name.text.trim();
-    e.picker.loading.is_none()
-        && session_editor::valid_title(title)
+    session_editor::valid_title(title)
         && !e.path.text.trim().is_empty()
-        && current(groups, &e.owner, &e.binding)
-            .is_some_and(|g| !g.projects.iter().any(|p| p.name == title))
+        && !g.projects.iter().any(|p| p.name == title)
 }
 fn save(s: &mut Desktop, tx: &mut Tx) {
     if let Some(e) = &s.projects.editor
         && ready(e, &s.groups)
     {
-        request(
-            s,
-            tx,
-            Query::Create {
+        let icon = e.icons.icon.clone();
+        let query = match &e.existing {
+            Some(p) => Query::SetIcon {
+                project: p.id.clone(),
+                version: p.icon_version,
+                icon,
+            },
+            None => Query::Create {
                 path: e.path.text.clone(),
                 name: e.name.text.trim().into(),
-                icon: e.icon.into(),
+                icon,
             },
-        )
+        };
+        request(s, tx, query);
     }
 }
 fn go(s: &mut Desktop, tx: &mut Tx) {
@@ -95,13 +121,21 @@ fn field(edit: &TextEdit, path: bool, disabled: bool) -> El {
         )
         .child(input)
 }
-fn icons(e: &Editor) -> El {
+fn icons(e: &Editor, busy: bool) -> El {
+    if e.icons.expanded {
+        return session_editor::library(&e.icons, busy);
+    }
     let mut line = row().w_full().gap(SPACE_XS);
-    for key in [
+    let mut keys = [
         "code", "book", "layers", "terminal", "database", "globe", "palette", "box",
-    ] {
+    ];
+    let (current, _, _) = session_editor::choice(&e.icons.icon);
+    if current == e.icons.icon && !keys.contains(&current) {
+        keys[7] = current;
+    }
+    for key in keys {
         let (_, name, glyph) = session_editor::choice(key);
-        let selected = key == e.icon;
+        let selected = key == e.icons.icon;
         line = line.child(
             row()
                 .key(format!("project-icon-{key}"))
@@ -121,15 +155,36 @@ fn icons(e: &Editor) -> El {
                     c(if selected { COLOR_OUTLINE } else { WHITE }),
                 )
                 .child(icon(glyph, CONTROL_ICON).color(c(if selected { INK } else { SUB })))
-                .disabled(e.picker.saving())
+                .disabled(busy)
                 .on_press(move |s: &mut Desktop| {
                     if let Some(e) = &mut s.projects.editor {
-                        e.icon = key
+                        e.icons.icon = key.into();
+                        e.icons.feedback = None;
                     }
                 }),
         );
     }
-    line
+    line.child(
+        row()
+            .key("project-upload")
+            .role("button")
+            .focusable(true)
+            .label("上传图标")
+            .help("PNG、JPG 或 WebP，最大 5 MB")
+            .size(CONTROL_NORMAL, CONTROL_NORMAL)
+            .center()
+            .cursor(rune::Cursor::Pointer)
+            .radius(RADIUS_ROW)
+            .border(CONTROL_STROKE, c(COLOR_OUTLINE))
+            .hover(c(COLOR_HOVER))
+            .disabled(busy)
+            .child(if e.icons.loading() {
+                spinner(CONTROL_ICON, SUB)
+            } else {
+                icon(&UPLOAD, CONTROL_ICON).color(c(SUB))
+            })
+            .on_press(session_editor::upload),
+    )
 }
 
 fn choices(e: &Editor) -> El {
@@ -239,12 +294,23 @@ fn choices(e: &Editor) -> El {
         )
 }
 
-pub(in crate::desktop) fn dialog(s: &Desktop) -> Option<El> {
+pub(in crate::desktop) fn dialog(s: &Desktop, (width, height): (f32, f32)) -> Option<El> {
     let e = s.projects.editor.as_ref()?;
     let busy = e.picker.loading.is_some();
     let saving = e.picker.saving();
+    let editing = e.existing.is_some();
+    let title = if editing {
+        "更换项目图标"
+    } else {
+        "新建项目"
+    };
+    let icon_busy = s.working || saving || e.icons.loading();
     let problem = error(e, &s.groups);
-    let note = problem.unwrap_or("浏览当前目录和子目录，仅显示名称和类型。");
+    let note = problem.unwrap_or(if editing {
+        ""
+    } else {
+        "浏览当前目录和子目录，仅显示名称和类型。"
+    });
     let parent = e.picker.page.parent.clone();
     let back = row()
         .key("project-up")
@@ -270,42 +336,82 @@ pub(in crate::desktop) fn dialog(s: &Desktop) -> Option<El> {
                 },
             )
         });
+    let mut body = col().w_full().gap(SPACE_SM).pr(SPACE_SM);
+    if !editing {
+        body = body.child(label("项目名称", TYPE_NOTE, WEIGHT_NOTE, SUB));
+    }
+    let identity = if editing {
+        label(&e.name.text, TYPE_BODY, WEIGHT_SELECTED, INK)
+            .min_w(0.)
+            .grow(1.)
+            .max_lines(1)
+            .help_when_truncated(&e.name.text)
+    } else {
+        field(&e.name, false, saving)
+    };
+    body = body
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(SPACE_SM)
+                .h(CONTROL_LARGE)
+                .child(session_editor::preview(&e.icons))
+                .child(identity),
+        )
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(label("项目图标", TYPE_NOTE, WEIGHT_NOTE, SUB))
+                .child(space())
+                .child(session_editor::library_toggle(
+                    "project-toggle-icons".into(),
+                    e.icons.expanded,
+                    icon_busy,
+                )),
+        )
+        .child(icons(e, icon_busy));
+    if !editing {
+        body = body
+            .child(label("项目目录", TYPE_NOTE, WEIGHT_NOTE, SUB))
+            .child(
+                row()
+                    .h(CONTROL_LARGE)
+                    .items_center()
+                    .w_full()
+                    .gap(SPACE_SM)
+                    .child(back)
+                    .child(field(&e.path, true, busy))
+                    .child(button("project-go", "前往", false, go).disabled(busy)),
+            )
+            .child(choices(e));
+    }
+    // The title and action row stay outside the scroll area at small window heights.
+    let content = col()
+        .key("project-body")
+        .w_full()
+        .max_h((height - 180.).max(96.))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body);
     let card = col()
         .key("project-card")
-        .w(440.)
+        .w((width - SPACE_XL).min(440.))
         .padding(SPACE_XL)
         .gap(SPACE_SM)
         .fill(c(WHITE))
         .radius(RADIUS_SOFT)
         .shadow(4., 24., Color::BLACK.alpha(0.14))
-        .child(label("新建项目", TYPE_TITLE, WEIGHT_TITLE, INK))
+        .child(label(title, TYPE_TITLE, WEIGHT_TITLE, INK))
         .child(
             label(&e.host, TYPE_UI, WEIGHT_UI, SUB)
                 .w_full()
                 .max_lines(1)
                 .help_when_truncated(&e.host),
         )
-        .child(label("项目名称", TYPE_NOTE, WEIGHT_NOTE, SUB))
-        .child(
-            row()
-                .w_full()
-                .h(CONTROL_LARGE)
-                .child(field(&e.name, false, saving)),
-        )
-        .child(label("项目图标", TYPE_NOTE, WEIGHT_NOTE, SUB))
-        .child(icons(e))
-        .child(label("项目目录", TYPE_NOTE, WEIGHT_NOTE, SUB))
-        .child(
-            row()
-                .h(CONTROL_LARGE)
-                .items_center()
-                .w_full()
-                .gap(SPACE_SM)
-                .child(back)
-                .child(field(&e.path, true, busy))
-                .child(button("project-go", "前往", false, go).disabled(busy)),
-        )
-        .child(choices(e))
+        .child(content)
         .child(
             label(
                 note,
@@ -327,10 +433,11 @@ pub(in crate::desktop) fn dialog(s: &Desktop) -> Option<El> {
                 .child(
                     button(
                         "project-save",
-                        if saving {
-                            "正在创建…"
-                        } else {
-                            "创建项目"
+                        match (editing, saving) {
+                            (true, true) => "正在保存…",
+                            (true, false) => "保存",
+                            (false, true) => "正在创建…",
+                            (false, false) => "创建项目",
                         },
                         true,
                         save,
@@ -342,7 +449,7 @@ pub(in crate::desktop) fn dialog(s: &Desktop) -> Option<El> {
         col()
             .key("project-dialog")
             .role("dialog")
-            .label("新建项目")
+            .label(title)
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .center()
             .fill(Color::BLACK.alpha(0.13))

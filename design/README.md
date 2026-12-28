@@ -141,6 +141,10 @@ Rune 自绘关闭按钮使用框架原有的 Windows 配色，悬停红底白叉
 
 ## 图标库
 
+网页和 Windows 代理的项目树与聊天附件共用 [Material Icon Theme 5.41.0](https://github.com/material-extensions/vscode-material-icon-theme) 的文件图标子集，保留主题配色。JavaScript 图标在浅色底上使用深色字母。生成脚本将 [SVG 图标及匹配规则](file-icons/material.symbols.html) 嵌入页面，并生成 [Windows 图标和查找表](generated/file-icons.rs)。Windows 构建启用 Rune 的 `svg` 功能以保留颜色。网页和 Windows 可执行文件都内嵌 [MIT 许可](file-icons/LICENSE)。
+
+普通构建无需下载图标。要更新选用的图标，修改 [导入脚本](file-icons/import-theme.py) 中的清单，执行 `python3 design/file-icons/import-theme.py material-icon-theme-5.41.0.tgz`，再运行下方生成步骤。导入脚本会核对 npm 包摘要并为渐变分配独立标识。
+
 从 v0.19.0 起，Windows 代理、局域网网页、交互预览和活动预览共用 [icons.json](icons.json)。操作图标按用途取名，预设按分类和原有顺序排列。所有图形使用 24 × 24 坐标、1.7 单位描边、圆角和圆形端点，颜色跟随控件。显示尺寸取自控件规格，点击区域单独设置。品牌标识、用户上传的图片和反映实时数值的用量圆环各自保留原有渲染方式。
 
 - 在 `actions` 中按用途查找键。编辑会话和编辑文件都用 `edit`，网页使用 `#rw-edit`，代理使用 `EDIT`，预览使用 `icon('edit')`。相同用途直接复用已有键。需要引用预设时可填写 `@session:chat` 等引用。

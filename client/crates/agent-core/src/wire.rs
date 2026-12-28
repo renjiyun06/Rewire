@@ -734,6 +734,7 @@ impl Wire {
                     "main-session" => "主会话不能归档",
                     "stale-pin" => "置顶状态已变化，请重新选择",
                     "stale-group" => "分组或顺序已变化，请重新选择",
+                    "stale-project" => "项目图标已在别处更新，请重新打开",
                     "invalid-group-name" => "分组名请使用 1–64 个字符的单行文字",
                     "group-cycle" => "无法移入自身或子分组",
                     "group-exists" => "同一层已有同名分组，请换个名称",

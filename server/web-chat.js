@@ -148,11 +148,11 @@ function openActions(button,last=false){
   }
   placeMenu(archiveMenu,button,last);
 }
-function placeMenu(menu,button,last){
+function placeMenu(menu,button,last=false,focus=true){
   const rect=button.getBoundingClientRect(),width=menu.offsetWidth,height=menu.offsetHeight;
   menu.style.left=Math.max(6,Math.min(rect.left,innerWidth-width-6))+"px";
   menu.style.top=Math.max(6,rect.bottom+height+10>innerHeight?rect.top-height-4:rect.bottom+4)+"px";
-  menuItems(menu).at(last?-1:0)?.focus({preventScroll:true});
+  if(focus)menuItems(menu).at(last?-1:0)?.focus({preventScroll:true});
 }
 function notice(message,undo=null){
   clearTimeout(noticeTimer);
@@ -1008,13 +1008,20 @@ function duration(seconds,roundUp=true){
   const pad=n=>String(n).padStart(2,"0");
   return (t>=3600?pad(Math.floor(t/3600))+":":"")+pad(Math.floor(t/60)%60)+":"+pad(t%60);
 }
-const fileIconsByExtension={pdf:"pdf",xls:"sheet",xlsx:"sheet",csv:"sheet",ods:"sheet",tsv:"sheet",ppt:"slides",pptx:"slides",odp:"slides",
-    zip:"archive",tar:"archive",rar:"archive","7z":"archive",gz:"archive",jpg:"image",jpeg:"image",png:"image",gif:"image",webp:"image",
-    bmp:"image",svg:"image",heic:"image",mp3:"sound",wav:"sound",m4a:"sound",flac:"sound",aac:"sound",ogg:"sound",mp4:"movie",avi:"movie",
-    mov:"movie",mkv:"movie",webm:"movie",json:"code",rs:"code",go:"code",js:"code",ts:"code",py:"code",java:"code",xml:"code",sql:"code",html:"code",css:"code"};
-function fileIconName(name){
-  const i=name.lastIndexOf("."),ext=i<0?"":name.slice(i+1).toLowerCase();
-  return Object.hasOwn(fileIconsByExtension,ext)?fileIconsByExtension[ext]:"file";
+const fileIconsByName=new Map(),fileIconsByExtension=new Map();
+for(const icon of document.querySelectorAll('symbol[id^="file-icon-"]')){
+  const {filenames,extensions}=icon.dataset;
+  if(filenames)for(const name of filenames.split(" "))fileIconsByName.set(name,icon.id);
+  if(extensions)for(const ext of extensions.split(" "))fileIconsByExtension.set(ext,icon.id);
+}
+function fileTypeIcon(name,cls="sent-icon"){
+  // Match package.json before .json and the longest suffix (.d.ts) before .ts.
+  const lower=name.toLowerCase();
+  let id=fileIconsByName.get(lower);
+  for(let dot=lower.indexOf(".");!id&&dot!==-1;dot=lower.indexOf(".",dot+1)){
+    id=fileIconsByExtension.get(lower.slice(dot+1));
+  }
+  return svgIcon(id||"rw-file",cls);
 }
 function sentParts(parent,parts,bind,editable=false){
   for(const p of parts){
@@ -1027,16 +1034,16 @@ function sentParts(parent,parts,bind,editable=false){
       const t=Math.ceil(p.millis/1000);
       const clock=Number.isFinite(t)&&t>0?duration(t):"";
       caption=clock?"语音 "+clock:"语音";
-      icon="mic";
+      icon=actionIcon("mic","sent-icon");
     }else if(p.kind==="file"){
       const name=String(p.name||"附件"),chars=Array.from(name);
-      icon=fileIconName(name);
+      icon=fileTypeIcon(name);
       caption=chars.length>27?chars.slice(0,17).join("")+"…"+chars.slice(-8).join(""):name;
       chip.title=name;
     }else continue;
     const title=document.createElement("bdi");
     title.textContent=caption;
-    chip.append(actionIcon(icon,"sent-icon"),title);
+    chip.append(icon,title);
     bind?.(chip,p,editable);
     parent.append(chip);
   }
@@ -1154,7 +1161,6 @@ function drawPicker(){
   if(stamp===signature)return;
   signature=stamp;
   projects?.reconcile();
-  grouping?.hideMenu();
   const focused=document.activeElement?.dataset;
   // A different session can start or finish while the phone sheet is open.
   // Never carry a pending choice across a change to the selected row's bindings.
@@ -1256,6 +1262,7 @@ function drawPicker(){
     frag.append(block);
   }
   picker.replaceChildren(frag);picker.scrollTop=top;
+  grouping?.restoreMenu();
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.folder?row.dataset.folder===focused.folder:focused?.manage?row.dataset.manage===focused.manage:
     focused?.branch?row.dataset.branch===focused.branch:

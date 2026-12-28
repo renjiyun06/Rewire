@@ -10,8 +10,9 @@ fn cancel(s: &mut Desktop) {
 fn quick(edit: &Editor, busy: bool) -> El {
     let mut items = ICONS[..7].to_vec();
     // Keep an advanced choice visible after folding the library.
-    if !items.iter().any(|i| i.0 == edit.icon) && !edit.icon.starts_with(photo::PREFIX) {
-        items[6] = choice(&edit.icon);
+    if !items.iter().any(|i| i.0 == edit.icons.icon) && !edit.icons.icon.starts_with(photo::PREFIX)
+    {
+        items[6] = choice(&edit.icons.icon);
     }
     let mut line = row()
         .key(edit.key("quick"))
@@ -19,9 +20,9 @@ fn quick(edit: &Editor, busy: bool) -> El {
         .items_center()
         .gap(SPACE_SM);
     for item in items {
-        line = line.child(preset(edit, busy, item));
+        line = line.child(preset(&edit.icons, busy, item));
     }
-    if let Some(thumbnail) = uploaded_icon(edit, busy) {
+    if let Some(thumbnail) = uploaded_icon(&edit.icons, busy) {
         return line.child(thumbnail);
     }
     let upload_button = row()
@@ -34,7 +35,7 @@ fn quick(edit: &Editor, busy: bool) -> El {
         .help("上传图片 · PNG、JPG、WebP，最大 5 MB")
         .border(CONTROL_STROKE, c(COLOR_OUTLINE))
         .fill(c(WHITE))
-        .child(if edit.loading.is_some() {
+        .child(if edit.icons.loading() {
             spinner(CONTROL_ICON, SUB)
         } else {
             icon(&UPLOAD, CONTROL_ICON).color(c(SUB))
@@ -49,11 +50,10 @@ fn quick(edit: &Editor, busy: bool) -> El {
             .on_press(upload)
     })
 }
-fn library_toggle(edit: &Editor, busy: bool) -> El {
-    let expanded = edit.expanded;
+pub(in crate::desktop) fn library_toggle(key: String, expanded: bool, busy: bool) -> El {
     let title = if expanded { "收起" } else { "更多图标" };
     let item = row()
-        .key(edit.key("more"))
+        .key(key)
         .role("button")
         .label(title)
         .h(CONTROL_SMALL)
@@ -70,7 +70,7 @@ fn library_toggle(edit: &Editor, busy: bool) -> El {
         .hover(c(COLOR_HOVER))
         .on_press(|s: &mut Desktop| {
             if !s.working
-                && let Some(edit) = &mut s.appearance
+                && let Some(edit) = active(s)
                 && edit.loading.is_none()
             {
                 edit.expanded = !edit.expanded;
@@ -81,7 +81,7 @@ fn library_toggle(edit: &Editor, busy: bool) -> El {
 pub(in crate::desktop) fn panel(s: &Desktop, e: &Editor) -> El {
     let title = e.name.text.trim();
     let job = intent(s, e);
-    let busy = s.working || e.loading.is_some();
+    let busy = s.working || e.icons.loading();
     let count = title.chars().count();
     let heading_text = if e.is_new() {
         "新建会话"
@@ -184,7 +184,7 @@ pub(in crate::desktop) fn panel(s: &Desktop, e: &Editor) -> El {
                         .radius(RADIUS_FIELD)
                         .fill(c(TINT))
                         .child(glyph(s, &t.icon, INK)),
-                    _ => preview(e),
+                    _ => preview(&e.icons),
                 })
                 .child(
                     row()
@@ -249,8 +249,8 @@ pub(in crate::desktop) fn panel(s: &Desktop, e: &Editor) -> El {
                 ),
         );
     } else {
-        let icons = if e.expanded {
-            library(s, e)
+        let icons = if e.icons.expanded {
+            library(&e.icons, busy)
         } else {
             quick(e, busy)
         };
@@ -264,7 +264,7 @@ pub(in crate::desktop) fn panel(s: &Desktop, e: &Editor) -> El {
                         .w_full()
                         .child(label("会话图标", TYPE_UI, WEIGHT_SELECTED, INK))
                         .child(space())
-                        .child(library_toggle(e, busy)),
+                        .child(library_toggle(e.key("more"), e.icons.expanded, busy)),
                 )
                 .child(icons),
         );
@@ -273,7 +273,7 @@ pub(in crate::desktop) fn panel(s: &Desktop, e: &Editor) -> El {
         Intent::Problem(reason) => Some(reason),
         _ if !s.error.is_empty() => Some(s.error.as_str()),
         Intent::Open(_) => None,
-        _ => e.feedback,
+        _ => e.icons.feedback,
     };
     if let Some(message) = error {
         card = card.child(

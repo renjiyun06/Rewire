@@ -1,9 +1,12 @@
-// Project requests carry the selected machine's binding. They never change
-// the open conversation or its poll sequence. Listings live only while open.
+// Filesystem requests use the machine binding. Project icons are metadata:
+// use the outline binding and an icon version, even when the host is offline.
 function createProjects(){
   const dialog=el("project-dialog"),form=el("project-form"),name=el("project-name"),path=el("project-path");
   const up=el("project-up"),go=el("project-go"),choices=el("project-choices"),save=el("project-save");
   const status=el("project-message"),icons=el("project-icons"),cancel=el("project-cancel");
+  const grid=el("project-grid"),tabs=el("project-icon-groups"),more=el("project-more");
+  const upload=el("project-upload"),file=el("project-file"),photo=el("project-photo");
+  const quick=["code","book","layers","terminal","database","globe","palette","box"];
   const branches=new Map();
   let edit=null;
   const failure={
@@ -11,17 +14,64 @@ function createProjects(){
     "project-denied":"目录不在允许范围内，或代理没有读取权限。","project-exists":"这台主机已有同名项目，请换个名称。",
     "project-timeout":"主机未及时响应，请重试。","project-full":"这台主机的项目数已达上限。",
     "invalid-appearance":"请检查名称和图标。",restricted:"当前设备无权浏览目录。",
+    "stale-project":"项目图标已在别处更新，请重新打开。","stale-group":"项目列表已变化，请重新打开。",
     reconnected:"主机连接已变化，请重新选择。",busy:"主机繁忙，请稍后重试。"
   };
   const unavailable=g=>g?.ready||g?.sessions?.some(s=>s.online)
     ?"请将目标主机的代理升级至 v0.30.0 或更高版本。":failure["host-offline"];
-  for(const key of ["code","book","layers","terminal","database","globe","palette","box"]){
-    const item=label("label",""),control=label("input","");
-    control.type="radio";control.name="icon";control.value=key;control.checked=key==="code";
-    item.title=symbols.get(key).dataset.title;
-    control.setAttribute("aria-label",item.title);
-    item.append(control,sessionIcon(key));icons.append(item);
+  function selectIcon(key){
+    edit.icon=key;edit.error="";
+    el("project-preview").replaceChildren(sessionIcon(key));
+    photo.setAttribute("aria-pressed",String(key===edit.photo));
+    for(const radio of grid.querySelectorAll("input"))radio.checked=radio.value===key;
+    validate();
   }
+  function drawIcons(){
+    const {expanded,category,icon}=edit;
+    more.setAttribute("aria-expanded",String(expanded));
+    more.querySelector("span").textContent=expanded?"收起":"更多图标";
+    tabs.hidden=!expanded;
+    for(const tab of tabs.children)tab.setAttribute("aria-pressed",String(tab.textContent===category));
+    const keys=expanded?[...symbols.keys()].filter(k=>symbols.get(k).dataset.group===category):quick.slice();
+    if(!expanded&&symbols.has(icon)&&!keys.includes(icon))keys[keys.length-1]=icon;
+    grid.replaceChildren();
+    for(const key of keys){
+      const item=label("label",""),control=label("input","");
+      control.type="radio";control.name="icon";control.value=key;control.checked=key===icon;
+      item.title=symbols.get(key).dataset.title;
+      control.setAttribute("aria-label",item.title);
+      control.addEventListener("change",()=>selectIcon(key));
+      item.append(control,sessionIcon(key));grid.append(item);
+    }
+  }
+  for(const category of categories)tabs.append(button(category,()=>{
+    edit.category=category;drawIcons();
+  }));
+  more.addEventListener("click",()=>{
+    edit.expanded=!edit.expanded;
+    if(edit.expanded)edit.category=symbols.get(edit.icon)?.dataset.group||edit.category;
+    drawIcons();
+  });
+  function setPhoto(key){
+    edit.photo=key;
+    photo.hidden=!key;photo.replaceChildren();
+    if(key)photo.append(sessionIcon(key));
+    upload.querySelector("span").textContent=key?"更换图片":"上传图标";
+  }
+  photo.addEventListener("click",()=>selectIcon(edit.photo));
+  upload.addEventListener("click",()=>file.click());
+  file.addEventListener("change",async()=>{
+    const draft=edit,image=file.files[0];
+    file.value="";
+    if(!draft||!image||draft.loading||draft.saving)return;
+    draft.loading=true;draft.error="";validate();
+    try{
+      const key=await thumbnail(image);
+      if(draft!==edit||!dialog.open)return;
+      setPhoto(key);selectIcon(key);
+    }catch(e){draft.error=e.message||"图片处理失败，请重试。"}
+    finally{draft.loading=false;if(draft===edit)validate()}
+  });
   async function request({owner,binding},packet){
     const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),8000);
     try{
@@ -31,7 +81,9 @@ function createProjects(){
         body:JSON.stringify({...packet,binding})});
       const data=await res.json();
       if(!res.ok||!data.ok)throw Error(failure[data.reason]||"目录请求失败，请重试。");
-      if(!canWrite||data.owner!==owner||data.binding!==binding||find(owner)?.group.projectBinding!==binding)
+      const group=find(owner)?.group;
+      const current=packet.op==="project-icon"?group?.outline?.binding:group?.projectBinding;
+      if(!canWrite||data.owner!==owner||data.binding!==binding||current!==binding)
         throw Error(failure.reconnected);
       return data;
     }catch(e){
@@ -41,19 +93,25 @@ function createProjects(){
   }
   function validate(){
     if(!edit)return;
-    const group=find(edit.owner)?.group,busy=edit.reading||edit.saving;
-    const stale=!canWrite||edit.binding!==group?.projectBinding;
+    const group=find(edit.owner)?.group,busy=edit.reading||edit.saving||edit.loading;
+    const project=edit.project,live=project&&group?.projects?.find(p=>p.id===project.id);
+    const stale=!canWrite||edit.binding!==(project?group?.outline?.binding:group?.projectBinding);
+    const changed=project&&(!live||live.iconVersion!==project.iconVersion);
     const title=name.value.trim();
-    const invalid=[...title].length>64||/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/u.test(title);
-    const duplicate=group?.projects?.some(p=>p.name===title);
-    status.textContent=stale?failure.reconnected:edit.error||(invalid?"名称限 1–64 个单行字符。":
-      duplicate?failure["project-exists"]:"浏览当前目录和子目录，仅显示名称和类型。");
+    const invalid=!project&&([...title].length>64||/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/u.test(title));
+    const duplicate=!project&&group?.projects?.some(p=>p.name===title);
+    status.textContent=stale?failure[project?"stale-group":"reconnected"]:changed&&!edit.saving?failure["stale-project"]:
+      edit.error||(edit.loading?"正在处理图片…":invalid?"名称限 1–64 个单行字符。":
+      duplicate?failure["project-exists"]:project?"":"浏览当前目录和子目录，仅显示名称和类型。");
     up.disabled=!!busy||stale||!edit.page?.path;
     go.disabled=!!busy||stale;
-    path.disabled=!!busy||stale;
-    name.disabled=icons.disabled=cancel.disabled=!!edit.saving;
-    save.disabled=!!busy||stale||invalid||!!duplicate||!title||!path.value.trim();
-    save.textContent=edit.saving?"正在创建…":"创建项目";
+    path.disabled=!!project||!!busy||stale;
+    name.disabled=!!project||!!edit.saving;
+    icons.disabled=!!edit.loading||!!edit.saving||!!changed||stale;
+    cancel.disabled=!!edit.saving;
+    save.disabled=!!busy||stale||!!changed||invalid||!!duplicate||
+      (project?edit.icon===project.icon:!title||!path.value.trim());
+    save.textContent=project?(edit.saving?"正在保存…":"保存"):(edit.saving?"正在创建…":"创建项目");
   }
   function button(title,fn){
     const b=label("button",title);b.type="button";b.addEventListener("click",fn);return b;
@@ -92,15 +150,25 @@ function createProjects(){
       }
     }
   }
-  function open(owner){
+  function open(owner,projectId){
     const group=find(owner)?.group;
     if(!canWrite||!group)return;
-    if(!group.projectBinding){notice(unavailable(group));return}
-    edit={owner,binding:group.projectBinding};
+    const project=projectId&&group.projects?.find(p=>p.id===projectId);
+    if(projectId&&(!project||!group.outline?.binding)){notice(failure["stale-group"]);return}
+    if(!project&&!group.projectBinding){notice(unavailable(group));return}
+    const icon=project?.icon||quick[0];
+    edit={owner,project,binding:project?group.outline.binding:group.projectBinding,
+      icon,expanded:!!project,category:symbols.get(icon)?.dataset.group||categories[0]};
+    el("project-title").textContent=project?"更换项目图标":"新建项目";
     el("project-host").textContent=agentTitle(group);
-    name.value=path.value="";
-    icons.querySelector("input").checked=true;
-    dialog.showModal();name.focus();pick("");
+    el("project-name-label").hidden=name.hidden=el("project-directory").hidden=!!project;
+    el("project-current").hidden=!project;
+    el("project-current").textContent=project?.name||"";
+    name.value=path.value=file.value="";
+    setPhoto(isPhoto(icon)?icon:null);drawIcons();selectIcon(icon);
+    dialog.showModal();el("project-body").scrollTop=0;
+    if(project)el("project-title").focus({preventScroll:true});
+    else{name.focus();pick("")}
   }
   up.addEventListener("click",()=>pick(edit.page.parent));
   go.addEventListener("click",()=>pick(path.value));
@@ -112,7 +180,8 @@ function createProjects(){
   dialog.addEventListener("cancel",e=>{if(edit?.saving)e.preventDefault()});
   dialog.addEventListener("close",()=>{
     if(dialog.open)return;
-    edit=null;choices.replaceChildren();name.value=path.value="";
+    edit=null;choices.replaceChildren();name.value=path.value=file.value="";
+    photo.replaceChildren();el("project-preview").replaceChildren();
   });
   form.addEventListener("submit",async e=>{
     e.preventDefault();validate();
@@ -120,8 +189,18 @@ function createProjects(){
     const draft=edit;
     draft.saving=true;draft.error="";validate();
     try{
+      if(draft.project){
+        const {project}=await request(draft,{op:"project-icon",project:draft.project.id,
+          iconVersion:draft.project.iconVersion??0,icon:draft.icon});
+        if(edit!==draft)return;
+        if(project?.id!==draft.project.id||project.icon!==draft.icon)throw Error(failure["stale-project"]);
+        const group=find(draft.owner).group;
+        group.projects=group.projects.map(p=>p.id===project.id&&(p.iconVersion??0)<=project.iconVersion?project:p);
+        dialog.close();repaint();sync();
+        return;
+      }
       const {project}=await request(draft,{op:"project-create",path:path.value,
-        name:name.value.trim(),icon:icons.querySelector(":checked").value});
+        name:name.value.trim(),icon:draft.icon});
       if(edit!==draft)return;
       const group=find(draft.owner).group;
       if(!group.projects.some(p=>p.id===project.id))group.projects.push(project);
@@ -129,6 +208,7 @@ function createProjects(){
         group.outline.folders.push({id:project.id,name:project.name,parent:"",project:true});
       dialog.close();
       expand(group,project,[]);
+      sync();
       [...picker.querySelectorAll("[data-project]")].find(b=>b.dataset.project===project.id)?.scrollIntoView({block:"nearest"});
     }catch(e){draft.error=e.message}
     finally{draft.saving=false;validate()}
@@ -198,7 +278,7 @@ function createProjects(){
         if(kind==="dir"){directory([...parts,name],body);continue}
         const leaf=label("div","","project-leaf");
         leaf.title=kind==="file"?name:name+" · 链接或特殊文件，无法展开";
-        const glyph=kind==="file"?actionIcon(fileIconName(name),"session-symbol"):sessionIcon("link");
+        const glyph=kind==="file"?fileTypeIcon(name,"session-symbol"):sessionIcon("link");
         leaf.append(glyph,label("span",name,"pick-name"));
         body.append(leaf);
       }

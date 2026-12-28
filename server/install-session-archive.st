@@ -17,7 +17,7 @@ load := [ :behavior :selectors | | cls path methods |
 load value: RwSession value: #(isArchived archivedAt archiveBinding archiveVersion setArchivedUnderLock:
     pinOrder pinBinding setPinnedUnderLock:
     contextBinding: contextIssueFor: dispatch:question:from: executionSettings:ifVersion: remember:request:).
-load value: RwNode value: #(projects addProject:icon:path: sessionOutline replaceFolders:members: placeSession:inFolder:
+load value: RwNode value: #(projects addProject:icon:path: project:icon:ifVersion: sessionOutline replaceFolders:members: placeSession:inFolder:
     isProjectRoot: isOutlineParent: displayOutline: outlineChildrenIn: orderChildren:in:).
 load value: RwRelay value: #(queue:onNode: sendMain:session:record: submitMixed:session:record:
     handle:from: addProjectsTo: requestProject:owner:viewer:peer: waitForProject:

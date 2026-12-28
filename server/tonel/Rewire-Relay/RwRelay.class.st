@@ -270,7 +270,7 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
     ^ lock critical: [ | configure creating writable targetId page view session profile issue |
         writable := self writableWebPeer: peer.
         (packet notNil and: [ writable not ]) ifTrue: [ ^ self reject: 'restricted' ].
-        (#('create-group' 'rename-group' 'move-group' 'dissolve-group' 'group-session' 'order-row') includes: op)
+        (#('create-group' 'rename-group' 'move-group' 'dissolve-group' 'group-session' 'order-row' 'project-icon') includes: op)
             ifTrue: [ ^ self webOrganize: packet owner: selectedId ].
         (#('pin' 'unpin') includes: op) ifTrue: [
             ^ self webPin: packet session: selectedId ].
@@ -861,7 +861,7 @@ RwRelay >> permitsSettings: settings on: record [
 RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     "Recheck ownership on each poll. An outstanding take must not survive an exit or upgrade."
     | current result organizing |
-    organizing := #('create-group' 'rename-group' 'move-group' 'dissolve-group' 'group-session' 'order-row') includes: op.
+    organizing := #('create-group' 'rename-group' 'move-group' 'dissolve-group' 'group-session' 'order-row' 'project-icon') includes: op.
     (organizing or: [ #('browse' 'configure' 'new-context' 'pause' 'resume' 'cancel-call' 'appearance' 'create-session' 'voice-block' 'archive' 'unarchive' 'pin' 'unpin') includes: op ]) ifTrue: [ self expire ].
     current := online detect: [ :entry | (entry at: #instance) = instance ]
         ifNone: [ ^ self reject: 'register' ].
@@ -884,6 +884,8 @@ RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     op = 'browse' ifTrue: [ ^ self browse: data record: current ].
     organizing ifTrue: [ | packet owner |
         (current at: #sessionGroups ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'invalid-op' ].
+        (op = 'project-icon' and: [ (current at: #projectVersion ifAbsent: [ false ]) not ])
+            ifTrue: [ ^ self reject: 'invalid-op' ].
         owner := data at: 'owner' ifAbsent: [ ^ self reject: 'invalid-request' ].
         owner isString ifFalse: [ ^ self reject: 'invalid-request' ].
         packet := data copy.
@@ -1777,6 +1779,14 @@ RwRelay >> webOrganize: packet owner: ownerId [
     (packet at: 'binding' ifAbsent: [ nil ]) = (outline at: 'binding')
         ifFalse: [ ^ self reject: 'stale-group' ].
     op := packet at: 'op'.
+    op = 'project-icon' ifTrue: [
+        packet keys asSet = #('op' 'binding' 'project' 'icon' 'iconVersion') asSet
+            ifFalse: [ ^ self reject: 'invalid-request' ].
+        result := node project: (packet at: 'project') icon: (packet at: 'icon')
+            ifVersion: (packet at: 'iconVersion').
+        result isString ifTrue: [ ^ self reject: result ].
+        ^ { 'ok' -> true. 'owner' -> ownerId. 'binding' -> (outline at: 'binding').
+            'project' -> result } asDictionary ].
     op = 'order-row' ifTrue: [ ^ self orderWebRow: packet on: node ].
     op = 'group-session'
         ifTrue: [
@@ -2601,8 +2611,7 @@ RwRelay >> requestProject: packet owner: owner viewer: viewer peer: peer [
             title := packet at: 'name'.
             icon := packet at: 'icon'.
             (path notEmpty and: [ title isString and: [ title = title trimBoth and: [
-                icon isString and: [ icon size <= 32 and: [
-                    node mainSession acceptsAppearanceName: title icon: icon ] ] ] ] ])
+                node mainSession acceptsAppearanceName: title icon: icon ] ] ])
                 ifFalse: [ ^ self reject: 'invalid-appearance' ].
             action := 'check' ] ].
     waits := producer at: #projectWaits ifAbsentPut: [ OrderedCollection new ].

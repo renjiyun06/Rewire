@@ -114,6 +114,23 @@ RwNode >> addProject: title icon: icon path: path [
     ^ item
 ]
 
+{ #category : 'projects' }
+RwNode >> project: projectId icon: icon ifVersion: version [
+    "Under the relay lock. Keep previously published directory snapshots immutable.
+    Icon changes do not invalidate group moves or trigger a filesystem request."
+    | index old item |
+    index := self projects findFirst: [ :each | (each at: 'id') = projectId ].
+    index = 0 ifTrue: [ ^ 'project-missing' ].
+    old := projects at: index.
+    (version isInteger and: [ version = (old at: 'iconVersion' ifAbsent: [ 0 ]) ])
+        ifFalse: [ ^ 'stale-project' ].
+    (self mainSession acceptsSessionIcon: icon) ifFalse: [ ^ 'invalid-appearance' ].
+    (old at: 'icon') = icon ifTrue: [ ^ old ].
+    item := old copy at: 'icon' put: icon; at: 'iconVersion' put: version + 1; yourself.
+    projects := projects copy at: index put: item; yourself.
+    ^ item
+]
+
 { #category : 'session groups' }
 RwNode >> isProjectRoot: id [
     ^ id isString and: [ self projects anySatisfy: [ :each | (each at: 'id') = id ] ]

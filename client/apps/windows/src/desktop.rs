@@ -1516,7 +1516,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     if s.in_chat() && s.usage_open {
         return root.child(context_ui::panel(s));
     }
-    if let Some(overlay) = projects::dialog(s) {
+    if let Some(overlay) = projects::dialog(s, cx.window_size()) {
         return root.child(overlay);
     }
     if let Some(overlay) = folders::overlay(s) {

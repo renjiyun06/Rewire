@@ -42,6 +42,9 @@ impl Branch {
 }
 
 impl State {
+    pub(super) fn icons_mut(&mut self) -> Option<&mut session_editor::IconPicker> {
+        self.editor.as_mut().map(|e| &mut e.icons)
+    }
     pub(super) fn editing(&self) -> bool {
         self.editor.is_some()
     }
@@ -73,8 +76,25 @@ struct Editor {
     anchor: String,
     name: TextEdit,
     path: TextEdit,
-    icon: &'static str,
+    existing: Option<Project>,
+    icons: session_editor::IconPicker,
     picker: Read,
+}
+
+impl Editor {
+    // Editing an icon is a host metadata change and works without a directory connection.
+    fn host<'a>(&self, groups: &'a [Group]) -> Option<&'a Group> {
+        if self.existing.is_some() {
+            groups.iter().find(|g| {
+                agent_id(g) == self.owner
+                    && g.outline
+                        .as_ref()
+                        .is_some_and(|o| o.binding == self.binding)
+            })
+        } else {
+            current(groups, &self.owner, &self.binding)
+        }
+    }
 }
 #[derive(Default)]
 struct Read {
@@ -92,7 +112,7 @@ impl Read {
         matches!(
             &self.loading,
             Some(Pending {
-                query: Query::Create { .. },
+                query: Query::Create { .. } | Query::SetIcon { .. },
                 ..
             })
         )
@@ -123,7 +143,7 @@ impl Read {
                 self.page = page;
                 self.error = None;
             }
-            Ok(Reply::Created(_)) => unreachable!(),
+            Ok(Reply::Created(_) | Reply::IconChanged(_)) => unreachable!(),
             Err(error) => self.error = Some(error),
         }
     }
@@ -135,12 +155,13 @@ fn start(s: &Desktop, tx: &mut Tx, owner: &str, binding: &str, query: Query) -> 
     let (sender, result) = mpsc::channel();
     let owner = owner.to_owned();
     let binding = binding.to_owned();
-    if s.projects
-        .branches
-        .values()
-        .filter(|r| r.loading.is_some())
-        .count()
-        >= 8
+    if !matches!(query, Query::SetIcon { .. })
+        && s.projects
+            .branches
+            .values()
+            .filter(|r| r.loading.is_some())
+            .count()
+            >= 8
     {
         let _ = sender.send(Err("正在读取多个目录，请稍后重试。".into()));
     } else if let Some(wire) = s.ctl.media_client() {
@@ -177,7 +198,8 @@ pub(super) fn open(s: &mut Desktop, tx: &mut Tx, owner: &str, anchor: &str) {
         anchor: anchor.to_owned(),
         name: TextEdit::new(""),
         path: TextEdit::new(""),
-        icon: "code",
+        existing: None,
+        icons: session_editor::IconPicker::new("code", false, None),
         picker: Read::default(),
     });
     tx.focus("project-name", false);
@@ -191,9 +213,33 @@ pub(super) fn open(s: &mut Desktop, tx: &mut Tx, owner: &str, anchor: &str) {
     )
 }
 
+pub(super) fn change_icon(s: &mut Desktop, tx: &mut Tx, owner: &str, id: &str, anchor: &str) {
+    s.folders.popup = None;
+    let Some((g, _)) = locate(&s.groups, owner) else {
+        return;
+    };
+    let Some(outline) = &g.outline else { return };
+    let Some(item) = g.projects.iter().find(|p| p.id == id) else {
+        return;
+    };
+    s.archive.issue = None;
+    s.projects.editor = Some(Editor {
+        owner: owner.into(),
+        binding: outline.binding.clone(),
+        host: agent_title(&s.groups, g),
+        anchor: anchor.into(),
+        name: TextEdit::new(&item.name),
+        path: TextEdit::new(""),
+        existing: Some(item.clone()),
+        icons: session_editor::IconPicker::new(&item.icon, true, s.session_images.get(&item.icon)),
+        picker: Read::default(),
+    });
+    tx.focus("project-toggle-icons", false);
+}
+
 fn request(s: &mut Desktop, tx: &mut Tx, q: Query) {
     let Some(e) = &s.projects.editor else { return };
-    if e.picker.loading.is_some() || current(&s.groups, &e.owner, &e.binding).is_none() {
+    if e.picker.loading.is_some() || e.host(&s.groups).is_none() {
         return;
     }
     let pending = start(s, tx, &e.owner, &e.binding, q);
@@ -239,10 +285,24 @@ pub(super) fn poll(s: &mut Desktop, tx: &mut Tx) -> bool {
     if let Some(e) = &mut s.projects.editor {
         if let Some(result) = e.picker.receive() {
             changed = true;
-            if current(&s.groups, &e.owner, &e.binding).is_none() {
+            if e.host(&s.groups).is_none() {
                 return true;
             }
             match result {
+                Ok(Reply::IconChanged(item)) => {
+                    if let Some(old) = s
+                        .groups
+                        .iter_mut()
+                        .find(|g| agent_id(g) == e.owner)
+                        .and_then(|g| g.projects.iter_mut().find(|p| p.id == item.id))
+                        && old.icon_version < item.icon_version
+                    {
+                        *old = item;
+                    }
+                    s.projects.editor = None;
+                    session_editor::refresh_images(s);
+                    s.ctl.request(Action::Refresh);
+                }
                 Ok(Reply::Created(item)) => {
                     let b = Branch {
                         owner: e.owner.clone(),
@@ -270,6 +330,7 @@ pub(super) fn poll(s: &mut Desktop, tx: &mut Tx) -> bool {
                         g.projects.push(item)
                     }
                     s.projects.editor = None;
+                    session_editor::refresh_images(s);
                     s.ctl.request(Action::Refresh);
                     expand(s, tx, &b, 0);
                     tx.scroll_into_view(b.key());
@@ -311,7 +372,7 @@ pub(super) fn complete_fixture(s: &mut Desktop, tx: &mut Tx, reply: Reply) -> Qu
 }
 
 #[cfg(all(test, feature = "ui-preview"))]
-pub(super) fn preview(s: &mut Desktop, picker: bool) {
+pub(super) fn preview(s: &mut Desktop, name: &str) {
     let g = &mut s.groups[1];
     let owner = agent_id(g).to_owned();
     let binding = "project-demo".to_string();
@@ -331,7 +392,7 @@ pub(super) fn preview(s: &mut Desktop, picker: bool) {
         },
         ..Default::default()
     };
-    if picker {
+    if name != "host-projects" {
         s.projects.editor = Some(Editor {
             owner,
             binding,
@@ -339,7 +400,8 @@ pub(super) fn preview(s: &mut Desktop, picker: bool) {
             anchor: "new-m1".into(),
             name: TextEdit::new("工作台"),
             path: TextEdit::new(directory),
-            icon: "code",
+            existing: None,
+            icons: session_editor::IconPicker::new("code", name == "host-project-icons", None),
             picker: listing(&[
                 ("docs", Kind::Dir),
                 ("src", Kind::Dir),
@@ -366,6 +428,7 @@ pub(super) fn preview(s: &mut Desktop, picker: bool) {
             id: "sample".into(),
             name: "工作台".into(),
             icon: "code".into(),
+            icon_version: 0,
             path: directory.into(),
         });
         s.projects.branches.insert(

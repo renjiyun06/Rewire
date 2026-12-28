@@ -235,9 +235,6 @@ pub(super) fn indent(depth: usize, width: f32) -> f32 {
 // inside the space that sessions and files leave before their icon.
 pub(super) const ICON_INSET: f32 = CHAT_NAV_INDENT - CONTROL_ICON;
 
-// Exact quarter turn of CHEVRON_DOWN in the same 24-unit view box. Rune's
-// icon raster is independent of a layout node's rotation.
-symbol!(FOLDED, "M9 6L15 12L9 18");
 pub(super) fn arrow(open: bool) -> El {
     row()
         .size(ICON_INSET, CHAT_NAV_HEIGHT)

@@ -56,6 +56,7 @@ async function exercise(browser,mobile){
     await checkFrame();
     if(mobile)await p.touchscreen.tap(5,5);else await p.keyboard.press("Escape");
     await panel.waitFor({state:"detached"});
+    assert.equal(await p.locator(".reply-download use").getAttribute("href"),"#file-icon-hex");
     await download(p.locator(".reply-download"),"示例.bin",Buffer.from(Uint8Array.from({length:256*1900},(_,i)=>i)));
     assert.deepEqual(errors,[]);
     console.log("PASS",browser.browserType().name(),mobile?"mobile":"desktop","inline preview, full image, original and file downloads, no external loads");

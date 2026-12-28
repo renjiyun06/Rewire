@@ -110,6 +110,23 @@ def run(port):
     assert tree()["folders"] == [dict(id=project, name=entry["name"], parent="", project=True)]
     assert group(desk("browse"), target)["outline"] == tree()
     assert not group(producer("browse"), target)["outline"]["folders"]
+    before = tree()
+    thumb = "rgba36:" + "////" * (36 * 36 * 4 // 3)
+    change = dict(op="project-icon", binding=before["binding"], project=project, iconVersion=0, icon=thumb)
+    web(target, change, 403, 2)
+    assert web(target, dict(change, binding="old"), 409)["reason"] == "stale-group"
+    assert web(target, dict(change, path="/other"), 409)["reason"] == "invalid-request"
+    assert web(local, dict(change, binding=group(web(), local)["outline"]["binding"]), 409)["reason"] == "project-missing"
+    for invalid in ["unknown", "rgba36:", thumb[:-1]+"!", "https://example.org/logo", 12]:
+        assert web(target, dict(change, icon=invalid), 409)["reason"] == "invalid-appearance"
+    assert host()["projects"] == [entry]
+    saved = web(target, change)["project"]
+    assert saved == dict(entry, icon=thumb, iconVersion=1)
+    assert web(target, dict(change, icon="code"), 409)["reason"] == "stale-project"
+    assert group(desk("browse"), target)["projects"] == [saved] and tree() == before
+    assert thumb not in str(group(web(peer=2), target))
+    entry = saved
+    print("PASS project thumbnails, preset validation, permissions, host isolation and stale saves", flush=True)
     packet = dict(op="create-session", binding=host()["createBinding"], name="项目内直接新建", icon="chat",
                   folder=project, outlineBinding=tree()["binding"])
     outer = organize("create-group", parent=project, name="研发")["folder"]
@@ -168,8 +185,22 @@ def run(port):
     assert tree()["members"][sid] == project
     assert group(desk("browse"), target)["outline"] == tree()
     assert group(web(), target)["projects"] == [entry]
+    before = tree()
+    entry = organize("project-icon", project=project, iconVersion=1, icon="book")["project"]
+    assert entry["icon"] == "book" and entry["iconVersion"] == 2 and tree() == before
+    assert group(desk("browse"), target)["projects"] == [entry]
+    edit_icon = dict(owner=target, project=project, binding=before["binding"], iconVersion=2, icon=thumb)
+    assert desk("project-icon", **dict(edit_icon, path="/other"))["reason"] == "invalid-request"
+    assert desk("project-icon", **dict(edit_icon, binding="old"))["reason"] == "stale-group"
+    entry = desk("project-icon", **edit_icon)["project"]
+    assert entry["iconVersion"] == 3 and entry["icon"] == thumb
+    assert host()["projects"] == [entry] and tree() == before
+    assert desk("project-icon", **dict(edit_icon, icon="code"))["reason"] == "stale-project"
+    assert organize("project-icon", 409, project=project, iconVersion=2, icon="code")["reason"] == "stale-project"
+    print("PASS offline desktop and web share project thumbnails and reject stale edits", flush=True)
     assert web(target, listing, 409)["reason"] == "host-offline"
     old = register(4, 0)
+    assert old("project-icon", **edit_icon)["reason"] == "invalid-op"
     assert web(target, pick, 409)["reason"] == "project-legacy"
     assert "projects" not in group(old("browse"), target)
     assert old("leave")["ok"]
@@ -222,6 +253,10 @@ def run(port):
             assert len(set(x[0] for x in p1["items"] + p2["items"])) == 78 and p2["next"] is None
             print("PASS real Rust node without an executor, metadata only, paging and filesystem boundary", flush=True)
             if "--browser" in sys.argv:
+                for name in ("app.js", "client.TS", "Main.java", "guide.md", "item.d.ts", "App.tsx",
+                             "view.jsx", "build.py", "style.css", "page.html", "main.go", "Dockerfile",
+                             ".gitignore", "package.json", "tsconfig.json", "data.json", "未知.weirdext"):
+                    (root / "demo/src" / name).touch()
                 parent = ""
                 for name in ("会话分组", "嵌套分组"):
                     binding = group(web(owner), owner)["outline"]["binding"]

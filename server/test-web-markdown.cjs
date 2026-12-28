@@ -9,7 +9,8 @@ new Function(script); // Validate that embedding did not corrupt the rest of the
 const start = script.indexOf("// The bundled lexer");
 const end = script.indexOf("function render(turns,force)",start);
 assert(start>=0 && end>start && !/<\/script/i.test(script));
-const {window} = new JSDOM("",{runScripts:"outside-only"});
+const layout = source.split("RwHomePage class >> chatLayout [\n    ^ '")[1].split("'\n]\n\n{ #category")[0].replaceAll("''","'");
+const {window} = new JSDOM(layout,{runScripts:"outside-only"});
 const icons = script.slice(script.indexOf("function svgIcon("),script.indexOf("function editable()"));
 const bubble = window.eval("(()=>{"+icons+script.slice(start,end)+";return bubble;})()");
 const sample = "# 周末散步计划\n\n**周六早上 8 点**，在老桥旁的面包店集合。\n\n## 随身清单\n\n- [ ] 水壶\n- [ ] 遮阳帽\n- [x] 一本用来夹落叶的笔记本\n\n> 如果下雨，就留在面包店，挑个靠窗的位置看雨。";
@@ -55,7 +56,7 @@ const sent=bubble("你","旧转录不应出现","mine",1798105124,[
 ]);
 const sentBody=sent.querySelector("p");
 assert.equal(sentBody.textContent,"开头🙂 语音 00:02语音 01:00:01 后\n附件<img src=x>.pdf普通音频.wav结尾");
-assert.deepEqual([...sentBody.querySelectorAll("use")].map(x=>x.getAttribute("href")),["#rw-mic","#rw-mic","#rw-pdf","#rw-sound"]);
+assert.deepEqual([...sentBody.querySelectorAll("use")].map(x=>x.getAttribute("href")),["#rw-mic","#rw-mic","#file-icon-pdf","#file-icon-audio"]);
 assert.equal(sentBody.querySelectorAll(".sent-part").length,4);
 assert(!/旧转录|隐藏/.test(sent.outerHTML));
 assert(!sent.querySelector("img,script,button,a"));

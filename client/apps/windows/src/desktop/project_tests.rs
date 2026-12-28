@@ -2,6 +2,53 @@ use super::activity_tests::{press, rect, settle};
 use crate::wire::projects::{Kind, Listing, Project, Query, Reply};
 use rune::{Env, Runtime};
 
+#[test]
+fn file_types_match_web_names_and_longest_suffix() {
+    for (name, expected) in [
+        ("app.Js", "javascript"),
+        ("类型.ts", "typescript"),
+        ("app.d.TS", "typescript-def"),
+        ("View.tsx", "react_ts"),
+        ("Main.java", "java"),
+        ("手册.md", "markdown"),
+        ("README.md", "readme"),
+        ("package.json", "nodejs"),
+        ("tsconfig.json", "tsconfig"),
+        ("Dockerfile", "docker"),
+        (".gitignore", "git"),
+        ("data.json", "json"),
+        ("表格.XLSX", "table"),
+        ("archive.tar.gz", "zip"),
+    ] {
+        let icon = composer::file_icon(name);
+        assert_eq!(icon.name, format!("file-icon-{expected}"), "{name}");
+        assert!(icon.view_box().is_some());
+    }
+    for unknown in ["file.weirdext", "unknown", "file.js."] {
+        assert_eq!(composer::file_icon(unknown).name, FILE.name);
+    }
+}
+
+#[test]
+fn project_thumbnails_follow_the_directory_cache() {
+    let (mut s, _rx) = fixture();
+    let mut event = sample(true);
+    let photo = format!("rgba36:{}", "/".repeat(6912));
+    if let Event::Chat(page, _, _) = &mut event {
+        page.groups[1].projects.push(Project {
+            icon_version: 0,
+            id: "p".into(),
+            name: "上传图标".into(),
+            icon: photo.clone(),
+            path: "/demo".into(),
+        });
+    }
+    s.receive(event);
+    assert!(s.session_images.contains_key(&photo));
+    s.receive(sample(true));
+    assert!(!s.session_images.contains_key(&photo));
+}
+
 fn sample(connected: bool) -> Event {
     let mut event = update(Some("a"), true);
     if let Event::Chat(page, _, _) = &mut event {
@@ -65,6 +112,7 @@ fn remote_picker_creates_a_project_and_expands_without_switching_chats() {
         );
         press(&mut rt, "project-save");
         let item = Project {
+            icon_version: 0,
             id: "p".into(),
             name: "设计".into(),
             icon: "book".into(),
@@ -110,7 +158,7 @@ fn remote_picker_creates_a_project_and_expands_without_switching_chats() {
 }
 
 #[test]
-fn project_menu_only_offers_new_children_and_folds_files_with_sessions() {
+fn project_menu_protects_root_and_folds_files_with_sessions() {
     use crate::wire::Change;
     for create in [true, false] {
         let (mut s, rx) = fixture();
@@ -118,6 +166,7 @@ fn project_menu_only_offers_new_children_and_folds_files_with_sessions() {
         s.draft = TextEdit::new("保留草稿");
         let g = &mut s.groups[1];
         g.projects.push(Project {
+            icon_version: 0,
             id: "p".into(),
             name: "工作台".into(),
             icon: "book".into(),
@@ -145,6 +194,7 @@ fn project_menu_only_offers_new_children_and_folds_files_with_sessions() {
             assert!(rect(&rt, row).is_none());
         }
         press(&mut rt, "folder-more-p");
+        assert!(rect(&rt, "project-change-icon").is_some());
         for key in [
             "folder-move",
             "folder-dissolve",
@@ -180,6 +230,120 @@ fn project_menu_only_offers_new_children_and_folds_files_with_sessions() {
 }
 
 #[test]
+fn expanded_project_picker_scrolls_but_keeps_actions_in_place() {
+    for scale in [1., 1.25, 2.] {
+        let (mut s, _rx) = fixture();
+        s.receive(sample(true));
+        let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, scale));
+        settle(&mut rt);
+        press(&mut rt, "new-b");
+        press(&mut rt, "project-new");
+        complete(&mut rt, page("/work", &[("src", Kind::Dir)]));
+        press(&mut rt, "project-name");
+        rt.paste("图标示例");
+        press(&mut rt, "project-toggle-icons");
+        press(&mut rt, "appearance-group-2");
+        press(&mut rt, "appearance-icon-rocket");
+        let card = rect(&rt, "project-card").unwrap();
+        let save = rect(&rt, "project-save").unwrap();
+        assert!(card[1] >= 0. && card[1] + card[3] <= 535.5, "{card:?}");
+        let [x, y, _, _] = rect(&rt, "project-body").unwrap();
+        let icon_y = rect(&rt, "project-toggle-icons").unwrap()[1];
+        rt.wheel_xy(x + 20., y + 48., 0., -220.);
+        settle(&mut rt);
+        assert!(rect(&rt, "project-toggle-icons").is_none_or(|r| r[1] < icon_y));
+        assert_eq!(rect(&rt, "project-save"), Some(save));
+        press(&mut rt, "project-save");
+        let made = Project {
+            id: "p".into(),
+            name: "图标示例".into(),
+            icon: "rocket".into(),
+            icon_version: 0,
+            path: "/work".into(),
+        };
+        assert!(
+            matches!(complete(&mut rt,Reply::Created(made)), Query::Create{icon,..} if icon=="rocket")
+        );
+    }
+}
+
+#[test]
+fn offline_project_icon_upload_uses_outline_without_opening_files() {
+    let (mut s, rx) = fixture();
+    s.receive(sample(false));
+    s.draft = TextEdit::new("保留草稿");
+    let g = &mut s.groups[1];
+    let project = Project {
+        id: "p".into(),
+        name: "设计".into(),
+        icon: "book".into(),
+        icon_version: 4,
+        path: "/demo".into(),
+    };
+    g.projects.push(project.clone());
+    g.outline
+        .as_mut()
+        .unwrap()
+        .folders
+        .push(crate::wire::Folder {
+            id: "p".into(),
+            name: "设计".into(),
+            parent: String::new(),
+            project: true,
+        });
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.25));
+    settle(&mut rt);
+    press(&mut rt, "folder-more-p");
+    press(&mut rt, "project-change-icon");
+    assert!(rect(&rt, "project-path").is_none());
+    press(&mut rt, "appearance-icon-star");
+    press(&mut rt, "project-cancel");
+    assert_eq!(rt.state.groups[1].projects[0], project);
+    press(&mut rt, "folder-more-p");
+    press(&mut rt, "project-change-icon");
+    press(&mut rt, "appearance-upload");
+    let dialog = &rt.file_dialog().unwrap().1;
+    assert!(!dialog.add_to_recent);
+    assert_eq!(dialog.title.as_str(), "选择项目图标");
+    rt.resolve_file_dialog(Some(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("assets/rewire.png"),
+    ))
+    .unwrap();
+    // Rune dispatches the picker callback on the next frame.
+    settle(&mut rt);
+    for _ in 0..200 {
+        let mut done = false;
+        rt.update(|s, tx| done = session_editor::poll(s, tx));
+        if done {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    settle(&mut rt);
+    assert_eq!(rt.state.projects.icons_mut().unwrap().feedback, None);
+    let photo = rt.state.projects.icons_mut().unwrap().icon.clone();
+    assert!(photo.starts_with("rgba36:") && photo.len() == 6919);
+    press(&mut rt, "project-save");
+    let updated = Project {
+        icon: photo.clone(),
+        icon_version: 5,
+        ..project
+    };
+    assert!(
+        matches!(complete(&mut rt,Reply::IconChanged(updated.clone())),
+        Query::SetIcon{project,version:4,icon} if project=="p" && icon==photo)
+    );
+    assert_eq!(rt.state.groups[1].projects[0], updated);
+    assert!(rt.state.session_images.contains_key(&photo));
+    assert_eq!(rt.state.draft.text, "保留草稿");
+    assert!(matches!(rx.try_recv(), Ok(Action::Refresh)) && rx.try_recv().is_err());
+}
+
+#[test]
 fn project_and_group_icons_and_titles_share_columns_at_each_depth() {
     for (width, scale) in [(664., 1.), (740., 1.25), (940., 2.)] {
         let (mut s, _rx) = fixture();
@@ -196,6 +360,7 @@ fn project_and_group_icons_and_titles_share_columns_at_each_depth() {
             .unwrap(),
         );
         g.projects.push(Project {
+            icon_version: 0,
             id: "p".into(),
             name: "目录项目".into(),
             icon: "book".into(),

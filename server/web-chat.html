@@ -1,6 +1,7 @@
 <svg width="0" height="0" aria-hidden="true" style="position:absolute;visibility:hidden">
   @ACTION_ICONS@
   @SESSION_ICONS@
+  @FILE_ICONS@
 </svg>
 <template id="web-logout"><button type="button" data-web-logout hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m6-13 5 5-5 5m-8-5h13"/></svg>退出登录<span data-web-name></span></button></template>
 <main id="session" class="room" aria-label="对话">
@@ -155,23 +156,45 @@
     <button type="button" role="menuitem" data-command="session"><svg aria-hidden="true"><use href="#rw-chat"/></svg>新建会话</button>
     <button type="button" role="menuitem" data-command="create-group"><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>新建分组</span></button>
     <button type="button" role="menuitem" data-command="project"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>新建项目</button>
+    <button type="button" role="menuitem" data-command="project-icon" hidden><svg aria-hidden="true"><use href="#rw-edit"/></svg>更换项目图标</button>
     <button type="button" role="menuitem" data-command="rename-group"><svg aria-hidden="true"><use href="#rw-edit"/></svg>重命名</button>
     <button type="button" role="menuitem" data-command="move-group"><svg aria-hidden="true"><use href="#session-icon-branch"/></svg>移动分组</button>
     <button type="button" role="menuitem" data-command="dissolve-group"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>解散分组</button>
   </div>
   <dialog id="project-dialog" aria-labelledby="project-title" aria-describedby="project-host">
     <form id="project-form" autocomplete="off">
-      <header><h2 id="project-title">新建项目</h2><p id="project-host"></p></header>
-      <label for="project-name">项目名称</label>
-      <input id="project-name" maxlength="128" spellcheck="false" placeholder="输入项目名称" required>
-      <fieldset id="project-icons"><legend>项目图标</legend></fieldset>
-      <label for="project-path">项目目录</label>
-      <div class="project-path-bar">
-        <button id="project-up" type="button" aria-label="上一级" title="上一级"><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg></button>
-        <input id="project-path" aria-label="目标主机上的目录" placeholder="选择目录或粘贴路径" spellcheck="false" maxlength="4096">
-        <button id="project-go" type="button">前往</button>
+      <header><h2 id="project-title" tabindex="-1">新建项目</h2><p id="project-host"></p></header>
+      <div id="project-body" class="sheet-body">
+        <label for="project-name" id="project-name-label">项目名称</label>
+        <div class="project-identity">
+          <span id="project-preview" aria-hidden="true"></span>
+          <input id="project-name" maxlength="128" spellcheck="false" placeholder="输入项目名称" required>
+          <bdi id="project-current" hidden></bdi>
+        </div>
+        <fieldset id="project-icons" aria-labelledby="project-icon-label">
+          <div class="project-icon-heading">
+            <span id="project-icon-label">项目图标</span>
+            <button type="button" id="project-more" aria-expanded="false" aria-controls="project-icon-groups project-grid"><span>更多图标</span><svg aria-hidden="true"><use href="#rw-chevron-down"/></svg></button>
+          </div>
+          <div id="project-icon-groups" role="group" aria-label="图标分类" hidden></div>
+          <div id="project-grid"></div>
+          <div class="project-upload-row">
+            <button type="button" id="project-photo" aria-label="使用这张图片" hidden></button>
+            <input id="project-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+            <button type="button" id="project-upload"><svg aria-hidden="true"><use href="#rw-upload"/></svg><span>上传图标</span></button>
+            <span>PNG、JPG 或 WebP，最大 5 MB</span>
+          </div>
+        </fieldset>
+        <div id="project-directory">
+          <label for="project-path">项目目录</label>
+          <div class="project-path-bar">
+            <button id="project-up" type="button" aria-label="上一级" title="上一级"><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg></button>
+            <input id="project-path" aria-label="目标主机上的目录" placeholder="选择目录或粘贴路径" spellcheck="false" maxlength="4096">
+            <button id="project-go" type="button">前往</button>
+          </div>
+          <div id="project-choices" role="group" aria-label="可选目录"></div>
+        </div>
       </div>
-      <div id="project-choices" role="group" aria-label="可选目录"></div>
       <p id="project-message" role="status"></p>
       <footer><button id="project-cancel" type="button">取消</button>
         <button id="project-save" type="submit">创建项目</button></footer>

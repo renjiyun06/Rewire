@@ -543,7 +543,7 @@ function createMedia(){
     }else{
       button.className="reply-download";
       button.title="下载 "+file.name;
-      button.append(actionIcon(fileIconName(file.name),"sent-icon"),label("bdi",alt),label("small","下载"));
+      button.append(fileTypeIcon(file.name),label("bdi",alt),label("small","下载"));
       button.onclick=async()=>{
         button.disabled=true;
         try{await open({...file,kind:"file"})}finally{button.disabled=false}

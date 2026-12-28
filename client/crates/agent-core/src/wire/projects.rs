@@ -9,6 +9,8 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub icon: String,
+    #[serde(default, rename = "iconVersion")]
+    pub icon_version: u64,
     pub path: String,
 }
 
@@ -50,6 +52,13 @@ pub enum Query {
         name: String,
         icon: String,
     },
+    #[serde(rename = "project-icon")]
+    SetIcon {
+        project: String,
+        #[serde(rename = "iconVersion")]
+        version: u64,
+        icon: String,
+    },
     #[serde(rename = "project-list")]
     List {
         project: String,
@@ -62,6 +71,7 @@ pub enum Query {
 pub enum Reply {
     Page(Listing),
     Created(Project),
+    IconChanged(Project),
 }
 impl Wire {
     pub fn project(&self, owner: &str, binding: &str, query: &Query) -> Result<Reply> {
@@ -81,6 +91,21 @@ impl Wire {
                 "项目回执无效"
             );
             return Ok(Reply::Created(item));
+        }
+        if let Query::SetIcon {
+            project,
+            version,
+            icon,
+        } = query
+        {
+            let item: Project = serde_json::from_value(reply["project"].clone())?;
+            ensure!(
+                item.id == *project
+                    && item.icon == *icon
+                    && Some(item.icon_version) == version.checked_add(1),
+                "项目图标回执无效"
+            );
+            return Ok(Reply::IconChanged(item));
         }
         let page: Listing = serde_json::from_value(reply["page"].clone())?;
         ensure!(

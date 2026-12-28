@@ -13,25 +13,22 @@ use std::{
 const LIMIT: usize = 8 * 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 16;
 const LIMIT_MESSAGE: &str = "最多 16 个附件，普通文件合计不超过 8 MiB。";
+include!("../../../../../design/generated/file-icons.rs");
+
 pub(super) fn file_icon(name: &str) -> &'static Icon {
-    match name
-        .rsplit_once('.')
-        .map(|(_, x)| x.to_ascii_lowercase())
-        .as_deref()
-        .unwrap_or("")
-    {
-        "pdf" => &PDF,
-        "xls" | "xlsx" | "csv" | "ods" | "tsv" => &SHEET,
-        "ppt" | "pptx" | "odp" => &SLIDES,
-        "zip" | "tar" | "rar" | "7z" | "gz" => &ARCHIVE,
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "heic" => &IMAGE,
-        "mp3" | "wav" | "m4a" | "flac" | "aac" | "ogg" => &SOUND,
-        "mp4" | "avi" | "mov" | "mkv" | "webm" => &MOVIE,
-        "json" | "rs" | "go" | "js" | "ts" | "py" | "java" | "xml" | "sql" | "html" | "css" => {
-            &CODE
-        }
-        _ => &FILE,
+    fn find(table: &[(&str, usize)], key: &str) -> Option<&'static Icon> {
+        let i = table.binary_search_by(|(name, _)| name.cmp(&key)).ok()?;
+        FILE_TYPES.get(table[i].1)
     }
+    // Full filenames first, then compound suffixes such as .d.ts before .ts.
+    let lower = name.to_ascii_lowercase();
+    find(FILE_NAMES, &lower)
+        .or_else(|| {
+            lower
+                .match_indices('.')
+                .find_map(|(dot, _)| find(FILE_EXTENSIONS, &lower[dot + 1..]))
+        })
+        .unwrap_or(&FILE)
 }
 fn time_label(ms: u64) -> String {
     clock_label(ms.div_ceil(1000))

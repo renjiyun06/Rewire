@@ -85,7 +85,7 @@ pub(in crate::desktop) fn folder_row(
         draggable(g, &f.id, &f.name, header)
     };
     let action = if f.project {
-        "新建会话或分组"
+        "新建会话、分组或更换项目图标"
     } else {
         "分组操作"
     };
@@ -227,7 +227,18 @@ pub(super) fn popup(s: &Desktop, g: &Group, t: &Target) -> El {
             !s.working,
             move |s, tx| projects::open(s, tx, &owner, &anchor),
         ));
-    } else if !project {
+    } else if project {
+        let owner = t.owner.clone();
+        let id = t.id.clone();
+        let anchor = key(g, &id);
+        menu = menu.child(caption::command(
+            "project-change-icon",
+            &EDIT,
+            "更换项目图标",
+            !s.working && g.projects.iter().any(|p| p.id == id),
+            move |s, tx| projects::change_icon(s, tx, &owner, &id, &anchor),
+        ));
+    } else {
         menu = menu
             .child(line())
             .child(action("folder-rename", &EDIT, "重命名分组", Mode::Rename))

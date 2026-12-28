@@ -87,7 +87,7 @@ function createSessionGroups(){
           const more=label("button","","group-more");
           more.type="button";more.dataset.manage=child.id;
           if(child.project){more.classList.add("project-add");more.append(actionIcon("add"))}
-          more.dataset.tip=child.project?"在「"+child.name+"」新建会话或分组":"分组操作";
+          more.dataset.tip=child.project?"在「"+child.name+"」新建会话、分组或更换项目图标":"分组操作";
           more.setAttribute("aria-label",child.project?more.dataset.tip:child.name+" 的分组操作");
           more.setAttribute("aria-controls","group-menu");
           more.setAttribute("aria-haspopup","menu");more.setAttribute("aria-expanded","false");
@@ -134,16 +134,30 @@ function createSessionGroups(){
     const group=find(owner)?.group,folder=button.dataset.manage||"";
     if(!group?.outline?.binding)return;
     const nested=!!folder&&!group.outline.folders.find(f=>f.id===folder)?.project;
-    popup={button,owner,folder};
+    popup={button,owner,folder,binding:group.outline.binding};
     button.setAttribute("aria-expanded","true");
     for(const item of menu.querySelectorAll("[data-command]")){
       const op=item.dataset.command;
       if(op==="session")item.disabled=!group.ready||!group.createBinding;
       else if(op==="project")item.hidden=!!folder;
+      else if(op==="project-icon")item.hidden=!folder||nested;
       else if(op==="create-group")item.querySelector("span").textContent=nested?"新建子分组":"新建分组";
       else item.hidden=!nested;
     }
     menu.hidden=false;placeMenu(menu,button,last);
+  }
+  // Polling can replace the row while the pointer is moving into its menu.
+  function restoreMenu(){
+    if(!popup)return;
+    const {owner,folder,binding}=popup,group=find(owner)?.group;
+    if(!canWrite||group?.outline?.binding!==binding)return hideMenu();
+    const button=[...picker.querySelectorAll('[aria-controls="group-menu"]')].find(b=>
+      folder?b.dataset.manage===folder&&b.parentElement.dataset.machine===owner:b.dataset.owner===owner);
+    if(!button?.offsetWidth)return hideMenu();
+    popup.button=button;
+    button.setAttribute("aria-expanded","true");
+    menu.querySelector('[data-command="session"]').disabled=!group.ready||!group.createBinding;
+    placeMenu(menu,button,false,false);
   }
   menu.addEventListener("keydown",e=>menuKeys(e,hideMenu));
   menu.addEventListener("click",e=>{
@@ -153,6 +167,7 @@ function createSessionGroups(){
     hideMenu(true);
     if(op==="session"){hostPage.close();openCreate(owner,folder)}
     else if(op==="project")projects.open(owner);
+    else if(op==="project-icon")projects.open(owner,folder);
     else open(op,owner,folder);
   });
   window.addEventListener("resize",()=>hideMenu());
@@ -422,6 +437,6 @@ function createSessionGroups(){
   });
   document.addEventListener("dragend",endDrag);
   window.addEventListener("blur",endDrag);
-  return {draw,canMove,canDrag,draggable,dragging:()=>!!drag,hideMenu,path,reveal,validate,finish,failed,
+  return {draw,canMove,canDrag,draggable,dragging:()=>!!drag,hideMenu,restoreMenu,path,reveal,validate,finish,failed,
     isEdit:op=>op==="order-row"||Object.hasOwn(titles,op)};
 }

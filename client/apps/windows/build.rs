@@ -2,7 +2,9 @@ fn main() {
     println!("cargo:rerun-if-changed=../../assets/rewire.ico");
     println!("cargo:rerun-if-changed=../../assets/rewire-dark.ico");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../../design/file-icons/LICENSE");
     let mut res = winresource::WindowsResource::new();
+    res.append_rc_content(r#"FILE_ICON_LICENSE RCDATA "../../../design/file-icons/LICENSE""#);
     res.set_icon("../../assets/rewire.ico")
         .set_icon_with_id("../../assets/rewire-dark.ico", "2")
         .set("FileDescription","Rewire Agent")

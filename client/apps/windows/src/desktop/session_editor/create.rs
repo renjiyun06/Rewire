@@ -41,14 +41,8 @@ pub(in crate::desktop) fn new_session(s: &mut Desktop, tx: &mut Tx, target: Crea
     let editor = Editor {
         mode: Mode::New { target },
         device,
-        expanded: false,
         name: TextEdit::new(&suggestion),
-        icon: "chat".into(),
-        category: 0,
-        upload: None,
-        loading: None,
-        feedback: None,
-        token: uuid::Uuid::new_v4(),
+        icons: IconPicker::new("chat", false, None),
     };
     show(s, tx, editor);
 }

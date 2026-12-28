@@ -6,7 +6,7 @@ mod create;
 mod dialog;
 mod photo;
 pub(super) use create::new_session;
-pub(super) use dialog::panel;
+pub(super) use dialog::{library_toggle, panel};
 include!("../../../../../design/generated/session-icons.rs");
 
 pub(super) fn pin_icon() -> &'static Icon {
@@ -30,14 +30,44 @@ enum Mode {
 pub(super) struct Editor {
     mode: Mode,
     device: String,
-    expanded: bool,
     pub(super) name: TextEdit,
-    icon: String,
+    icons: IconPicker,
+}
+
+// A modal owns its selection and pending decode. The session and project forms
+// use the same library, native file chooser, preview and thumbnail format.
+pub(super) struct IconPicker {
+    pub(super) expanded: bool,
+    pub(super) icon: String,
     category: usize,
     upload: Option<(String, Pixels)>,
     token: uuid::Uuid,
     loading: Option<Receiver<photo::Selection>>,
-    feedback: Option<&'static str>,
+    pub(super) feedback: Option<&'static str>,
+}
+
+impl IconPicker {
+    pub(super) fn new(key: &str, expanded: bool, image: Option<&Pixels>) -> Self {
+        Self {
+            expanded,
+            icon: key.into(),
+            category: ICONS.iter().position(|i| i.0 == key).unwrap_or(0) / PAGE_SIZE,
+            upload: image.map(|p| (key.into(), p.clone())),
+            token: uuid::Uuid::new_v4(),
+            loading: None,
+            feedback: None,
+        }
+    }
+    pub(super) fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+}
+
+fn active(s: &mut Desktop) -> Option<&mut IconPicker> {
+    match &mut s.appearance {
+        Some(e) => Some(&mut e.icons),
+        None => s.projects.icons_mut(),
+    }
 }
 pub(super) fn choice(key: &str) -> (&'static str, &'static str, &'static Icon) {
     ICONS
@@ -46,15 +76,19 @@ pub(super) fn choice(key: &str) -> (&'static str, &'static str, &'static Icon) {
         .copied()
         .unwrap_or(ICONS[0])
 }
-// Reuse the same pixel handles across refreshes and release images when no session references them.
+// Keep one pixel handle per photo while a session or project still references it.
 pub(super) fn refresh_images(s: &mut Desktop) {
     let mut previous = std::mem::take(&mut s.session_images);
-    for t in s.groups.iter().flat_map(Group::directory) {
-        if t.icon.starts_with(photo::PREFIX)
-            && !s.session_images.contains_key(&t.icon)
-            && let Some(image) = previous.remove(&t.icon).or_else(|| photo::pixels(&t.icon))
+    for key in s.groups.iter().flat_map(|g| {
+        g.directory()
+            .map(|s| &s.icon)
+            .chain(g.projects.iter().map(|p| &p.icon))
+    }) {
+        if key.starts_with(photo::PREFIX)
+            && !s.session_images.contains_key(key)
+            && let Some(image) = previous.remove(key).or_else(|| photo::pixels(key))
         {
-            s.session_images.insert(t.icon.clone(), image);
+            s.session_images.insert(key.clone(), image);
         }
     }
 }
@@ -69,24 +103,35 @@ pub(super) fn glyph(s: &Desktop, key: &str, color: &str) -> El {
     }
     icon(choice(key).2, CONTROL_ICON).color(c(color))
 }
-fn upload(s: &mut Desktop, tx: &mut Tx) {
-    let Some(edit) = &s.appearance else { return };
-    if s.working || edit.loading.is_some() {
+pub(super) fn upload(s: &mut Desktop, tx: &mut Tx) {
+    if s.working {
+        return;
+    }
+    let title = if s.appearance.is_some() {
+        "选择会话图标"
+    } else {
+        "选择项目图标"
+    };
+    let Some(edit) = active(s) else { return };
+    if edit.loading.is_some() {
         return;
     }
     let token = edit.token;
     tx.open_file(
         rune::FileDialogOptions {
-            title: "选择会话图标".into(),
+            title: title.into(),
             add_to_recent: false,
             ..Default::default()
         }
         .filter("PNG、JPG、WebP", &["png", "jpg", "jpeg", "webp"]),
         move |s: &mut Desktop, result, tx| {
-            let Some(e) = s.appearance.as_mut().filter(|e| e.token == token) else {
+            if s.working {
+                return;
+            }
+            let Some(e) = active(s).filter(|e| e.token == token) else {
                 return;
             };
-            if s.working || e.loading.is_some() {
+            if e.loading.is_some() {
                 return;
             }
             let path = match result {
@@ -100,7 +145,7 @@ fn upload(s: &mut Desktop, tx: &mut Tx) {
             let (sender, receiver) = mpsc::channel();
             // Each picker owns its receiver. Cancelling the editor discards any late image.
             if thread::Builder::new()
-                .name("session-icon".into())
+                .name("icon-thumbnail".into())
                 .spawn(move || {
                     let _ = sender.send(photo::read(&path));
                 })
@@ -116,7 +161,7 @@ fn upload(s: &mut Desktop, tx: &mut Tx) {
     );
 }
 pub(super) fn poll(s: &mut Desktop, tx: &mut Tx) -> bool {
-    let Some(e) = s.appearance.as_mut() else {
+    let Some(e) = active(s) else {
         return false;
     };
     let Some(rx) = &e.loading else { return false };
@@ -177,22 +222,13 @@ pub(super) fn open(s: &mut Desktop, tx: &mut Tx) {
         } else {
             format!("远程 · {}", agent_title(&s.groups, group))
         },
-        expanded: false,
         mode: Mode::Existing {
             id: t.id.clone(),
             binding: s.binding.clone().unwrap(),
             version: t.appearance_version.unwrap(),
         },
         name: TextEdit::new(&t.name),
-        icon: t.icon.clone(),
-        category: ICONS.iter().position(|i| i.0 == t.icon).unwrap_or(0) / PAGE_SIZE,
-        upload: s
-            .session_images
-            .get(&t.icon)
-            .map(|p| (t.icon.clone(), p.clone())),
-        loading: None,
-        token: uuid::Uuid::new_v4(),
-        feedback: None,
+        icons: IconPicker::new(&t.icon, false, s.session_images.get(&t.icon)),
     };
     show(s, tx, editor);
 }
@@ -279,7 +315,7 @@ fn intent<'a>(s: &'a Desktop, edit: &'a Editor) -> Intent<'a> {
             if let Some(error) = title_problem(title) {
                 return Intent::Problem(error);
             }
-            if entry.is_some_and(|t| t.name == title && t.icon == edit.icon) {
+            if entry.is_some_and(|t| t.name == title && t.icon == edit.icons.icon) {
                 return Intent::Unchanged;
             }
             Intent::Save {
@@ -293,7 +329,7 @@ fn intent<'a>(s: &'a Desktop, edit: &'a Editor) -> Intent<'a> {
 
 fn submit(s: &mut Desktop) {
     let Some(edit) = &s.appearance else { return };
-    if s.working || edit.loading.is_some() {
+    if s.working || edit.icons.loading() {
         return;
     }
     let title = edit.name.text.trim();
@@ -301,7 +337,7 @@ fn submit(s: &mut Desktop) {
         Intent::Create(target) => Action::CreateSession {
             target: target.clone(),
             name: title.into(),
-            icon: edit.icon.clone(),
+            icon: edit.icons.icon.clone(),
         },
         Intent::Open(t) => Action::Open(t.id.clone()),
         Intent::Save {
@@ -313,7 +349,7 @@ fn submit(s: &mut Desktop) {
             binding: binding.into(),
             version,
             name: title.into(),
-            icon: edit.icon.clone(),
+            icon: edit.icons.icon.clone(),
         },
         Intent::Problem(_) | Intent::Unchanged => return,
     };
@@ -322,7 +358,7 @@ fn submit(s: &mut Desktop) {
     s.ctl.request(action);
 }
 
-fn preview(edit: &Editor) -> El {
+pub(super) fn preview(edit: &IconPicker) -> El {
     match &edit.upload {
         Some((key, p)) if *key == edit.icon => picture(p, CONTROL_LARGE),
         _ => row()
@@ -334,7 +370,7 @@ fn preview(edit: &Editor) -> El {
     }
 }
 // Keep the thumbnail borderless and the surrounding hit area the size of a preset.
-fn uploaded_icon(edit: &Editor, busy: bool) -> Option<El> {
+fn uploaded_icon(edit: &IconPicker, busy: bool) -> Option<El> {
     let (key, pixels) = edit.upload.as_ref()?;
     let item = row()
         .key("appearance-custom")
@@ -357,7 +393,7 @@ fn uploaded_icon(edit: &Editor, busy: bool) -> Option<El> {
             .cursor(rune::Cursor::Pointer)
             .on_press(|s: &mut Desktop| {
                 if !s.working
-                    && let Some(e) = &mut s.appearance
+                    && let Some(e) = active(s)
                     && e.loading.is_none()
                     && let Some((key, _)) = &e.upload
                 {
@@ -367,8 +403,7 @@ fn uploaded_icon(edit: &Editor, busy: bool) -> Option<El> {
             }),
     )
 }
-fn library(s: &Desktop, edit: &Editor) -> El {
-    let busy = s.working || edit.loading.is_some();
+pub(super) fn library(edit: &IconPicker, busy: bool) -> El {
     let mut tabs = row()
         .w_full()
         .gap(SPACE_XS)
@@ -404,7 +439,7 @@ fn library(s: &Desktop, edit: &Editor) -> El {
                 .hover(c(if selected { WHITE } else { COLOR_HOVER }))
                 .on_press(move |s: &mut Desktop| {
                     if !s.working
-                        && let Some(e) = &mut s.appearance
+                        && let Some(e) = active(s)
                         && e.loading.is_none()
                     {
                         e.category = index;
@@ -417,7 +452,7 @@ fn library(s: &Desktop, edit: &Editor) -> El {
     for lane in ICONS[start..start + PAGE_SIZE].chunks(8) {
         let mut line = row().w_full().gap(SPACE_SM);
         for &(key, title, mark) in lane {
-            line = line.child(preset(edit, busy, (key, title, mark)));
+            line = line.child(preset(edit, busy, (key, title, mark)).grow(1.));
         }
         choices = choices.child(line);
     }
@@ -451,7 +486,7 @@ fn library(s: &Desktop, edit: &Editor) -> El {
         .child(files)
 }
 fn preset(
-    edit: &Editor,
+    edit: &IconPicker,
     busy: bool,
     (key, title, mark): (&'static str, &'static str, &'static Icon),
 ) -> El {
@@ -474,7 +509,7 @@ fn preset(
             .hover(c(if selected { ACTION } else { COLOR_HOVER }))
             .on_press(move |s: &mut Desktop| {
                 if !s.working
-                    && let Some(e) = &mut s.appearance
+                    && let Some(e) = active(s)
                     && e.loading.is_none()
                 {
                     e.icon = key.into();
