@@ -56,6 +56,19 @@ impl State {
         }
     }
 
+    // Host IDs and the account chat section are separate from outline group keys.
+    pub(super) fn toggle_section(&mut self, key: &str) {
+        if !self.folded.remove(key) {
+            self.folded.insert(key.to_owned());
+        }
+        self.remember();
+    }
+    pub(super) fn expand_section(&mut self, key: &str) {
+        if self.folded.remove(key) {
+            self.remember();
+        }
+    }
+
     pub(super) fn reveal(&mut self, tree: &Outline, id: &str) {
         let mut changed = false;
         for ancestor in tree.ancestors(tree.parent(id)) {
@@ -222,6 +235,16 @@ pub(super) fn indent(depth: usize, width: f32) -> f32 {
 // inside the space that sessions and files leave before their icon.
 pub(super) const ICON_INSET: f32 = CHAT_NAV_INDENT - CONTROL_ICON;
 
+// Exact quarter turn of CHEVRON_DOWN in the same 24-unit view box. Rune's
+// icon raster is independent of a layout node's rotation.
+symbol!(FOLDED, "M9 6L15 12L9 18");
+pub(super) fn arrow(open: bool) -> El {
+    row()
+        .size(ICON_INSET, CHAT_NAV_HEIGHT)
+        .center()
+        .child(icon(if open { &CHEVRON_DOWN } else { &FOLDED }, 14.).color(c(SUB)))
+}
+
 pub(super) fn branch_header(left: f32, open: bool, glyph: El, title: &str) -> El {
     row()
         .role("button")
@@ -234,19 +257,7 @@ pub(super) fn branch_header(left: f32, open: bool, glyph: El, title: &str) -> El
         .items_center()
         .pl(left)
         .gap(SPACE_SM)
-        .child(
-            row()
-                .items_center()
-                .gap(SPACE_XS)
-                .child(
-                    icon(
-                        if open { &CHEVRON_DOWN } else { &CHEVRON_RIGHT },
-                        ICON_INSET - SPACE_XS,
-                    )
-                    .color(c(SUB)),
-                )
-                .child(glyph),
-        )
+        .child(row().items_center().child(arrow(open)).child(glyph))
         .child(
             label(title, TYPE_UI, WEIGHT_GROUP, INK)
                 .min_w(0.)

@@ -28,18 +28,24 @@ RwWebAccess >> initialize [
 RwWebAccess >> loadFrom: root [
     "Build completely before publication. The owner is a single account reference,
     independent of machines, agent registrations, and executor threads."
-    | data accounts primary web script login |
+    | data accounts primary |
     data := STONJSON fromString: (root / 'workbench' / 'web' / 'users.json') contents.
     accounts := Dictionary new.
     (data at: 'users') keysAndValuesDo: [ :name :hash |
         accounts at: name put: (RwWebUser new initializeName: name hash: hash) ].
     primary := accounts at: (data at: 'owner').
-    web := root / 'server'.
-    script := (web / 'web-account.js') contents.
-    login := self loginPageFrom: root.
+    self refreshInterfaceFrom: root.
     RwWebSodium uniqueInstance initializeLibrary < 0 ifTrue: [ self error: 'Web authentication unavailable' ].
     users := accounts.
-    owner := primary.
+    owner := primary
+]
+
+{ #category : 'rendering' }
+RwWebAccess >> refreshInterfaceFrom: root [
+    "Reload only the presentation. Leave active accounts and login cookies alone."
+    | script login |
+    script := (root / 'server' / 'web-account.js') contents.
+    login := self loginPageFrom: root.
     accountScript := script.
     loginPage := login
 ]
@@ -166,11 +172,13 @@ RwWebAccess >> account: request key: key peer: peer server: server [
 
 { #category : 'rendering' }
 RwWebAccess >> pageFor: user [
-    | page identity response |
+    | page identity response chats |
     "Account names are restricted to letters, digits, dot, underscore and dash."
     identity := user ifNil: [ '' ] ifNotNil: [ user name ].
     page := user == owner ifTrue: [ RwHomePage html ] ifFalse: [ loginPage ].
-    page := page copyReplaceAll: '<body>' with: ('<body data-web-user="', identity, '">').
+    chats := user ifNil: [ '' ] ifNotNil: [
+        (self class propertyAt: #chats ifAbsent: [nil]) ifNil: [ '' ] ifNotNil: [ :store | store assets ] ].
+    page := page copyReplaceAll: '<body>' with: ('<body data-web-user="', identity, '">', chats).
     page := page copyReplaceAll: '</body>' with: ('<script>', accountScript, '</script></body>').
     response := ZnResponse ok: (ZnEntity html: page).
     response headers at: 'Cache-Control' put: 'no-store';
@@ -194,6 +202,10 @@ RwWebAccess >> authorize: request secure: secure peer: peer server: server [
         ^ result ].
     key := self keyFor: request.
     page ifTrue: [
+        (request method = #POST and: [
+            (request headers at: 'X-Rewire' ifAbsent: [nil]) = 'web-chats' ]) ifTrue: [
+            ^ (self class propertyAt: #chats ifAbsent: [ ^ server reply: nil status: 503 ])
+                handle: request user: (self userFor: key) accounts: users peer: peer server: server ].
         request method = #POST ifTrue: [ ^ self account: request key: key peer: peer server: server ].
         request method = #GET ifFalse: [ ^ server reply: nil status: 405 ].
         ^ self pageFor: (self userFor: key) ].

@@ -1,0 +1,78 @@
+<svg width="0" height="0" aria-hidden="true" style="position:absolute;visibility:hidden">
+  <!-- @DIRECT_ICONS_START@ -->
+  <symbol id="dm-icon-add" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M4 12H20M12 4V20"/></symbol>
+  <symbol id="dm-icon-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M9 5L2 12L9 19M2 12H21"/></symbol>
+  <symbol id="dm-icon-chat" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 4H18Q21 4 21 7V14Q21 17 18 17H10L4 21V17Q3 16 3 14V7Q3 4 6 4ZM8 9H16M8 12.5H13"/></symbol>
+  <symbol id="dm-icon-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M5 12L10 17L19 7"/></symbol>
+  <symbol id="dm-icon-chevron-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M6 9L12 15L18 9"/></symbol>
+  <symbol id="dm-icon-send" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" d="M12 19V5M5.5 11.5 12 5 18.5 11.5"/></symbol>
+  <!-- @DIRECT_ICONS_END@ -->
+</svg>
+<template id="dm-template">
+  <section id="dm-section" aria-label="用户聊天">
+    <div class="dm-heading">
+      <button id="dm-fold" type="button" aria-expanded="true" aria-controls="dm-list" aria-label="收起聊天">
+        <svg aria-hidden="true"><use href="#dm-icon-chevron-down"/></svg>
+        <svg aria-hidden="true"><use href="#dm-icon-chat"/></svg>
+        聊天<span class="dm-count" id="dm-total" hidden></span>
+      </button>
+      <button type="button" id="dm-new" aria-label="发起聊天" title="发起聊天" aria-haspopup="dialog" disabled>
+        <svg aria-hidden="true"><use href="#dm-icon-add"/></svg>
+      </button>
+    </div>
+    <div id="dm-list"></div>
+    <div id="dm-state" role="status" hidden></div>
+  </section>
+  <section id="dm-pane" aria-label="聊天内容" hidden>
+    <div id="dm-bar">
+      <button type="button" id="dm-back" aria-label="返回聊天列表" hidden>
+        <svg aria-hidden="true"><use href="#dm-icon-arrow-left"/></svg>
+      </button>
+      <h1 id="dm-title" tabindex="-1">聊天</h1>
+      <span id="dm-with"></span>
+    </div>
+    <div id="dm-feed" tabindex="0" role="log" aria-live="polite" aria-label="聊天记录">
+      <button id="dm-older" type="button" hidden>查看更早的消息</button>
+      <div id="dm-messages"></div>
+    </div>
+    <div id="dm-welcome" hidden>
+      <svg aria-hidden="true"><use href="#dm-icon-chat"/></svg>
+      <h2></h2><button type="button" id="dm-start">发起聊天</button>
+    </div>
+    <div id="dm-compose" hidden>
+      <div id="dm-alert" role="alert" hidden></div>
+      <button type="button" id="dm-latest" hidden>回到最新 ↓</button>
+      <div class="dm-box">
+        <textarea id="dm-text" rows="1" maxlength="8000" aria-label="聊天消息" placeholder="输入消息…"></textarea>
+        <div class="dm-tools">
+          <span id="dm-note" role="status"></span>
+          <button type="button" id="dm-send" aria-label="发送聊天消息" title="发送  Enter" disabled>
+            <svg aria-hidden="true"><use href="#dm-icon-send"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <dialog id="dm-dialog" aria-labelledby="dm-new-title">
+    <form id="dm-form">
+      <h2 id="dm-new-title">发起聊天</h2>
+      <label id="dm-peer-label" for="dm-peer">和谁聊</label>
+      <button type="button" id="dm-peer" role="combobox" aria-labelledby="dm-peer-label"
+              aria-expanded="false" aria-controls="dm-contacts" aria-haspopup="listbox" aria-required="true">
+        <span>选择用户</span>
+        <svg aria-hidden="true"><use href="#dm-icon-chevron-down"/></svg>
+      </button>
+      <div id="dm-contacts" role="listbox" aria-labelledby="dm-peer-label" hidden></div>
+      <template id="dm-contact">
+        <div role="option"><span></span><svg aria-hidden="true"><use href="#dm-icon-check"/></svg></div>
+      </template>
+      <label for="dm-subject">主题<span>选填</span></label>
+      <input id="dm-subject" type="text" maxlength="64" placeholder="未填写时显示对方名字" autocomplete="off">
+      <p id="dm-error" role="alert" hidden></p>
+      <div class="dm-buttons">
+        <button type="button" id="dm-cancel">取消</button>
+        <button type="submit" id="dm-create">开始聊天</button>
+      </div>
+    </form>
+  </dialog>
+</template>

@@ -9,11 +9,12 @@ install := [ :def | | behavior old |
     old := behavior compiledMethodAt: def selector ifAbsent: [ nil ].
     (old isNil or: [ old sourceCode withUnixLineEndings ~= def source withUnixLineEndings ])
         ifTrue: [ behavior compile: def source classified: def category ] ].
-#(RwWebSodium RwWebUser RwWebAccess) do: [ :name | | definitions |
+#(RwWebSodium RwWebUser RwWebAccess RwWebChats) do: [ :name | | definitions |
     definitions := TonelParser parseString: (tonel / 'Rewire-Web' / (name, '.class.st')) contents.
     (Smalltalk globals includesKey: name) ifFalse: [ definitions first loadWithLoader: loader ].
     definitions allButFirst do: install ].
 access := (Smalltalk globals at: #RwWebAccess) new loadFrom: root.
+(Smalltalk globals at: #RwWebChats) installFrom: root.
 methods := TonelParser parseString: (tonel / 'Rewire-Home' / 'RwHomePage.class.st') contents.
 methods do: [ :def |
     (def isMethodDefinition and: [ #(chatLayout chatScript chatStyles script) includes: def selector ])

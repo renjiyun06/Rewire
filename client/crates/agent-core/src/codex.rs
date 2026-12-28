@@ -134,9 +134,7 @@ impl Client {
         let settings = &lease.execution;
         let mut opts = settings.thread(&cfg.workspace);
         // Rewire instructions belong in the visible workspace AGENTS.md.
-        opts["config"]["mcp_servers"] = json!({"rewire":{"url":wire.mcp_url(),"required":true,
-                "enabled_tools":["rewire_eval"],"tools":{"rewire_eval":{"approval_mode":"approve"}},
-                "startup_timeout_sec":20,"tool_timeout_sec":60}});
+        opts["config"]["mcp_servers"] = cfg.mcp.codex(&wire.mcp_url());
         let method = if let Some(id) = &call.thread {
             opts["threadId"] = json!(id);
             opts["excludeTurns"] = json!(true);

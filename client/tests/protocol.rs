@@ -377,6 +377,7 @@ fn desktop_pin_and_archive_never_redirect_the_chat_poller() -> Result<()> {
     });
     let (ctl, rx) = Control::new(
         config::Config {
+            mcp: Default::default(),
             name: "LocalProbe".into(),
             workspace: std::env::current_dir()?,
         },
@@ -481,6 +482,7 @@ fn desktop_calls_route_over_the_local_registration() -> Result<()> {
     });
     let (ctl, rx) = Control::new(
         config::Config {
+            mcp: Default::default(),
             name: "LocalProbe".into(),
             workspace: std::env::current_dir()?,
         },
@@ -552,6 +554,7 @@ fn context_usage_calls_refresh_without_chat_revision_or_local_thread() -> Result
     });
     let (ctl, rx) = Control::new(
         config::Config {
+            mcp: Default::default(),
             name: "LocalProbe".into(),
             workspace: std::env::current_dir()?,
         },
@@ -1311,6 +1314,7 @@ fn fixture(modes: &[&str]) -> Result<(std::path::PathBuf, config::Config)> {
     Ok((
         exe,
         config::Config {
+            mcp: Default::default(),
             name: "LocalProbe".into(),
             workspace: dir,
         },
@@ -1803,6 +1807,12 @@ fn linux_service_calls_use_the_configured_server_and_leave_on_sigterm() -> Resul
         .mode(0o700)
         .recursive(true)
         .create(&ws)?;
+    let mcps = home.join(".config/rewire-agent");
+    fs::create_dir_all(&mcps)?;
+    fs::write(
+        mcps.join("mcp.json"),
+        r#"{"mcpServers":{"lab":{"command":"local-fixture","args":["a b"]},"docs":{"url":"https://example.org/mcp","headers":{"X-Api":"${FIXTURE_KEY}"}}}}"#,
+    )?;
     let exe = ws.join("codex");
     fs::copy(&mock, &exe)?;
     let agent = std::env::var_os("REWIRE_TEST_AGENT")
@@ -1825,6 +1835,7 @@ fn linux_service_calls_use_the_configured_server_and_leave_on_sigterm() -> Resul
             .env("REWIRE_CODEX", &exe)
             .env("REWIRE_ENDPOINT", &endpoint)
             .env("REWIRE_NAME", "LinuxFixture")
+            .env("FIXTURE_KEY", "fixture-secret")
             .env("REWIRE_TEST_MCP", format!("http://{endpoint}/mcp"));
         if root {
             c.uid(1000).gid(1000);
@@ -1874,6 +1885,14 @@ fn linux_service_calls_use_the_configured_server_and_leave_on_sigterm() -> Resul
     loop {
         let (s, p) = packet("/agent")?;
         assert_eq!(p["agent"], "LinuxFixture");
+        for local in [
+            "fixture-secret",
+            "local-fixture",
+            "example.org",
+            "mcpServers",
+        ] {
+            assert!(!p.to_string().contains(local));
+        }
         let op = p["op"].as_str().unwrap();
         let mut response = json!({"ok":true});
         match op {

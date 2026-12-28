@@ -14,6 +14,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub name: String,
+    #[serde(
+        rename = "mcpServers",
+        default,
+        skip_serializing_if = "crate::mcp::Servers::is_empty"
+    )]
+    pub mcp: crate::mcp::Servers,
     // Derived from the local profile, never from settings.json.
     #[serde(skip)]
     pub workspace: PathBuf,
@@ -30,6 +36,6 @@ impl Config {
             valid_name(&self.name),
             "代理名限 1–64 个字母、数字、下划线或短横线"
         );
-        Ok(())
+        self.mcp.validate()
     }
 }

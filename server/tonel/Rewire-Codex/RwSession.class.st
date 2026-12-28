@@ -575,3 +575,55 @@ RwSession >> waitingCalls [
     "Ordered, not yet started. Return calls, never the mutable jobs collection."
     ^ self invocationRelay waitingCallsFor: self
 ]
+
+{ #category : 'reply files' }
+RwSession >> storeReplyFiles: publications for: callId [
+    "Only completed, referenced files reach the private store. Names come
+    from the relay's UUID generator. Expose metadata, never the node path."
+    | item dir written files |
+    item := history detect: [ :row | (row at: 'id') = callId ].
+    dir := Smalltalk imageDirectory / 'reply-files'.
+    written := OrderedCollection new.
+    files := OrderedCollection new.
+    [ dir ensureCreateDirectory.
+      publications do: [ :pub | | meta path bytes |
+        meta := pub at: #meta.
+        path := dir / (meta at: 'id').
+        bytes := pub at: #bytes.
+        path exists ifTrue: [ self error: 'Duplicate resource id' ].
+        written add: path.
+        path binaryWriteStreamDo: [ :out | out nextPutAll: bytes ].
+        path size = bytes size ifFalse: [ self error: 'Incomplete reply file' ].
+        files add: meta deepCopy ].
+      item at: 'replyFiles' put: files asArray ]
+        on: Error do: [ :err |
+            written do: [ :p | [ p ensureDelete ] on: Error do: [ :ignored | ] ].
+            self error: '附件保存失败。请检查服务端存储，或移除引用后再次交回文字。' ]
+]
+
+{ #category : 'reply files' }
+RwSession >> replyFile: asset offset: offset limit: limit [
+    "The caller already checked access to this session. Resolve an opaque id
+    only through its committed turn. Read one slice, including after restart."
+    | thumb key |
+    thumb := asset endsWith: '-thumb'.
+    key := thumb ifTrue: [ asset allButLast: 6 ] ifFalse: [ asset ].
+    history reverseDo: [ :row |
+        row at: 'replyFiles' ifPresent: [ :files |
+            files do: [ :meta |
+                (meta at: 'id') = key ifTrue: [ | size start path bytes preview |
+                    preview := meta at: 'previewSize'.
+                    size := thumb ifTrue: [ preview ] ifFalse: [ meta at: 'size' ].
+                    ((size > 0 and: [ offset isInteger ]) and: [ offset between: 0 and: size - 1 ])
+                        ifFalse: [ ^ nil ].
+                    start := (thumb ifTrue: [ 0 ] ifFalse: [ preview ]) + offset.
+                    path := Smalltalk imageDirectory / 'reply-files' / (meta at: 'id').
+                    bytes := [ path binaryReadStreamDo: [ :input |
+                        input size = (preview + (meta at: 'size')) ifFalse: [ ^ nil ].
+                        input position: start.
+                        input next: (limit min: size - offset) ] ] on: Error do: [ :err | ^ nil ].
+                    bytes size = (limit min: size - offset) ifFalse: [ ^ nil ].
+                    ^ { 'ok' -> true. 'size' -> size. 'offset' -> offset.
+                        'data' -> (ZnBase64Encoder new encode: bytes) } asDictionary ] ] ] ].
+    ^ nil
+]

@@ -8,6 +8,7 @@ use std::{
 };
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 use zeroize::Zeroizing;
+pub mod chats;
 
 const CA: &[u8] = include_bytes!("../../../../server/nginx/public/rewire-ca.pem");
 const CHECK: Duration = Duration::from_secs(30);
@@ -20,6 +21,7 @@ pub struct Identity {
 }
 pub enum Command {
     Login(u64, String, SecretString),
+    Chat(u64, chats::Query),
     Logout,
 }
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -72,11 +74,19 @@ impl Web {
     }
 
     fn post(&self, body: &[u8], cookie: Option<&str>) -> Result<ureq::http::Response<ureq::Body>> {
+        self.request("web-account", body, cookie)
+    }
+    fn request(
+        &self,
+        api: &str,
+        body: &[u8],
+        cookie: Option<&str>,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
         let mut req = self
             .client
             .post(format!("{}/", self.origin))
             .header("Content-Type", "application/json")
-            .header("X-Rewire", "web-account")
+            .header("X-Rewire", api)
             .header("Origin", &self.origin);
         if let Some(cookie) = cookie {
             req = req.header("Cookie", cookie);
@@ -161,16 +171,30 @@ impl Web {
 
 // Only this worker owns the cookie. Replies carry an attempt number so closing a
 // pending sign-in or signing out cannot let a delayed response reopen the panel.
-pub fn run(rx: Receiver<Command>, notify: impl Fn(u64, Result<Identity>)) {
+pub fn run(
+    rx: Receiver<Command>,
+    notify: impl Fn(u64, Result<Identity>),
+    reply: impl Fn(u64, chats::Query, chats::Outcome),
+) {
     let host = crate::config::ENDPOINT.split_once(':').unwrap().0;
     let web = Web::new(format!("https://{host}:47664"), CA);
     let mut session: Option<(u64, Session)> = None;
+    let mut check = Instant::now();
     loop {
         let cmd = if let Some((id, active)) = &session {
-            match rx.recv_timeout(CHECK) {
+            // Frequent inbox polls must never postpone identity checks or expiry.
+            let now = Instant::now();
+            let deadline = check.min(active.started + LIFETIME);
+            let received = if now >= deadline {
+                Err(RecvTimeoutError::Timeout)
+            } else {
+                rx.recv_timeout(deadline - now)
+            };
+            match received {
                 Ok(cmd) => cmd,
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
+                    check = Instant::now() + CHECK;
                     let current = web
                         .as_ref()
                         .map_err(|e| *e)
@@ -191,6 +215,21 @@ pub fn run(rx: Receiver<Command>, notify: impl Fn(u64, Result<Identity>)) {
             let Ok(cmd) = rx.recv() else { break };
             cmd
         };
+        if let Command::Chat(attempt, query) = cmd {
+            if let Some((id, active)) = &session
+                && *id == attempt
+                && let Ok(w) = &web
+            {
+                let result = w.chat(active, &query);
+                if matches!(result, Err(chats::Error::Expired)) {
+                    session = None;
+                    notify(attempt, Err(Problem::Expired));
+                } else {
+                    reply(attempt, query, result);
+                }
+            }
+            continue;
+        }
         if let Some((_, active)) = session.take()
             && let Ok(w) = &web
         {
@@ -203,6 +242,7 @@ pub fn run(rx: Receiver<Command>, notify: impl Fn(u64, Result<Identity>)) {
                 .and_then(|w| w.login(&name, password))
             {
                 Ok(active) => {
+                    check = Instant::now() + CHECK;
                     notify(
                         id,
                         Ok(Identity {
@@ -262,5 +302,85 @@ mod tests {
             w.logout(&active.cookie);
             assert_eq!(w.identity(&active.cookie), Err(Problem::Expired));
         }
+        use chats::{Query, Reply};
+        let owner = w.login("demo", "demo-pass".into()).unwrap();
+        let viewer = w.login("viewer", "访客登录".into()).unwrap();
+        let outsider = w.login("peer", "peer-pass".into()).unwrap();
+        let uuid = || uuid::Uuid::new_v4().to_string();
+        let list = Query::List {
+            revision: String::new(),
+        };
+        let create = Query::Create {
+            peer: "demo".into(),
+            subject: "桌面互通".into(),
+            request: uuid(),
+        };
+        let Reply::Written(id) = w.chat(&viewer, &create).unwrap() else {
+            panic!()
+        };
+        assert!(matches!(w.chat(&viewer,&create),Ok(Reply::Written(again)) if again==id));
+        let send = Query::Send {
+            id: id.clone(),
+            text: "请确认\n报价".into(),
+            request: uuid(),
+        };
+        for _ in 0..2 {
+            assert!(matches!(w.chat(&viewer, &send), Ok(Reply::Written(_))))
+        }
+        let Reply::Inbox(inbox) = w.chat(&owner, &list).unwrap() else {
+            panic!()
+        };
+        assert!(inbox.writable && inbox.contacts.iter().any(|x| x == "viewer"));
+        let thread = inbox.threads.iter().find(|t| t.id == id).unwrap();
+        assert_eq!((thread.count, thread.unread), (1, 1));
+        assert!(matches!(
+            w.chat(
+                &owner,
+                &Query::List {
+                    revision: inbox.revision
+                }
+            ),
+            Ok(Reply::NoChange)
+        ));
+        let history = Query::History {
+            id: id.clone(),
+            after: None,
+            before: None,
+        };
+        assert!(matches!(
+            w.chat(&outsider, &history),
+            Err(chats::Error::Gone)
+        ));
+        assert!(
+            matches!(w.chat(&owner,&history),Ok(Reply::Messages(h)) if h.messages[0].text=="请确认\n报价")
+        );
+        w.chat(
+            &owner,
+            &Query::Read {
+                id: id.clone(),
+                through: 1,
+            },
+        )
+        .unwrap();
+        w.chat(
+            &owner,
+            &Query::Send {
+                id: id.clone(),
+                text: "已确认".into(),
+                request: uuid(),
+            },
+        )
+        .unwrap();
+        assert!(
+            matches!(w.chat(&viewer,&Query::History{id,after:Some(1),before:None}),
+           Ok(Reply::Messages(h)) if h.messages.len()==1&&h.messages[0].text=="已确认")
+        );
+        for active in [&owner, &viewer, &outsider] {
+            w.logout(&active.cookie)
+        }
+        assert!(matches!(
+            w.chat(&viewer, &history),
+            Err(chats::Error::Expired)
+        ));
     }
 }

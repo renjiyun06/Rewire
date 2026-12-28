@@ -232,6 +232,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
         .map(|(i, (question, answer))| Turn {
             request: None,
             parts: vec![],
+            reply_files: vec![],
             phase: String::new(),
             at: MessageTime::from_seconds(1798105124 + i as i64 * 120),
             answered_at: MessageTime::from_seconds(1798105200 + i as i64 * 120),
@@ -248,6 +249,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
             .map(|i| Turn {
                 request: None,
                 parts: vec![],
+                reply_files: vec![],
                 phase: String::new(),
                 at: MessageTime::from_seconds(1798105124 + i * 120),
                 answered_at: MessageTime::from_seconds(1798105200 + i * 120),
@@ -291,6 +293,7 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
             s.turns.push(Turn {
                 request: None,
                 parts: vec![],
+                reply_files: vec![],
                 phase: String::new(),
                 at: MessageTime::from_seconds(now as i64 - 95 + 60 * i as i64),
                 answered_at: MessageTime::default(),
@@ -327,6 +330,9 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     }
     s.sidebar_collapsed = collapsed;
     s.settings = settings;
+    if name.starts_with("mcp-") {
+        mcp_ui::preview(&mut s, name=="mcp-edit");
+    }
     if name.starts_with("archive-") {
         let mut old = s.groups[1].sessions[1].clone();
         old.id = "previous".into();
@@ -552,4 +558,12 @@ fn projects_reference() {
     std::fs::create_dir_all("../../out/design-proof").unwrap();
     render_reference("host-projects", (940., 680.), "1", false, false);
     render_reference("host-project-picker", (740., 535.), "1.25", false, false);
+}
+
+#[test]
+#[ignore = "render local MCP settings with synthetic entries"]
+fn mcp_reference() {
+    std::fs::create_dir_all("../../out/design-proof").unwrap();
+    render_reference("mcp-settings", (940., 680.), "1", false, true);
+    render_reference("mcp-edit", (740., 535.), "1.25", false, true);
 }

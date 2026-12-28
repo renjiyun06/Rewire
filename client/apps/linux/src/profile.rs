@@ -106,7 +106,7 @@ fn install_guide(workspace: &Path) -> Result<()> {
 }
 
 impl Profile {
-    pub fn load() -> Result<Self> {
+    pub fn load(check: bool) -> Result<Self> {
         let endpoint = endpoint(&setting("REWIRE_ENDPOINT", ENDPOINT)?)?;
         let machine = identity(&fs::read_to_string("/etc/machine-id")?, &endpoint)?;
         let home = PathBuf::from(env::var_os("HOME").context("未设置 HOME")?);
@@ -123,7 +123,17 @@ impl Profile {
             if host.is_empty() { "linux" } else { &host },
             &machine[..8]
         );
+        let mcp = match rewire_core::mcp::Servers::read(&home.join(".config/rewire-agent/mcp.json"))
+        {
+            Ok(servers) => servers,
+            Err(err) if check => return Err(err.context("MCP 配置无效")),
+            Err(err) => {
+                eprintln!("已跳过无效的 MCP 配置，内置 Rewire 仍可用。{err}");
+                Default::default()
+            }
+        };
         let cfg = Config {
+            mcp,
             name: setting("REWIRE_NAME", &default)?,
             workspace: base.join("workspace"),
         };
@@ -209,6 +219,7 @@ mod tests {
         let profile = Profile {
             base: base.clone(),
             cfg: Config {
+                mcp: Default::default(),
                 name: "fixture".into(),
                 workspace: workspace.clone(),
             },

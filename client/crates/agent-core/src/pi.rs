@@ -69,7 +69,7 @@ fn model(raw: &Value) -> Option<Model> {
 
 pub fn catalog(work: &Path, stop: &AtomicBool) -> Result<Vec<Model>> {
     let launch = Launch::find().context("未找到 Pi")?;
-    let mut rpc = Rpc::start(launch.child(work, true, None)?)?;
+    let mut rpc = Rpc::start(launch.child(work, None, None)?)?;
     let reply = rpc.request(json!({"type":"get_available_models"}), || {
         ensure!(!stop.load(Ordering::Acquire), "代理正在退出");
         Ok(())
@@ -97,6 +97,10 @@ struct Session {
 #[derive(Default)]
 pub(crate) struct Pool(Mutex<HashMap<String, Session>>);
 impl Pool {
+    pub(crate) fn clear(&self) {
+        let old = std::mem::take(&mut *self.0.lock().unwrap());
+        drop(old);
+    }
     pub(crate) fn forget(&self, lease: &Lease) {
         if let Some(k) = lease.session_id.as_ref() {
             let old = self.0.lock().unwrap().remove(k);
@@ -143,7 +147,7 @@ impl Pool {
                                 .context("非 Pi 上下文，请开启新上下文")
                         })
                         .transpose()?;
-                    let mut rpc = Rpc::start(launch.child(&cfg.workspace, false, id)?)?;
+                    let mut rpc = Rpc::start(launch.child(&cfg.workspace, Some(&cfg.mcp), id)?)?;
                     let state = rpc
                         .request(json!({"type":"get_state"}), &mut check)
                         .context("无法打开 Pi 会话，请核对会话文件和启动配置")?;
@@ -342,9 +346,20 @@ impl Session {
         }
     }
 }
-pub(crate) fn prepare(workspace: &Path, wire: &Wire, stop: &AtomicBool) -> Result<Vec<Model>> {
-    let models = catalog(workspace, stop)?;
-    launch::mcp(workspace, &wire.mcp_url())?;
+pub(crate) fn prepare(
+    cfg: &mut Config,
+    wire: &Wire,
+    stop: &AtomicBool,
+    notify: &Notify,
+) -> Result<Vec<Model>> {
+    let models = catalog(&cfg.workspace, stop)?;
+    let conflicts = launch::mcp(&cfg.workspace, &wire.mcp_url(), &cfg.mcp)?;
+    for key in conflicts {
+        cfg.mcp.remove(&key);
+        notify(crate::worker::Event::Problem(format!(
+            "Pi 工作区已有同名服务，已保留原配置并跳过 {key}"
+        )));
+    }
     Ok(models)
 }
 
@@ -389,11 +404,11 @@ mod tests {
     fn local_mcp_preserves_existing_configuration() -> Result<()> {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let url = "http://127.0.0.1:41000/mcp";
-        launch::mcp(&dir, url)?;
-        launch::mcp(&dir, url)?;
+        launch::mcp(&dir, url, &Default::default())?;
+        launch::mcp(&dir, url, &Default::default())?;
         let file = dir.join(".pi/mcp.json");
         let original = std::fs::read(&file)?;
-        assert!(launch::mcp(&dir, "http://127.0.0.1:42000/mcp").is_err());
+        assert!(launch::mcp(&dir, "http://127.0.0.1:42000/mcp", &Default::default()).is_err());
         assert_eq!(std::fs::read(file)?, original);
         std::fs::remove_dir_all(dir)?;
         Ok(())

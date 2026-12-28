@@ -125,3 +125,26 @@ RwInvocation >> wait [
     finished signal.
     ^ self
 ]
+
+{ #category : 'reply files' }
+RwInvocation >> publicationDirectory [
+    "Absolute path on the executing node, including the final separator.
+    Create this directory on that node only if delivering a file."
+    owner ifNil: [ self error: 'This invocation has ended' ].
+    ^ owner publicationDirectoryFor: self
+]
+
+{ #category : 'reply files' }
+RwInvocation >> publishFile: absolutePath [
+    "Only a file explicitly staged for this turn. No remote path traversal.
+    A pending result contains the key for publication:. Never wait here."
+    owner ifNil: [ self error: 'This invocation has ended' ].
+    ^ owner publish: absolutePath for: self
+]
+
+{ #category : 'reply files' }
+RwInvocation >> publication: key [
+    "Use the markdown field of a ready result in the single return: string."
+    owner ifNil: [ self error: 'This invocation has ended' ].
+    ^ owner publication: key for: self
+]

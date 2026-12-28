@@ -79,12 +79,13 @@ impl Config {
         // import the name when no current settings exist, never the old paths.
         let legacy = if previous.is_none() {
             read_settings(&dir.join("Desktop").join("settings.json"))?
+                .map(|v| serde_json::json!({"name":v["name"]}))
         } else {
             None
         };
         let cfg = if let Some(value) = previous.as_ref().or(legacy.as_ref()) {
-            let mut cfg: Self =
-                serde_json::from_value(value.clone()).context("无法读取本机设置")?;
+            let mut cfg: Self = serde_json::from_value(value.clone())
+                .map_err(|_| anyhow::anyhow!("无法读取本机设置，请检查 settings.json"))?;
             cfg.workspace = workspace;
             cfg
         } else {
@@ -99,7 +100,11 @@ impl Config {
                 if host.is_empty() { "PC" } else { &host },
                 &machine[..8]
             );
-            Self { name, workspace }
+            Self {
+                name,
+                workspace,
+                mcp: Default::default(),
+            }
         };
         cfg.validate()?;
         // Drop obsolete path overrides once without opening or changing their targets.
@@ -108,8 +113,8 @@ impl Config {
         }
         Ok(cfg)
     }
-    // The worker publishes the name only after both local edits have been checked.
-    // If the guide changes or becomes unwritable while saving, restore the name.
+    // The worker publishes settings only after both local edits have been checked.
+    // If the guide changes or becomes unwritable while saving, restore the previous settings.
     pub fn apply(&mut self, next: Self, change: Option<&crate::guide::Change>) -> Result<()> {
         let dir = self.workspace.parent().context("工作目录无效")?;
         ensure!(next.workspace == self.workspace, "工作目录已变化");
@@ -117,16 +122,16 @@ impl Config {
         if let Some(file) = change {
             file.check(&self.workspace)?;
         }
-        let rename = self.name != next.name;
-        if rename {
+        let changed = self != &next;
+        if changed {
             next.save_in(dir)?;
         }
         if let Some(file) = change
             && let Err(err) = file.confirm(&self.workspace)
         {
-            if rename && self.save_in(dir).is_err() {
+            if changed && self.save_in(dir).is_err() {
                 *self = next;
-                return Err(err.context("代理名已保存，AGENTS.md 写入失败。"));
+                return Err(err.context("本机设置已保存，AGENTS.md 写入失败。"));
             }
             return Err(err);
         }
@@ -135,10 +140,20 @@ impl Config {
     }
     fn save_in(&self, dir: &Path) -> Result<()> {
         self.validate()?;
-        let tmp = dir.join("settings.new");
-        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(tmp, dir.join("settings.json"))?;
-        Ok(())
+        use std::io::Write;
+        let tmp = dir.join(format!("settings-{}.tmp", uuid::Uuid::new_v4()));
+        let mut f = fs::File::create_new(&tmp)?;
+        let result = (|| -> Result<()> {
+            f.write_all(&serde_json::to_vec_pretty(self)?)?;
+            f.sync_all()?;
+            drop(f);
+            fs::rename(&tmp, dir.join("settings.json"))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        result
     }
 }
 
@@ -248,6 +263,28 @@ pub fn test_executable() -> Result<(PathBuf, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mcp_only_save_survives_reload_and_removal_and_preserves_guide() -> Result<()> {
+        let dir = env::temp_dir().join(format!("Rewire-mcp-{}", uuid::Uuid::new_v4()));
+        let machine = "ab".repeat(32);
+        let mut cfg = Config::load_from(&dir, &machine)?;
+        let old = cfg.clone();
+        let mut next = cfg.clone();
+        next.mcp = crate::mcp::Servers::parse(
+            r#"{"mcpServers":{"docs":{"url":"https://example.org/mcp"}}}"#,
+        )?;
+        cfg.apply(next.clone(), None)?;
+        assert_eq!(Config::load_from(&dir, &machine)?, next);
+        cfg.apply(old.clone(), None)?;
+        assert_eq!(Config::load_from(&dir, &machine)?, old);
+        assert_eq!(
+            fs::read(old.workspace.join("AGENTS.md"))?,
+            crate::guide::DEFAULT
+        );
+        assert_eq!(fs::read_dir(&dir)?.count(), 2);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[test]
     fn automatic_workspace_ignores_old_paths_and_preserves_name() -> Result<()> {
         let temp = env::temp_dir().join(format!("Rewire-settings-{}", uuid::Uuid::new_v4()));

@@ -5,6 +5,8 @@ use super::*;
 #[derive(Debug, PartialEq)]
 pub(super) enum Destination {
     Chat,
+    Direct(String),
+    StartDirect,
     Host(String),
     Session(String),
     New(CreateTarget),
@@ -15,7 +17,7 @@ pub(super) enum Destination {
 
 impl Desktop {
     pub(super) fn in_chat(&self) -> bool {
-        !self.settings && self.host.is_none()
+        !self.settings && self.host.is_none() && self.direct.current().is_none()
     }
     pub(super) fn enter_settings(&mut self) {
         if !self.ctl.authorized() {
@@ -28,9 +30,11 @@ impl Desktop {
             return;
         }
         host_ui::leave(self);
+        self.direct.leave();
         self.editor = None;
         self.name = TextEdit::new(&self.cfg.name);
         self.guide.leave();
+        self.mcp.reset(&self.cfg);
         self.show_transcript(false);
         self.media.suspend();
         self.settings = true;
@@ -39,7 +43,10 @@ impl Desktop {
         self.error.clear();
     }
     pub(super) fn dirty(&self) -> bool {
-        self.settings && (self.name.text != self.cfg.name || self.guide.staged.is_some())
+        self.settings
+            && (self.name.text != self.cfg.name
+                || self.guide.staged.is_some()
+                || self.mcp.dirty(&self.cfg))
     }
     pub(super) fn navigate(&mut self, dest: Destination, tx: &mut Tx) {
         self.menu = None;
@@ -58,16 +65,34 @@ impl Desktop {
             self.settings = false;
             self.name = TextEdit::new(&self.cfg.name);
             self.guide.leave();
+            self.mcp.reset(&self.cfg);
             self.error.clear();
         }
-        if !matches!(dest, Destination::Host(_)) {
+        if !matches!(
+            dest,
+            Destination::StartDirect
+                | Destination::Direct(_)
+                | Destination::Tray
+                | Destination::Exit
+        ) {
+            self.direct.leave();
+        }
+        if !matches!(dest, Destination::Host(_) | Destination::StartDirect) {
             host_ui::leave(self);
         }
         match dest {
+            Destination::Direct(id) => direct::open(self, tx, id),
+            Destination::StartDirect => direct::start(self, tx),
             Destination::Host(id) => host_ui::open(self, &id),
             Destination::Chat => {}
             Destination::Session(id) => {
                 self.open(&id);
+                if let Some((group, _)) = locate(&self.groups, &id)
+                    && !self.archive.showing
+                {
+                    self.folders
+                        .expand_section(&format!("host:{}", agent_id(group)));
+                }
                 if self.selected == id
                     && !self.archive.showing
                     && let Some(tree) =
@@ -111,7 +136,12 @@ impl Desktop {
         if self.working || !self.dirty() {
             return;
         }
+        if !self.mcp.stage(true) {
+            self.departure = None;
+            return;
+        }
         let mut cfg = self.cfg.clone();
+        cfg.mcp = self.mcp.draft.clone();
         cfg.name = self.name.text.trim().to_owned();
         self.guide.cancel_review();
         self.guide.notice = None;
@@ -125,7 +155,7 @@ impl Desktop {
             .request(Action::Save(cfg, self.guide.staged.clone()));
     }
     pub(super) fn saved(&mut self, cfg: Config, error: Option<String>) {
-        let renamed = cfg.name != self.cfg.name;
+        let reconnect = cfg.name != self.cfg.name || cfg.mcp != self.cfg.mcp;
         self.cfg = cfg;
         self.working = false;
         if let Some(err) = error {
@@ -136,7 +166,7 @@ impl Desktop {
         self.name = TextEdit::new(&self.cfg.name);
         self.guide.staged = None;
         self.guide.notice = Some((
-            (if renamed {
+            (if reconnect {
                 "已保存，当前任务结束后重新连接。"
             } else {
                 "已保存"
@@ -190,6 +220,8 @@ pub(super) fn prompt(s: &Desktop) -> El {
     }
     let note = if s.guide.staged.is_some() {
         "离开前保存本机设置和选定的 AGENTS.md 改动？"
+    } else if s.mcp.dirty(&s.cfg) {
+        "离开前保存本机设置中的修改？"
     } else {
         "离开前保存对代理名的修改？"
     };
@@ -220,6 +252,9 @@ pub(super) fn prompt(s: &Desktop) -> El {
 }
 
 pub(super) fn settings(s: &Desktop) -> El {
+    if let Some(editor) = mcp_ui::editor(s) {
+        return editor;
+    }
     if let Some(review) = guide_ui::review(s) {
         return review;
     }
@@ -266,6 +301,8 @@ pub(super) fn settings(s: &Desktop) -> El {
         .child(identity)
         .child(line())
         .child(guide_ui::section(s))
+        .child(line())
+        .child(mcp_ui::section(s))
         .child(line())
         .child(
             row()

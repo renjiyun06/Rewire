@@ -4,11 +4,19 @@
 
 ## Web 账号
 
-一套服务有一位系统拥有者。拥有者登录后可以打开原有工作区，操作仍受设备写入范围限制。普通用户登录后只能看到自己的账号和“暂无可访问的内容”。只知道会话编号无法看到标题、历史、附件或执行状态，也无法发送请求。系统不开放自助注册。
+一套服务有一位系统拥有者。拥有者登录后可以打开原有工作区，操作仍受设备写入范围限制。普通用户可以在电脑浏览器或 Windows 代理 0.34.0 及以上版本中与其他账号聊天，没有工作区权限。即便知道代理会话编号，也无法看到标题、历史、附件或执行状态，无法向代理发送请求。系统不开放自助注册。
 
 桌面浏览器点侧栏底部的「⋯」可退出登录或下载代理。手机从首页右上方或会话的「更多」退出。登录最长保留 12 小时。退出会同时让这个浏览器的其他标签页重新登录，不会停掉已发出的任务。刷新、退出或切换账号前请先保留草稿。首次启用时请关闭或刷新所有旧页面，之前已经显示的内容无法远程收回。
 
 **账号同时用于 Rewire 网页、PWA 和 0.28.0 起的 Windows 桌面窗口。** 网页与桌面各自登录。旧版 HTTP 网页会话接口关闭。Windows 后台接单、Ubuntu 代理、MCP 和独立的画布服务网关仍使用各自的接入方式。保留原有的可信网络边界，不要把代理和 MCP 端口开放给不受信任的设备。
+
+### 在电脑浏览器聊天
+
+点侧栏「聊天」旁边的「＋」，选择另一位用户，按需填写主题，再点「开始聊天」。留空时，双方各自看到对方的用户名。可以和同一个人按不同主题分别聊天。发起聊天时可选同一服务下的其他用户名，只有参与的两人能在网页上查看该聊天，系统拥有者也遵循这条规则。聊天不调用模型，也无需代理在线。创建和发送沿用服务的 Web 写入范围。
+
+第一版支持一对一文字消息。按 Enter 发送，Shift+Enter 换行。切换聊天会在当前页面保留草稿，刷新前请先保存未发送的文字。离线时收到的消息会在下次登录后显示，历史和未读状态跟随账号。点「聊天」可折叠列表，收起后仍会显示未读总数。拥有者在会话列表中点主机名、电脑图标、箭头或名称旁的空白，就能展开或收起该主机。右侧的阅读位置、草稿和主机下各项目、分组的展开状态都会保留。
+
+Windows 代理 0.34.0 及以上版本也提供聊天入口，手机网页暂不提供。要在同一台电脑上查看双方效果，请用两个浏览器，或分别在普通窗口和隐私窗口登录两个账号。
 
 ### 在已有部署上启用
 
@@ -29,14 +37,22 @@ systemctl --user daemon-reload
 Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-web-users.st') contents
 ```
 
-凭据只经 HTTPS 提交。服务器校验来源、登录状态和拥有者身份，使用 [Secure、HttpOnly 和 SameSite Cookie](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) 标识登录。短时间内多次登录失败会限流。运行 `python3 -B server/test-web-users.py` 可在一次性回环镜像验证访问边界。加 `--browser` 可用项目内 Nginx、OpenSSL 和 Playwright Core 的 Chromium、WebKit 验证桌面与手机页面。
+已启用 Web 账号时，可以单独加载桌面网页聊天功能，保留现有登录和节点连接。服务正常启动时会自动加载，无需另存共享镜像。
+
+```smalltalk
+Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-web-chats.st') contents
+```
+
+聊天记录和已读位置以明文保存在服务端私有目录 `workbench/web/chats/`，不依赖镜像快照。请将该目录与账号文件一起纳入受限备份，保留连续的文件编号。账号名用于识别聊天参与者，请勿将原账号转给其他人。
+
+凭据只经 HTTPS 提交。服务器校验来源、登录状态和拥有者身份，使用 [Secure、HttpOnly 和 SameSite Cookie](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) 标识登录。短时间内多次登录失败会限流。运行 `python3 -B server/test-web-users.py` 可在一次性回环镜像验证访问边界。加 `--browser` 可用项目内 Nginx、OpenSSL 和 Playwright Core 的 Chromium、WebKit 验证桌面与手机页面及双账号聊天。
 
 ## 桌面浏览器
 
 需要录音时，请用可信的 HTTPS 入口打开会话并允许麦克风权限。
 
 - 点侧栏顶部 Rewire 标识右侧的按钮收起侧栏，点页面左上角的按钮重新展开。窗口较窄时，左上角的按钮打开全屏会话列表。
-- 点侧栏主机名可在右侧查看主机状态。点「返回会话」、按 Esc 或直接选会话返回。主机旁的「＋」可新建会话、分组或项目。
+- 点主机行右侧的波形图标可查看主机状态，主机收起时也能查看。点「返回会话」、按 Esc 或直接选会话返回。主机旁的「＋」可新建会话、分组或项目。
 - 会话顶栏右侧依次是模型、上下文用量和暂停或继续按钮。Pi 按厂商选择模型。收起侧栏后，等待数量显示在会话名旁。
 - 在输入框里按 Ctrl + V 或 ⌘ + V 粘贴文字、截图或浏览器提供的文件，也可点左下角「＋」多选文件。只有文件路径文字时会按原文粘贴。每条最多 16 个附件（含录音），普通文件合计最大 8 MiB。
 - 点麦克风录音，可以暂停、继续、取消或结束并插入。录音和文件在光标处插入，发送前可删除或试听。切换会话会结束当前录音并把草稿留在原会话。刷新或关闭页面会丢失未发送的草稿。
@@ -112,6 +128,14 @@ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'inst
 桌面和手机网页通过同一个 `/node/sessions` 和 `chat-controls-v1` 提交。只有带 `X-Rewire-Upload: block-v1` 的 `web-block` 可使用 530000 字符的 JSON 上限，其他请求保持 65536。每块最多 384 KiB 原始数据。上传按当前连接、上下文、来源设备、会话和请求编号区分，服务端核对位置、类型、总长和偏移。仅在 `web-send` 核验整条消息后入队。未提交的块可用 `web-discard` 丢弃，闲置 5 分钟后清理。回放与下载使用 `web-media` 分块读取，转录重试使用 `web-retry`。这些请求需要网页写入权限。服务端只在当前会话查找附件。
 
 编辑网页活动、语音附件或聊天页面后，按[网页资源核对](../README.md#网页资源核对)准备输入，再运行 `python3 -B server/sync-session-web.py`。核对 `server/src/Rewire-Home/RwHomePage.class.st` 中的 `chatLayout`、`chatStyles`、`chatScript`、`script` 四个方法并同步到对应的 `server/tonel/` 类。若修改了 `web-home.css`，还需单独同步 `styles` 方法中的共享样式。用 `node server/test-web-phone-activity.cjs`、`node server/test-web-phone-media.cjs`、`node server/test-web-phone-host.cjs` 和 `node server/test-web-phone.cjs` 运行桌面与手机隔离浏览器测试。用 `server/test-web-media.st` 检查服务端混排、分块和权限。测试不调用实际转录服务。
+
+## 回复中的图片和文件
+
+在第六项升级完成后运行 [install-reply-files.st](install-reply-files.st)，将执行节点升级到 0.33.0 或更高版本，刷新桌面或手机网页。主聊天会为本条回复中的已发布图片加载缩略图。点击缩略图打开居中的预览弹窗，顶部显示文件名和图片尺寸。点图可切换原始大小和适应窗口，选择「保存原图」下载原件。点右上角的关闭按钮、点弹窗外或按 Esc 都能返回对话。点文件链接可下载。读取使用已有的 `web-media` 请求，需要当前会话的访问权限和网页写入权限，支持执行节点离线和归档会话。普通 Markdown 中的外部图片不会自动下载。
+
+会话通过 `rewire_eval` 读取 `call publicationDirectory`，在执行节点上创建该目录、放入选定的文件，再用 `call publishFile: 完整路径` 提交。代理通过原有心跳接收本轮请求，校验文件名、类型和长度，分块上传。后续求值使用 `call publication: 传输编号`，等状态为 `ready` 时将 `markdown` 字段放进最终回复。PNG、JPEG、WebP 生成预览，其余文件作为附件下载。单个文件限 8 MiB，一轮最多 8 次传输，原件和缩略图合计不超过 18 MiB。只有最终答复引用的文件会写入服务端的 `workbench/reply-files/`。备份时请同时保留镜像和文件目录。
+
+`python3 -B server/test-reply-files.py --browser` 会在独立镜像中测试传输、权限、取消、离线读取以及桌面和手机预览下载。需要 Playwright Core、Chromium 和 WebKit。可用 `CHROME` 指定本机 Chrome 可执行文件来只测 Chrome。
 
 ## 网页的设备写入范围
 

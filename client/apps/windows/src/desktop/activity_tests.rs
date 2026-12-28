@@ -18,6 +18,7 @@ pub(super) fn example(s: &mut Desktop, name: &str) {
     }
     s.turns = vec![
         Turn {
+            reply_files: vec![],
             context_after: false,
             request: None,
             id: "last".into(),
@@ -30,6 +31,7 @@ pub(super) fn example(s: &mut Desktop, name: &str) {
             state: "completed".into(),
         },
         Turn {
+            reply_files: vec![],
             context_after: false,
             request: None,
             id: "sample".into(),

@@ -57,6 +57,7 @@ pub(crate) struct Heartbeat<'a> {
     stop: &'a AtomicBool,
     report: &'a mut dyn FnMut(bool),
     schedule: Schedule,
+    uploads: crate::publication::Uploads,
 }
 
 impl<'a> Heartbeat<'a> {
@@ -72,6 +73,7 @@ impl<'a> Heartbeat<'a> {
             stop,
             report,
             schedule: Schedule::new(Instant::now()),
+            uploads: Default::default(),
         }
     }
 
@@ -138,6 +140,7 @@ impl<'a> Heartbeat<'a> {
             Ok(value) => {
                 self.schedule.remaining(now)?;
                 self.confirmed();
+                self.uploads.observe(&value, self.wire, self.lease);
                 Ok(Some(value))
             }
             Err(e) if wire::transport_lost(&e) => {

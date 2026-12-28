@@ -65,6 +65,22 @@ fn web_link(url: &str) -> bool {
 }
 
 pub(super) fn reply(key: &str, source: &str) -> El {
+    with_files(key, source, &[], &Default::default())
+}
+
+pub(super) fn with_files(
+    key: &str,
+    source: &str,
+    files: &[crate::wire::ReplyFile],
+    state: &reply_files::State,
+) -> El {
+    let allowed = files.to_vec();
+    let downloads = allowed.clone();
+    let pictures = allowed.clone();
+    let previews = files
+        .iter()
+        .filter_map(|f| Some((format!("rewire://asset/{}", f.id), state.thumbnail(&f.id)?)))
+        .collect::<HashMap<_, _>>();
     thread_local! {
         static STYLE: MarkdownStyle = reply_style();
     }
@@ -78,9 +94,23 @@ pub(super) fn reply(key: &str, source: &str) -> El {
             .wrap_anywhere(true)
             .scroll_wide(true)
             .wrap_code(true)
-            .link_targets(web_link)
-            .on_link_tx(|_: &mut Desktop, url, tx| {
-                if web_link(url) {
+            .images(move |src| previews.get(src).cloned())
+            .image_frame(move |image, frame| {
+                let Some(file) = reply_files::target(&pictures, frame.src).cloned() else {
+                    return image;
+                };
+                image
+                    .role("button")
+                    .label(format!("查看原图 · {}", file.name))
+                    .on_press(move |s: &mut Desktop, tx: &mut Tx| {
+                        reply_files::activate(s, tx, &file, true)
+                    })
+            })
+            .link_targets(move |url| web_link(url) || reply_files::target(&allowed, url).is_some())
+            .on_link_tx(move |s: &mut Desktop, url, tx| {
+                if let Some(file) = reply_files::target(&downloads, url) {
+                    reply_files::activate(s, tx, file, false);
+                } else if web_link(url) {
                     let _ = tx.open_url_redacted(url);
                 }
             })

@@ -96,7 +96,20 @@ pub struct Turn {
     pub phase: String,
     pub question: String,
     pub answer: String,
+    #[cfg(feature = "desktop")]
+    #[serde(default, rename = "replyFiles")]
+    pub reply_files: Vec<ReplyFile>,
     pub state: String,
+}
+#[cfg(feature = "desktop")]
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ReplyFile {
+    pub id: String,
+    pub name: String,
+    pub size: usize,
+    pub mime: String,
+    #[serde(default, rename = "previewSize")]
+    pub preview_size: usize,
 }
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Session {
@@ -769,6 +782,7 @@ impl Wire {
                 "executionVersion":1,"executorVersion":1,"sessionControl":1,
                 "sessionPin":u8::from(cfg!(feature = "desktop")),
                 "sessionGroups":u8::from(cfg!(feature = "desktop")),"activityVersion":1,"hostVersion":1,
+                "replyFilesVersion":1,"publicationRoot":crate::publication::base(),
                 "projectVersion":1,"projectGroups":u8::from(cfg!(feature = "desktop")),
                 "models":codex,"piModels":pi}),
         )?;

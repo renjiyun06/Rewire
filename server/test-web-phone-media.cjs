@@ -100,6 +100,19 @@ function simulate(){
   window.AudioContext=FakeAudio;
 }
 
+// textContent alone stays intact even when the last digits render as "…".
+async function checkDuration(chip,expected){
+  const caption=chip.locator("bdi");
+  assert.equal(await caption.textContent(),"语音 "+expected);
+  const fits=await caption.evaluate(label=>{
+    const range=document.createRange();
+    range.selectNodeContents(label);
+    const text=range.getBoundingClientRect(),box=label.getBoundingClientRect();
+    return box.width>0&&text.width<=box.width+.05&&label.scrollWidth<=label.clientWidth;
+  });
+  assert.ok(fits,"Voice duration must fit without clipping: "+expected);
+}
+
 async function run(engine,browser,w,h,desktop=false){
   const context=await browser.newContext({viewport:{width:w,height:h},screen:{width:w,height:h},
     hasTouch:!desktop,isMobile:!desktop,serviceWorkers:"block",acceptDownloads:true,
@@ -228,6 +241,7 @@ async function run(engine,browser,w,h,desktop=false){
     assert.deepEqual(result.uploads.map(p=>p.offset),[0,393216,0]);
     const history=page.locator(".mine").last();
     assert.equal(await history.locator("p").textContent(),"前文项目明细.xlsx语音 00:02后文");
+    await checkDuration(history.locator("[data-audio]"),"00:02");
     assert.ok(!(await loc("history").innerText()).includes("不应显示"));
     await snap("sent");
     await click(history.locator("[data-audio]"));
@@ -262,9 +276,11 @@ async function run(engine,browser,w,h,desktop=false){
     assert.equal(await page.evaluate(()=>streams),0);
     await switchTo(0);
     assert.equal(await editor.textContent(),"语音 00:01");
+    await checkDuration(editor.locator("[data-audio]"),"00:01");
     await page.evaluate(()=>{window.loseReceipt=true;window.simulateRetry=true});
     await tap("send");await editor.waitFor({state:"hidden"});
     assert.equal(await page.evaluate(()=>lastPacket.text),"");
+    await checkDuration(page.locator(".mine").last().locator("[data-audio]"),"00:01");
     await click(page.locator(".voice-retry button"));
     await until(()=>!!window.retried);
     assert.equal(await page.locator(".voice-retry").count(),0);

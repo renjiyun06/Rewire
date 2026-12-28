@@ -95,25 +95,28 @@ python3 -B server/test-image-storage.py . --test-snapshot
 | 版本来源 | 版本与核对方式 |
 | --- | --- |
 | 公开镜像内置的 Windows 代理 | **0.21.5**，随 [`workbench/clean/`](workbench/clean/) 分发 |
-| 当前代理源码 | **0.31.0**，见 [`client/VERSION`](client/VERSION) |
+| 当前代理源码 | **0.34.0**，见 [`client/VERSION`](client/VERSION) |
 | 局域网页提供的 Windows 代理 | 由运行中的镜像提供，版本和 SHA-256 记录在 [`agent/lan.json`](agent/lan.json) |
 
-安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.31.0/index.html` 即可查看两端的安装包和校验清单。
+安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.34.0/index.html` 即可查看两端的安装包和校验清单。
 
 ### 桌面功能
 
 | 功能与预览 | 操作 | 代理版本要求 |
 | --- | --- | --- |
+| [回复中的图片和文件](Windows.md#回复中的图片和文件) | 在回复中查看缩略图、放大图片和下载原件，支持跨设备回看。 | 执行节点和 Windows 查看端 ≥ 0.33.0，服务端加载第七项，网页刷新后生效 |
 | [只读项目目录](Windows.md#只读项目目录) | 在任一主机下选择已有目录，按需展开文件树。桌面网页和 Windows 代理共享项目。 | 目标节点和 Windows 查看端 ≥ 0.30.0，服务端加载第六项。显示盘符需 Windows 目标节点 ≥ 0.30.1 |
+| [本机 MCP 服务](Windows.md#本机-mcp-服务) | Windows 在「本机设置」添加 HTTP 服务、本地命令或粘贴 JSON。[Ubuntu](client/packaging/ubuntu/README) 读取本机文件。Codex、Pi 和所有会话共用，内置 Rewire 始终保留。 | 执行节点 ≥ 0.32.0，无需升级服务端 |
 | [项目下的会话和分组](Windows.md#项目下的会话和分组) | 点项目旁的「＋」新建会话或分组，拖入或移出同一主机的会话和整组。展开「项目文件」浏览目录。 | 桌面网页或 Windows 查看端 ≥ 0.31.0，服务端加载最新第六项。整理已有会话无需升级目标节点 |
 | [会话分组和排序](Windows.md#会话分组和排序) | 在主机下建分组、嵌套子分组，拖动会话或整组排序。与桌面网页同步。 | Windows 查看端 ≥ 0.29.0，服务端需加载最新第六步，目标代理无需升级 |
+| [一对一聊天](Windows.md#一对一聊天) | 用网页账号选择联系人、按主题聊天，桌面网页和 Windows 共享消息与未读数。普通用户只能查看自己参与的聊天。 | Windows ≥ 0.34.0，服务端启用 Web 聊天 |
 | [桌面登录](Windows.md#桌面登录) | 用 Web 账号进入，本机后台接单独立运行。「视图 → 退出登录」锁定窗口。 | Windows ≥ 0.28.0，服务端需启用新版 [Web 账号](server/web-https.md#web-账号) |
 | [回复通知](Windows.md#回复通知) | 从 Windows 代理发送消息后，收到正式回复会自动提醒。点通知回到会话。 | Windows ≥ 0.27.0 |
 | 执行器与模型 | 空闲时可按会话切换 Codex 和 Pi（OpenRouter）。每次切换都会开启新上下文，保留聊天记录。配置见 [Windows](Windows.md#执行器与模型) 和 [Ubuntu](client/packaging/ubuntu/README)。 | 桌面查看端和目标代理 ≥ 0.24.0 |
 | [取消本次](client/packaging/release/header-cancel-running.png) | 在活动条或「调用队列」中取消当前调用。保留排队顺序和暂停状态，已完成的操作不会撤销。 | Windows 查看端 ≥ 0.23.5，执行端支持暂停即可 |
 | [主机版本](client/packaging/release/host-windows.png) | 在状态页右上角查看主机上报的代理版本。主机名与「＋」整行高亮，资源图表隐藏采样时长和刷新间隔。 | Windows 查看端 ≥ 0.23.4，目标代理无需为此升级 |
 | [远程新建会话](client/packaging/release/host-hover-add.png) | 点侧栏中已就绪的远程主机旁的「＋ → 新建会话」。 | Windows 查看端 ≥ 0.23.3，目标代理无需升级 |
-| [主机状态](client/packaging/release/host-linux.png) | 点主机名查看独立的灰阶状态页。点「返回会话」回到原会话，也可以直接切换会话。 | 独立页面从 0.23.1 起提供，状态数据要求两端 ≥ 0.23.0 |
+| [主机状态](client/packaging/release/host-linux.png) | 点主机名折叠列表，点「＋」左侧的波形图标查看主机状态。点「返回会话」回到原会话，也可以直接切换会话。 | 独立页面从 0.23.1 起提供，状态数据要求两端 ≥ 0.23.0 |
 | 远程活动条 | 在 Windows 桌面查看其他节点上当前调用的进度。 | 两端 ≥ 0.22.3 |
 
 <details>
@@ -126,7 +129,8 @@ python3 -B server/test-image-storage.py . --test-snapshot
 3. [`server/install-web-activity.st`](server/install-web-activity.st) 加载手机网页的[主机状态](server/web-https.md#手机查看主机状态)、[远程活动](server/web-https.md#手机活动条)和取消操作。
 4. [`server/install-executors.st`](server/install-executors.st) 加载执行器设置、代理能力协商和网页选项。更新网页后请刷新页面。
 5. [`server/install-agent-reconnect.st`](server/install-agent-reconnect.st) 更新代理接入和注册超时处理。已安装前四项的镜像可直接执行第五项，运行中的代理会在下次连接时使用新设置。
-6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[只读项目目录](server/web-https.md#只读项目目录)、[桌面网页会话分组和拖动排序](server/web-https.md#桌面网页的会话分组)、[手机网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.29.0 起与桌面网页共享[分组和排序](Windows.md#会话分组和排序)。已安装网页分组、归档或置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第六项后再开放服务。
+6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[只读项目目录](server/web-https.md#只读项目目录)、[桌面网页会话分组和拖动排序](server/web-https.md#桌面网页的会话分组)、[手机网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.29.0 起与桌面网页共享[分组和排序](Windows.md#会话分组和排序)。已安装网页分组、归档或置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第七项后再开放服务。
+7. [`server/install-reply-files.st`](server/install-reply-files.st) 加载回复文件的发布、会话内读取和网页预览。已安装第六项的镜像可直接执行此脚本。服务端将正文引用的原件和预览保存在镜像同目录的 `reply-files/`，备份和恢复时请和镜像一并保管，勿放进静态网站或公开目录。
 
 从 0.28.0 起，Windows 桌面窗口额外依赖 [HTTPS 和 Web 账号](server/web-https.md#web-账号)。已有账号的部署也需加载新版 `server/install-web-users.st`，以支持桌面身份查询。未配置登录服务时，窗口无法登录，后台节点仍能运行。
 
@@ -137,6 +141,7 @@ python3 -B server/test-remote-activity.py
 python3 -B server/test-pi.py /path/to/rewire-agent
 python3 -B server/test-agent-reconnect.py
 python3 -B server/test-session-archive.py
+python3 -B server/test-reply-files.py
 python3 -B server/test-session-groups.py
 python3 -B server/test-projects.py
 ```

@@ -570,6 +570,9 @@ def main(verify=run):
         [ {reconnect} ] value ifNotEmpty: [ self error: 'Non-idempotent reconnect install' ].
         [ {archive} ] value.
         [ {archive} ] value ifNotEmpty: [ self error: 'Non-idempotent archive install' ].
+        1 to: 2 do: [ :run | | loaded |
+            loaded := Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-reply-files.st') contents.
+            (run = 2 and: [ loaded notEmpty ]) ifTrue: [ self error: 'Non-idempotent reply files install' ] ].
         (RwHomePage html includesSubstring: 'id="phone-progress-toggle"')
             ifFalse: [ self error: 'Missing phone progress' ].
         Rewire start"""

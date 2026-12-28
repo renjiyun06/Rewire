@@ -800,7 +800,14 @@ pub(super) fn tools(s: &Desktop, send: El) -> El {
     bar.child(send.help_above())
 }
 
-fn open_part(s: &mut Desktop, tx: &mut Tx, id: &str, name: &str, size: usize, voice: bool) {
+pub(super) fn open_part(
+    s: &mut Desktop,
+    tx: &mut Tx,
+    id: &str,
+    name: &str,
+    size: usize,
+    voice: bool,
+) {
     if s.media.busy() {
         return;
     }

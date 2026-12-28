@@ -120,8 +120,16 @@ impl Worker {
     ) {
         let mut delay = 1;
         let mut harness = codex::Harness::default();
+        let mut loaded = crate::mcp::Servers::default();
         while !self.closing() {
             let cfg = self.config.lock().unwrap().clone();
+            // poll() has drained all scoped workers. Release cached threads
+            // only on a tool change. Resume their original IDs on the next call.
+            if loaded != cfg.mcp {
+                harness = codex::Harness::default();
+                self.pi.clear();
+                loaded = cfg.mcp.clone();
+            }
             let wire = Wire::at(&cfg.name, endpoint);
             notify(Event::Status(State::Connecting, "正在连接".into()));
             let result = self.connect(&cfg, &wire, machine).and_then(|()| {
@@ -176,23 +184,31 @@ impl Worker {
         let recheck = AtomicBool::new(false);
         let monitor = crate::host::Monitor::start(wire.clone(), cfg.workspace.clone());
         let projects = crate::projects::start(wire.clone());
+        let mut pi_cfg = cfg.clone();
+        for key in cfg.mcp.unavailable() {
+            pi_cfg.mcp.remove(&key);
+            notify(Event::Problem(format!(
+                "已跳过 MCP 服务 {key}，请核对本机环境变量"
+            )));
+        }
+        let pi_options = if wire.multi_executor() {
+            match pi::prepare(&mut pi_cfg, wire, &self.stop, notify) {
+                Ok(options) => options,
+                Err(e) => {
+                    if e.to_string() != "未找到 Pi" {
+                        notify(Event::Problem(format!("Pi 不可用，{e}")))
+                    }
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+
+        let pi_cfg = &pi_cfg;
         thread::scope(|scope| {
             let mut client: Option<codex::Client> = None;
             let mut catalog = Vec::new();
-            let pi_options = if wire.multi_executor() {
-                match pi::prepare(&cfg.workspace, wire, &self.stop) {
-                    Ok(options) => options,
-                    Err(e) => {
-                        if e.to_string() != "未找到 Pi" {
-                            notify(Event::Problem(format!("Pi 不可用，{e}")))
-                        }
-                        Vec::new()
-                    }
-                }
-            } else {
-                Vec::new()
-            };
-
             let mut next_probe = Instant::now();
             while !self.changed(cfg) {
                 if recheck.swap(false, Ordering::AcqRel)
@@ -315,7 +331,7 @@ impl Worker {
                                 )
                             }
                             Executor::Pi => self.pi.execute(
-                                cfg,
+                                pi_cfg,
                                 wire,
                                 &task,
                                 &self.stop,

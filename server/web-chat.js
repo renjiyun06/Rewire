@@ -57,6 +57,7 @@ const storageKey="rewire.tab.session.v1";
 const drafts=new Map(),unconfirmed=new Map(),labels=new Map();
 let id="",view=null,groups=[],target=null,posting=false,issue="",cycle=0,poll;
 let autoChoose=true,signature="",focusPicker=false;
+let direct=null;
 const archiveOpen=el("archive-open"),archiveBack=el("archive-back"),restore=el("archive-restore");
 const archiveMenu=el("archive-menu"),archiveAction=el("archive-action"),archiveNotice=el("archive-notice");
 const pinAction=el("pin-action"),actionSheet=el("session-actions");
@@ -70,6 +71,8 @@ function hasActions(entry,group){return movable(entry)||pinnable(entry)||groupin
 function working(entry){return entry.busy||entry.waiting||entry.pending}
 function showArchive(open){
   hideActions();
+  if(open)direct?.leave();
+  if(direct)direct.section.hidden=open;
   inArchive=open;
   picker.scrollTop=0;
   drawPicker();
@@ -225,7 +228,7 @@ function actionIcon(key,cls){return svgIcon("rw-"+key,cls)}
 function branchTitle(button,expanded,icon,title){
   button.classList.add("tree-toggle");
   button.setAttribute("aria-expanded",String(expanded));
-  button.append(actionIcon("chevron-right","tree-arrow"),sessionIcon(icon),label("span",title,"pick-name"));
+  button.append(actionIcon("chevron-down","tree-arrow"),sessionIcon(icon),label("span",title,"pick-name"));
 }
 function editable(){
   return !!(canWrite&&!isArchived()&&!posting&&view?.id===id&&view.binding&&Number.isSafeInteger(target?.entry.appearanceVersion));
@@ -504,7 +507,7 @@ function heading(name,detail,status=""){
     fitHostLabel();
   }
   sub.dataset.tip=detail;
-  document.title="Rewire · "+name;
+  if(!direct?.active())document.title="Rewire · "+name;
 }
 const strip=el("session-control"),togglePause=el("toggle-pause"),queue=el("call-queue"),showCalls=el("show-calls");
 const queueRows=el("queue-rows"),activity=el("phone-processing");
@@ -907,20 +910,20 @@ function proseText(text){
   return text.replace(/&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/g,
     entity=>new DOMParser().parseFromString(entity,"text/html").body.textContent);
 }
-function appendMarkdown(parent,tokens){
+function appendMarkdown(parent,tokens,files){
   const add=(p,name)=>p.appendChild(document.createElement(name));
   for(const t of tokens){
     const tag=proseTags.get(t.type);
     if(tag){
       const node=add(parent,tag);
-      if(t.tokens)appendMarkdown(node,t.tokens);
+      if(t.tokens)appendMarkdown(node,t.tokens,files);
       continue;
     }
     switch(t.type){
       case "space":break;
-      case "heading":appendMarkdown(add(parent,"h"+t.depth),t.tokens);break;
+      case "heading":appendMarkdown(add(parent,"h"+t.depth),t.tokens,files);break;
       case "text":
-        if(t.tokens)appendMarkdown(parent,t.tokens);
+        if(t.tokens)appendMarkdown(parent,t.tokens,files);
         else parent.append(proseText(t.text));
         break;
       case "escape":parent.append(t.text);break;
@@ -928,7 +931,12 @@ function appendMarkdown(parent,tokens){
       case "code":add(add(parent,"pre"),"code").textContent=t.text;break;
       case "link":
       case "image":{
-        // Never fetch images embedded in an answer. Offer the label as a normal link.
+        const file=files?.find(f=>t.href==="rewire://asset/"+f.id&&/^[a-f0-9-]{36}$/.test(f.id));
+        if(file){
+          parent.append(media.replyResource(file,t.type==="image",t.text));
+          break;
+        }
+        // All other images remain text or explicit web links.
         let url;
         try{url=new URL(proseText(t.href));}catch{}
         let link=parent;
@@ -956,7 +964,7 @@ function appendMarkdown(parent,tokens){
             box.checked=item.checked;
             box.setAttribute("aria-label",box.checked?"已完成":"未完成");
           }
-          appendMarkdown(li,item.tokens);
+          appendMarkdown(li,item.tokens,files);
         }
         break;
       }
@@ -970,7 +978,7 @@ function appendMarkdown(parent,tokens){
             const td=add(tr,tag);
             if(tag==="th")td.scope="col";
             if(t.align[i])td.className=t.align[i];
-            appendMarkdown(td,cell.tokens);
+            appendMarkdown(td,cell.tokens,files);
           });
         }
         row(add(table,"thead"),t.header,"th");
@@ -982,11 +990,11 @@ function appendMarkdown(parent,tokens){
     }
   }
 }
-function replyBody(source){
+function replyBody(source,files){
   const body=document.createElement("div");
   body.className="reply-md";
   try{
-    appendMarkdown(body,marked.lexer(source,{gfm:true,breaks:true}));
+    appendMarkdown(body,marked.lexer(source,{gfm:true,breaks:true}),files);
   }catch{
     body.textContent=source;
     body.className=""; // Preserve the complete literal answer on a parser failure.
@@ -1013,6 +1021,7 @@ function sentParts(parent,parts,bind,editable=false){
     if(p.kind==="text"){parent.append(p.text);continue}
     const chip=document.createElement("span");
     chip.className="sent-part";
+    chip.dataset.kind=p.kind;
     let icon,caption;
     if(p.kind==="voice"){
       const t=Math.ceil(p.millis/1000);
@@ -1032,11 +1041,11 @@ function sentParts(parent,parts,bind,editable=false){
     parent.append(chip);
   }
 }
-function bubble(author,body,kind,ts,parts,bind){
+function bubble(author,body,kind,ts,parts,bind,files){
   const block=document.createElement("div"),by=document.createElement("div");
   block.className="bubble "+kind;by.className="byline";
   by.textContent=author;
-  const content=kind?document.createElement("p"):replyBody(body);
+  const content=kind?document.createElement("p"):replyBody(body,files);
   if(kind==="mine"&&Array.isArray(parts)&&parts.length)sentParts(content,parts,bind);
   else if(kind)content.textContent=body;
   if(kind==="failed")content.prepend(actionIcon("warn","warning-icon"));
@@ -1055,6 +1064,7 @@ function render(turns,force){
   const wasNearEnd=force||list.scrollHeight-list.scrollTop-list.clientHeight<95;
   const oldTop=list.scrollTop;
   const rows=document.createDocumentFragment();
+  media.resetPreviews?.();
   const boundary=turns.reduce((n,t,i)=>t.contextAfter?i:n,-1);
   for(const [index,t] of turns.entries()){
     const mine=bubble("你",t.question,"mine",t.at,t.parts,media.bind);
@@ -1064,7 +1074,7 @@ function render(turns,force){
       const time=mine.querySelector("time")||mine.appendChild(label("span","","cancel-info"));
       time.append(label("span","已取消","cancelled"));
     }else if(["completed","failed"].includes(t.state)){
-      rows.append(bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt));
+      rows.append(bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt,null,null,t.replyFiles));
     }
     if(t.contextAfter===true)rows.append(label("div","新上下文从这里开始","context-after"));
   }
@@ -1109,10 +1119,38 @@ function headerAgent(group){
 /* @PROJECTS@ */
 const projects=phone?null:createProjects();
 const grouping=phone?null:createSessionGroups();
+// Fold the whole host, preserving all nested project and folder choices.
+const foldedHosts=new Set(),hostFoldsKey="rewire.collapsedHosts.v1";
+if(!phone)try{
+  const ids=JSON.parse(localStorage.getItem(hostFoldsKey));
+  if(Array.isArray(ids))for(const key of ids)if(typeof key==="string")foldedHosts.add(key);
+}catch{}
+function setHostFold(owner,folded){
+  if(folded)foldedHosts.add(owner);else foldedHosts.delete(owner);
+  try{localStorage.setItem(hostFoldsKey,JSON.stringify([...foldedHosts]))}catch{}
+}
+function hostDisclosure(block,owner,name){
+  const button=label("button","","host-fold");
+  button.type="button";button.dataset.foldHost=owner;
+  button.append(actionIcon("chevron-down","host-chevron"));
+  function update(){
+    const folded=foldedHosts.has(owner);
+    block.classList.toggle("host-folded",folded);
+    button.setAttribute("aria-expanded",String(!folded));
+    button.dataset.tip=(folded?"展开":"收起")+"主机 · "+name;
+    button.setAttribute("aria-label",button.dataset.tip);
+  }
+  button.addEventListener("click",()=>{
+    setHostFold(owner,!foldedHosts.has(owner));
+    update();
+  });
+  update();
+  return button;
+}
 function drawPicker(){
   // Preserve the native drag source across status-only poll responses.
   if(grouping?.dragging())return;
-  const stamp=JSON.stringify([groups,id,canWrite,inArchive]);
+  const stamp=JSON.stringify([groups,id,canWrite,inArchive,!!direct?.active()]);
   if(stamp===signature)return;
   signature=stamp;
   projects?.reconcile();
@@ -1147,16 +1185,27 @@ function drawPicker(){
     by.dataset.tip="代理 "+name;
     const owner=hostId(group),link=owner?document.createElement("button"):by;
     block.dataset.machine=owner;
+    // The host heading, status and creation actions are sibling buttons.
+    // Folding the tree leaves the right pane and its scroll position alone.
+    const fold=!phone&&!inArchive&&owner?hostDisclosure(block,owner,name):null;
+    const heading=fold||link;
+    heading.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
+    if(tag)heading.append(label("small",tag,fold&&group.local?"local-tag":""));
+    if(fold)by.append(fold);
     if(link!==by){
       link.type="button";link.className="host-link";link.dataset.host=owner;
       link.setAttribute("aria-label","查看主机状态 · "+name);
-      if(handset)link.setAttribute("aria-haspopup","dialog");
       link.setAttribute("aria-controls","host-dialog");
+      if(fold){
+        link.classList.add("host-status");
+        link.dataset.tip="查看主机状态";
+        link.append(actionIcon("pulse"));
+      }else if(handset){
+        link.setAttribute("aria-haspopup","dialog");
+        link.append(actionIcon("chevron-right"));
+      }
       by.append(link);
     }
-    link.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
-    if(tag)link.append(label("small",tag));
-    if(handset&&link!==by)link.append(actionIcon("chevron-right"));
     if(!inArchive&&canWrite&&owner&&(group.ready&&group.createBinding||grouping&&group.outline?.binding)){
       const menu=!!(grouping&&group.outline?.binding);
       const add=document.createElement("button");
@@ -1180,7 +1229,7 @@ function drawPicker(){
       const status=[item.online===false?"离线":"",item.paused?"暂停":!item.waiting&&(item.busy||item.pending)?"忙":"",item.waiting?"排队 "+item.waiting:""].filter(Boolean).join(" · ");
       const hasDraft=item.id!==id&&!!(drafts.get(item.id)?.parts||drafts.get(item.id)?.value.trim());
       button.setAttribute("aria-label",button.dataset.tip+(hasDraft?"，有草稿":"")+"，"+(status||"空闲"));
-      if(item.id===id)button.setAttribute("aria-current","true");
+      if(item.id===id&&!direct?.active())button.setAttribute("aria-current","true");
       button.append(sessionIcon(item.icon),label("span",item.name,"pick-name"));
       if(pinned)button.append(svgIcon("session-icon-pin","pin-mark"));
       if(hasDraft)button.append(label("small","草稿","draft-flag"));
@@ -1190,7 +1239,7 @@ function drawPicker(){
       }else if(item.busy||item.pending)button.append(actionIcon("spinner","spinner"));
       if(handset&&item.id===id)button.append(actionIcon("check","current-check"));
       if(hasActions(item,group)){
-        const row=label("div","","session-row"+(item.id===id?" selected":""));
+        const row=label("div","","session-row"+(item.id===id&&!direct?.active()?" selected":""));
         const more=label("button","","session-more");
         more.type="button";more.dataset.actions=item.id;
         more.setAttribute("aria-label",item.name+" 的更多操作");
@@ -1210,13 +1259,16 @@ function drawPicker(){
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.folder?row.dataset.folder===focused.folder:focused?.manage?row.dataset.manage===focused.manage:
     focused?.branch?row.dataset.branch===focused.branch:
+    focused?.foldHost?row.dataset.foldHost===focused.foldHost:
     focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
-  if(focusPicker&&groups.length)focusList();
+  if(focusPicker&&(groups.length||direct))focusList();
 }
 function focusList(){
-  const item=picker.querySelector(".group-head.has-current .group-toggle")||
+  let item=direct?.focusTarget()||picker.querySelector(".group-head.has-current .group-toggle")||
     picker.querySelector("[aria-current]")||picker.querySelector("button[data-session]");
+  item=picker.querySelector(".host-status[aria-current]")||item?.closest(".host-folded")?.querySelector(".host-fold")||
+    item||direct?.section.querySelector("button");
   if(item&&item.offsetWidth){
     focusPicker=false;item.focus({preventScroll:true});item.scrollIntoView({block:"nearest"});
   }
@@ -1262,7 +1314,8 @@ function closePicker(){
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
-  if(appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
+  if(e.target.closest("#dm-dialog"))return;
+  if(document.querySelector(".picture-viewer[open]")||appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
   if(!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
   if(!appMenu.hidden){e.preventDefault();hideAppMenu(true);return}
   if(menuEntry){e.preventDefault();hideActions(true);return}
@@ -1321,6 +1374,7 @@ rail.addEventListener("keydown",e=>{
 if(!handset)narrow.addEventListener("change",()=>toggle(false));
 window.addEventListener("resize",()=>layout());
 function choose(key,close=true){
+  if(close)direct?.leave();
   if(!handset)hostPage.close();
   autoChoose=false;
   if(close){
@@ -1344,7 +1398,7 @@ picker.addEventListener("click",e=>{
   const more=e.target.closest("button[data-actions]");
   if(more){openActions(more);return}
   const host=e.target.closest("button[data-host]");
-  if(host){hostPage.show(host.dataset.host);return}
+  if(host){direct?.leave();hostPage.show(host.dataset.host);return}
   const add=e.target.closest("button[data-owner]");
   if(add){if(add.getAttribute("aria-controls")!=="group-menu"){if(!handset)hostPage.close();openCreate(add.dataset.owner)}return}
   const button=e.target.closest("button[data-session]");
@@ -1370,7 +1424,7 @@ function apply(data){
   drawPicker();
   if(home&&!id){home.show();return}
   if(!target||!data.view){
-    view=null;list.replaceChildren();
+    media.resetPreviews(true);view=null;list.replaceChildren();
     if(id){
       const saved=labels.get(id);
       heading(saved?.name||"会话暂不可用",(saved?"代理 "+saved.agent+" · ":"")+"已离线");
@@ -1559,6 +1613,8 @@ async function sync(packet,owner,parts){
     if(parts&&(data.view?.id!==key||data.view.binding!==packet.binding||
         !data.view.turns?.some(t=>t.request===packet.request)))throw Error();
     if(creating){
+      direct?.leave();
+      if(foldedHosts.has(owner))setHostFold(owner,false);
       if(!handset)hostPage.close();
       const group=data.groups.find(g=>g.sessions.some(s=>s.main&&s.id===owner));
       const created=group?.sessions.find(s=>s.id===data.view?.id);
@@ -1881,6 +1937,26 @@ media.box.addEventListener("keydown",sendOnEnter);
 const hostPage=createHostPage();
 const mobile=handset?setupPhone():null;
 const home=handset?createPhoneHome():null;
+if(!phone&&window.mountRewireChats){
+  let position;
+  direct=window.mountRewireChats({
+    beforeEnter(){
+      const top=list.scrollTop;
+      position={id,top,pinned:list.scrollHeight-top-list.clientHeight<95};
+      media.leave();rememberDraft();
+    },
+    enter(){
+      hostPage.close();
+      toggle(false);drawPicker();
+    },
+    leave(){
+      document.title="Rewire · "+title.textContent;
+      drawPicker();layout();size();
+      if(position?.id===id)list.scrollTop=position.pinned?list.scrollHeight:position.top;
+      position=null;
+    }
+  });
+}
 setChoice(readChoice());
 autoChoose=!id;
 heading("对话","正在连接…");

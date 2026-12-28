@@ -54,6 +54,18 @@ def symbol(name, path, data=""):
     return f'<symbol id="{name}"{data} viewBox="0 0 {size} {size}"><path {attrs} d="{path}"/></symbol>'
 
 
+# Members have no workspace sprite. Embed only the actions their chat uses,
+# with separate IDs so the same template also works on the owner's page.
+direct = root / "web-direct.html"
+markup = direct.read_text(encoding="utf-8")
+start, end = "<!-- @DIRECT_ICONS_START@ -->", "<!-- @DIRECT_ICONS_END@ -->"
+assert markup.count(start) == markup.count(end) == 1
+before, after = markup.split(start)[0], markup.split(end)[1]
+keys = sorted(set(re.findall(r'href="#dm-icon-([a-z-]+)"', after)))
+assert keys
+sprite = "\n  ".join(symbol("dm-icon-" + key, actions[key]) for key in keys)
+emit(direct, before + start + "\n  " + sprite + "\n  " + end + after)
+
 # Compatibility export for readers of the old preset-only catalogue.
 compat = ",\n".join(f'  "{group}": [\n' + ",\n".join(
     "    " + json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in rows)

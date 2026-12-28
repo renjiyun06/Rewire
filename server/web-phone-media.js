@@ -400,7 +400,164 @@ function createMedia(){
       return data;
     }finally{clearTimeout(timer)}
   }
-  async function getBlob(part){
+  // Only turn-scoped reply metadata can reach these controls. No URL from
+  // Markdown is ever passed to the browser as an image source.
+  const previews=new Map();
+  let viewer=null,watch=null;
+  function resetPreviews(clear=false){
+    watch?.disconnect();watch=null;
+    if(clear){previews.clear();viewer?.close()}
+  }
+  function imageSource(blob,mime){
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>reject(Error());
+      reader.onload=()=>resolve(reader.result);
+      reader.readAsDataURL(blob.slice(0,blob.size,mime));
+    });
+  }
+  async function enlarge(file,alt,thumbnail){
+    if(!view||!canWrite||viewer)return;
+    const panel=viewer=document.createElement("dialog"),bar=document.createElement("header");
+    panel.className="picture-viewer";panel.autofocus=true;
+    panel.setAttribute("aria-label","图片预览 · "+file.name);
+    const info=label("div","","picture-info"),name=label("bdi",file.name);
+    const details=label("span","","picture-details");
+    const size=file.size<1024?file.size+" B":file.size<1048576?
+      Math.ceil(file.size/1024)+" KB":Number((file.size/1048576).toFixed(2))+" MB";
+    name.title=file.name;details.textContent=size;info.append(name,details);
+    const zoom=label("button","","picture-zoom"),zoomText=label("span","");
+    zoom.append(zoomText);
+    function zoomLabel(actual){
+      const caption=actual?"适应窗口":"原始大小";
+      zoomText.textContent=caption;zoom.title=caption;
+      zoom.setAttribute("aria-label",caption);
+      zoom.dataset.short=actual?"适应":"1:1";
+    }
+    zoomLabel(false);
+    const save=label("button","","picture-save"),close=label("button","","picture-close");
+    save.append(actionIcon("download"),label("span","保存原图"));
+    save.setAttribute("aria-label","保存原图");save.title="保存原图";
+    close.append(actionIcon("close"));
+    close.setAttribute("aria-label","关闭");close.title="关闭";
+    zoom.disabled=save.disabled=true;
+    bar.append(info,zoom,save,close);
+    const stage=label("div","","picture-stage"),loading=label("div","","picture-loading");
+    loading.setAttribute("role","status");
+    loading.append(actionIcon("spinner","spinner"),label("span","正在读取原图…","sr-only"));
+    // Use the same frame for fit and 1:1, even after a resize or orientation change.
+    function aspect(img){
+      panel.style.setProperty("--picture-ratio",img.naturalWidth/img.naturalHeight);
+    }
+    if(thumbnail?.naturalHeight){
+      aspect(thumbnail);
+      const copy=thumbnail.cloneNode();
+      copy.alt="";copy.className="picture-placeholder";stage.append(copy);
+    }
+    stage.append(loading);panel.append(bar,stage);document.body.append(panel);
+    let original;
+    const active=()=>viewer===panel&&panel.open&&canWrite;
+    panel.addEventListener("close",()=>{panel.remove();viewer=null},{once:true});
+    close.onclick=()=>panel.close();
+    // Require both ends of the gesture outside, so a scroll cannot dismiss the viewer.
+    const outside=e=>{
+      if(e.target!==panel)return false;
+      const r=panel.getBoundingClientRect();
+      return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;
+    };
+    let backdrop=false;
+    panel.onpointerdown=e=>{backdrop=outside(e)};
+    panel.onclick=e=>{if(backdrop&&outside(e))panel.close()};
+    save.onclick=()=>{if(original)download(original,file.name);else{panel.close();open({...file,kind:"file"})}};
+    panel.showModal();
+    try{
+      original=await getBlob(file,active);
+      const img=new Image();
+      img.alt=alt;img.src=await imageSource(original,file.mime);
+      await img.decode();
+      if(!active())return;
+      aspect(img);
+      panel.style.setProperty("--picture-width",img.naturalWidth+"px");
+      details.replaceChildren(img.naturalWidth+" × "+img.naturalHeight,label("span","  ·  "+size));
+      details.title=details.textContent;
+      zoom.disabled=false;
+      img.onclick=zoom.onclick=e=>{
+        const box=img.getBoundingClientRect();
+        const x=e.target===img?(e.clientX-box.left)/box.width:.5;
+        const y=e.target===img?(e.clientY-box.top)/box.height:.5;
+        const actual=stage.classList.toggle("actual");
+        zoomLabel(actual);stage.tabIndex=actual?0:-1;
+        // Keep the point tapped on the photograph in view at full resolution.
+        stage.scrollLeft=actual?x*img.naturalWidth-stage.clientWidth/2:0;
+        stage.scrollTop=actual?y*img.naturalHeight-stage.clientHeight/2:0;
+      };
+      stage.replaceChildren(img);
+    }catch{
+      if(active())stage.replaceChildren(label("p","原图暂时无法显示，可尝试保存后查看。"));
+    }finally{save.disabled=false}
+  }
+  async function preview(button){
+    const {file,alt}=button.resource;
+    const active=()=>button.isConnected&&canWrite;
+    if(!active()||!view)return;
+    const img=new Image();
+    try{
+      let src=previews.get(file.id);
+      if(!src){
+        const blob=await getBlob({id:file.id+"-thumb",size:file.previewSize},active);
+        src=await imageSource(blob,"image/png");
+        if(!active())return;
+        if(previews.size>=16)previews.delete(previews.keys().next().value);
+        previews.set(file.id,src);
+      }
+      img.alt=alt;img.src=src;
+      await img.decode();
+      if(!active())return;
+      const atEnd=list.scrollHeight-list.clientHeight-list.scrollTop<95;
+      button.replaceChildren(img);
+      if(atEnd)list.scrollTop=list.scrollHeight;
+    }catch{
+      if(active())button.textContent="查看原图 · "+file.name;
+    }
+  }
+  function replyResource(file,asImage,caption){
+    const alt=caption||file.name;
+    if(!canWrite)return document.createTextNode(alt);
+    const button=document.createElement("button");
+    button.type="button";
+    if(asImage&&file.previewSize>0&&file.previewSize<=1048576&&/^image\/(png|jpeg|webp)$/.test(file.mime)){
+      button.className="reply-picture";
+      button.setAttribute("aria-label","查看原图 · "+alt);
+      button.setAttribute("aria-haspopup","dialog");
+      button.title=file.name;button.textContent=alt;
+      button.onclick=()=>enlarge(file,alt,button.querySelector("img"));
+      button.resource={file,alt};
+      if(typeof IntersectionObserver==="function"){
+        watch??=new IntersectionObserver(entries=>{
+          for(const entry of entries)if(entry.isIntersecting){
+            watch?.unobserve(entry.target);preview(entry.target);
+          }
+        },{root:list,rootMargin:"320px"});
+        watch.observe(button);
+      }else queueMicrotask(()=>preview(button));
+    }else{
+      button.className="reply-download";
+      button.title="下载 "+file.name;
+      button.append(actionIcon(fileIconName(file.name),"sent-icon"),label("bdi",alt),label("small","下载"));
+      button.onclick=async()=>{
+        button.disabled=true;
+        try{await open({...file,kind:"file"})}finally{button.disabled=false}
+      };
+    }
+    return button;
+  }
+  function download(blob,name){
+    const link=document.createElement("a"),url=URL.createObjectURL(blob);
+    link.download=name;link.href=url;link.hidden=true;
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }
+  async function getBlob(part,active=()=>retrieving===part){
     if(part.uid){
       const blob=part.blob||await part.ready;
       if(!blob)throw Error("无法准备录音。");
@@ -409,9 +566,9 @@ function createMedia(){
     const key=id,binding=view.binding,pieces=[];
     let offset=0;
     do{
-      if(id!==key||view?.binding!==binding||retrieving!==part)throw Error();
+      if(id!==key||view?.binding!==binding||!active())throw Error();
       const data=await request(key,binding,"web-media",{asset:part.id,offset});
-      if(data.offset!==offset||data.size!==part.size)throw Error();
+      if(id!==key||view?.binding!==binding||!active()||data.offset!==offset||data.size!==part.size)throw Error();
       const raw=atob(data.data);
       if(raw.length!==Math.min(block,part.size-offset))throw Error();
       const bytes=new Uint8Array(raw.length);
@@ -451,11 +608,7 @@ function createMedia(){
       if(part.kind==="file"){
         const blob=await getBlob(part);
         if(retrieving!==part)return;
-        const link=document.createElement("a");
-        const url=URL.createObjectURL(blob);
-        link.download=part.name;link.href=url;link.hidden=true;
-        document.body.append(link);link.click();link.remove();
-        setTimeout(()=>URL.revokeObjectURL(url),60000);
+        download(blob,part.name);
         return;
       }
       const audio=new Audio();
@@ -566,14 +719,15 @@ function createMedia(){
       if(secure){const link=secure.cloneNode(true);link.textContent="打开 HTTPS 对话";warn.append(" ",link)}
     }
     for(const b of list.querySelectorAll("[data-turn]"))b.disabled=!!posting||!target?.group.ready||!canWrite||!view||!!rec;
-    if(!canWrite&&(player||retrieving))silence();
+    if(!canWrite){resetPreviews(true);if(player||retrieving)silence()}
     if(canWrite===false&&rec)finish(true,true);
   }
   function leave(){
+    resetPreviews(true);
     if(rec)finish(true,true);
     choosing=null;progress="";silence();
   }
-  return {snapshot,restore,bind,retry,upload,update,leave,box,
+  return {snapshot,restore,bind,retry,upload,update,leave,box,replyResource,resetPreviews,
     hasParts:()=>!box.hidden&&local.size>0,
     clear:()=>{silence();restore(null)}};
 }

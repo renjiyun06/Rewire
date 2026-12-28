@@ -3,7 +3,9 @@ document.addEventListener("DOMContentLoaded",()=>{
   if(document.documentElement.classList.contains("handset"))return;
   const tip=document.getElementById("rw-tip");
   let anchor,delay;
-  function hide(){
+  function hide(event){
+    // WebKit may report a scroll as the chat restores its position during a refresh.
+    if(event?.type==="scroll"&&event.target.id==="history"&&anchor?.matches(".host-fold,.host-status"))return;
     clearTimeout(delay);
     tip.hidden=true;
     anchor=null;

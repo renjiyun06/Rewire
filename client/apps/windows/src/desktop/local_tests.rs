@@ -152,3 +152,85 @@ fn review_queues_both_changes_until_one_save_and_refuses_stale_guide() -> Result
     fs::remove_dir(root)?;
     Ok(())
 }
+
+#[test]
+fn node_mcp_add_edit_import_remove_and_save() -> Result<()> {
+    let (mut state, rx) = fixture();
+    state.receive(update(Some("a"), true));
+    state.enter_settings();
+    let mut rt = Runtime::new(state, view, (940., 680.), Env::new(true, 1.25));
+    rt.frame(0.);
+    let elements = rt.elements();
+    let section: Vec<_> = elements
+        .iter()
+        .filter(|e| e.path.contains("/mcp-section/"))
+        .filter_map(|e| e.text.as_deref())
+        .collect();
+    assert_eq!(section, ["MCP 服务", "本机所有会话共用", "添加服务"]);
+    press(&mut rt, "mcp-add");
+    press(&mut rt, "mcp-name");
+    rt.paste("docs");
+    press(&mut rt, "mcp-url");
+    rt.paste("https://example.org/mcp");
+    press(&mut rt, "mcp-stage");
+    assert!(rt.state.dirty());
+    assert!(rt.state.cfg.mcp.is_empty() && rx.try_recv().is_err());
+    press(&mut rt, "mcp-edit-docs");
+    press(&mut rt, "mcp-stdio");
+    press(&mut rt, "mcp-command");
+    rt.paste("node");
+    press(&mut rt, "mcp-args");
+    rt.paste(r#"["tools.js"]"#);
+    press(&mut rt, "mcp-stage");
+    assert_eq!(
+        rt.state.mcp.draft.iter().next().unwrap().1.args,
+        ["tools.js"]
+    );
+    press(&mut rt, "mcp-add");
+    press(&mut rt, "mcp-import");
+    press(&mut rt, "mcp-json");
+    rt.paste(r#"{"mcpServers":{"other":{"url":"https://example.org/mcp"}}}"#);
+    press(&mut rt, "mcp-stage");
+    assert_eq!(rt.state.mcp.draft.iter().count(), 2);
+    press(&mut rt, "mcp-remove-other");
+    press(&mut rt, "save");
+    let Action::Save(cfg, None) = rx.try_recv()? else {
+        panic!("save expected")
+    };
+    assert_eq!(
+        serde_json::to_value(&cfg.mcp)?,
+        serde_json::json!({"docs":{"command":"node","args":["tools.js"]}})
+    );
+    rt.update(|s, _| s.receive(Event::Saved(cfg.clone(), None)));
+    assert!(!rt.state.dirty());
+    press(&mut rt, "mcp-remove-docs");
+    press(&mut rt, "back");
+    press(&mut rt, "discard");
+    rt.state.enter_settings();
+    assert_eq!(rt.state.mcp.draft, cfg.mcp);
+    Ok(())
+}
+#[test]
+fn reserved_service_cannot_be_saved_even_when_leaving() {
+    let (mut state, rx) = fixture();
+    state.receive(update(Some("a"), true));
+    state.enter_settings();
+    let mut rt = Runtime::new(state, view, (740., 535.), Env::new(true, 1.));
+    rt.frame(0.);
+    press(&mut rt, "mcp-add");
+    press(&mut rt, "mcp-name");
+    rt.paste("Rewire");
+    press(&mut rt, "mcp-url");
+    rt.paste("http://localhost/mcp");
+    press(&mut rt, "item-b");
+    press(&mut rt, "save-leave");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("mcp-error"))
+    );
+    assert!(rt.state.settings && rt.state.cfg.mcp.is_empty());
+    assert!(rx.try_recv().is_err());
+    press(&mut rt, "mcp-cancel");
+    assert!(!rt.state.dirty());
+}

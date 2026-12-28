@@ -8,6 +8,7 @@
     document.documentElement.hidden=true;
     document.title="Rewire";
     try{sessionStorage.removeItem("rewire.tab.session.v1")}catch{}
+    try{sessionStorage.removeItem("rewire.tab.chat.v1")}catch{}
     if(notify)try{localStorage.setItem(changed,crypto.randomUUID())}catch{}
     location.replace("/");
   }
@@ -26,7 +27,10 @@
     if(user){
       document.title="Rewire · 账号";
       document.getElementById("web-identity").textContent=user;
-      document.getElementById("web-empty").hidden=false;
+      const phone=!!navigator.userAgentData?.mobile||/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||
+        (navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+      if(!phone&&window.mountRewireChats)window.mountRewireChats();
+      else document.getElementById("web-empty").hidden=false;
     }else{
       login.hidden=false;
       show.addEventListener("click",()=>{

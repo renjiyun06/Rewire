@@ -151,6 +151,12 @@ fn main() {
                 assert!(msg.contains("rewire_eval") && msg.contains("mcp_servers"));
                 if let Ok(expected) = std::env::var("REWIRE_TEST_MCP") {
                     assert!(msg.contains(&expected), "wrong MCP endpoint");
+                    assert!(msg.contains(r#""required":true"#));
+                    assert!(
+                        msg.contains(r#""command":"local-fixture""#)
+                            && msg.contains(r#""args":["a b"]"#)
+                    );
+                    assert!(msg.contains(r#""http_headers":{"X-Api":"fixture-secret"}"#));
                 }
                 assert!(!msg.contains("Rewire call:") && !msg.contains("object-v1"));
                 assert!(

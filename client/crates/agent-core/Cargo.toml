@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-desktop = ["dep:chrono", "dep:rune-base64"]
+desktop = ["dep:chrono"]
 
 [dependencies]
 anyhow.workspace = true
@@ -14,7 +14,8 @@ serde_json.workspace = true
 uuid.workspace = true
 sha2.workspace = true
 ureq = { version = "3", default-features = false }
-rune-base64 = { workspace = true, optional = true }
+rune-base64.workspace = true
+rune-image.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 
 [target.'cfg(windows)'.dependencies]

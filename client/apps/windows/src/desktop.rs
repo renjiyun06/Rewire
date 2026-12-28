@@ -2,6 +2,8 @@ mod brand;
 mod guide_ui;
 mod local_ui;
 mod markdown;
+mod mcp_ui;
+mod reply_files;
 use crate::{
     agent::{Action, Control, Event, State},
     config::{Config, VERSION},
@@ -41,6 +43,7 @@ mod archive_ui;
 mod caption;
 mod composer;
 mod context_ui;
+mod direct;
 mod execution_ui;
 mod folders;
 mod host_ui;
@@ -135,6 +138,7 @@ struct Desktop {
     cfg: Config,
     logo: brand::Mark,
     login: login::Form,
+    direct: direct::State,
     state: State,
     detail: String,
     selected: String,
@@ -155,6 +159,7 @@ struct Desktop {
     cancelling: Option<String>,
     appearance: Option<session_editor::Editor>,
     turns: Vec<Turn>,
+    files: reply_files::State,
     activity: activity_ui::Panel,
     transcript: transcript_ui::Panel,
     control: Option<crate::wire::SessionControl>,
@@ -168,6 +173,7 @@ struct Desktop {
     sidebar_size: sidebar_size::Width,
     menu: Option<caption::Menu>,
     guide: guide_ui::Panel,
+    mcp: mcp_ui::Panel,
     name: TextEdit,
 
     media: composer::State,
@@ -185,6 +191,7 @@ impl Desktop {
             ctl,
             logo: brand::Mark::new(icon),
             login: login::Form::default(),
+            direct: Default::default(),
             name: TextEdit::new(&cfg.name),
 
             heading: format!("{} · 会话", cfg.name),
@@ -208,6 +215,7 @@ impl Desktop {
             cancelling: None,
             appearance: None,
             turns: Vec::new(),
+            files: Default::default(),
             activity: activity_ui::Panel::default(),
             transcript: transcript_ui::Panel::default(),
             control: None,
@@ -221,6 +229,7 @@ impl Desktop {
             sidebar_size: Default::default(),
             menu: None,
             guide: guide_ui::Panel::default(),
+            mcp: mcp_ui::Panel::default(),
             media: composer::State::default(),
             draft: TextEdit::new(""),
             drafts: HashMap::new(),
@@ -470,6 +479,7 @@ impl Desktop {
             self.profile = None;
             self.editor = None;
             self.turns.clear();
+            self.files = Default::default();
             self.pending = pending;
             self.control = None;
             self.transcript.reset_tab();
@@ -485,6 +495,7 @@ impl Desktop {
             || self.departure.is_some()
             || self.folders.editing()
             || self.projects.editing()
+            || self.direct.creating()
             || self.appearance.is_some()
             || self.editor.is_some()
             || self.context.is_some()
@@ -599,21 +610,41 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
         }
         let title = agent_title(&s.groups, group);
         let id = agent_id(group).to_owned();
-        let selected_host = s.host.as_ref().is_some_and(|p| p.id.as_ref() == id);
+        let section_key = format!("host:{id}");
+        let folded = !s.archive.showing && s.folders.folded.contains(&section_key);
+        let selected_host = s.host.as_ref().is_some_and(|p| p.id.as_ref() == id)
+            || folded && s.in_chat() && group.sessions.iter().any(|row| row.id == s.selected);
+        let open_id = id.clone();
         let mut host = row()
-            .key(format!("host-{id}"))
             .role("button")
-            .label(format!("查看主机状态 · {title}"))
             .focusable(true)
             .cursor(rune::Cursor::Pointer)
             .h(CONTROL_NORMAL)
             .min_w(0.)
             .grow(1.)
-            .pl(SPACE_SM)
             .pr(SPACE_XS)
-            .gap(SPACE_SM)
-            .items_center()
+            .items_center();
+        if s.archive.showing {
+            host = host
+                .key(format!("host-{id}"))
+                .pl(SPACE_SM)
+                .label(format!("查看主机状态 · {title}"))
+                .on_press(move |s: &mut Desktop, tx: &mut Tx| {
+                    s.navigate(Destination::Host(open_id.clone()), tx)
+                });
+        } else {
+            let hint = format!("{}主机 · {title}", if folded { "展开" } else { "收起" });
+            host = host
+                .key(format!("host-fold-{id}"))
+                .expanded(!folded)
+                .label(&hint)
+                .help(hint)
+                .child(folders::arrow(!folded))
+                .on_press(move |s: &mut Desktop| s.folders.toggle_section(&section_key));
+        }
+        host = host
             .child(icon(if group.local { &MONITOR } else { &LAPTOP }, CONTROL_ICON).color(c(SUB)))
+            .child(el().w(SPACE_SM))
             .child(
                 label(&group.agent, TYPE_UI, WEIGHT_GROUP, INK)
                     .help_when_truncated(&title)
@@ -625,14 +656,17 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
         if !group.local
             && let Some((_, tag)) = title.rsplit_once(" · ")
         {
-            host = host.child(label(tag, TYPE_NOTE, WEIGHT_NOTE, QUIET));
+            host = host.child(el().w(SPACE_XS)).child(
+                label(tag, TYPE_NOTE, WEIGHT_NOTE, QUIET)
+                    .max_w(46.)
+                    .max_lines(1),
+            );
         }
-        if group.local {
-            host = host.child(label("本机", TYPE_NOTE, WEIGHT_NOTE, QUIET));
+        if group.local && (s.archive.showing || width >= 190.) {
+            host = host
+                .child(el().w(SPACE_XS))
+                .child(label("本机", TYPE_NOTE, WEIGHT_NOTE, QUIET));
         }
-        let host = host.on_press(move |s: &mut Desktop, tx: &mut Tx| {
-            s.navigate(Destination::Host(id.clone()), tx)
-        });
         let mut header = row()
             .key(format!("agent-{}", agent_id(group)))
             .w_full()
@@ -651,6 +685,29 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
             .pr(SPACE_XS)
             .items_center()
             .child(host);
+        if !s.archive.showing {
+            header = header.child(
+                row()
+                    .key(format!("host-{id}"))
+                    .role("button")
+                    .label(format!("查看主机状态 · {title}"))
+                    .help("查看主机状态")
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .size(CONTROL_SMALL, CONTROL_SMALL)
+                    .center()
+                    .radius(RADIUS_ROW)
+                    .hover_brightness(0.65)
+                    .child(icon(&PULSE, CONTROL_ICON).color(c(if selected_host {
+                        INK
+                    } else {
+                        QUIET
+                    })))
+                    .on_press(move |s: &mut Desktop, tx: &mut Tx| {
+                        s.navigate(Destination::Host(id.clone()), tx)
+                    }),
+            );
+        }
         let grouped = !s.archive.showing && group.outline.is_some();
         if grouped {
             header = header.child(folders::add_button(s, group, &title));
@@ -684,10 +741,14 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                     }),
             );
         }
-        // Share one background across both buttons while keeping their hit targets separate.
+        // A folded host keeps its status and creation buttons available.
         let mut section = col()
             .w_full()
             .child(row().w_full().hover_group_pointer().child(header));
+        if folded {
+            list = list.child(section);
+            continue;
+        }
         for entry in folders::rows(group, s.archive.showing, &s.folders.folded) {
             let session = match entry.kind {
                 folders::Row::Folder(folder) => {
@@ -843,6 +904,9 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .child(s.logo.view(SPACE_XXL, scale).key("brand-mark"))
                 .child(s.logo.wordmark()),
         );
+    if s.login.name().is_some() {
+        rail = rail.child(direct::section(s, width, true));
+    }
     if s.archive.showing {
         rail = rail.child(row().w_full().child(archive_ui::navigation(s, true)));
     }
@@ -1132,7 +1196,12 @@ fn chat(s: &Desktop, scale: f32, height: f32) -> El {
         if !turn.answer.is_empty() && turn.state != "cancelled" {
             let key = format!("reply-{i}");
             let reply = if turn.state == "completed" {
-                assistant_message(key, &turn.answer, &turn.answered_at)
+                if turn.reply_files.is_empty() {
+                    assistant_message(key, &turn.answer, &turn.answered_at)
+                } else {
+                    let body = reply_files::body(s, &key, turn);
+                    dated_message(key, body, &turn.answered_at, false)
+                }
             } else {
                 // Keep diagnostics literal, including paths, punctuation and stack traces.
                 let color = if turn.state == "failed" {
@@ -1234,6 +1303,17 @@ fn titlebar(s: &Desktop) -> El {
         .hover(c(COLOR_HOVER))
         .child(icon(glyph, CHAT_CAPTION_ICON).color(c(COLOR_SOFT_ICON)))
         .on_press(caption::toggle_sidebar);
+    let toggle = if s.sidebar_collapsed && s.direct.unread() {
+        toggle.label("展开侧边栏，有未读聊天").child(
+            el().key("dm-unread")
+                .pin(Some(4.), Some(3.), None, None)
+                .size(6., 6.)
+                .radius(3.)
+                .fill(c(INK)),
+        )
+    } else {
+        toggle
+    };
 
     // Leave the rest of the caption native for drag, maximize and snapping.
     row()
@@ -1332,7 +1412,9 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     let width = s.sidebar_size.visible(window_width);
     let main_width = window_width - if s.sidebar_collapsed { 0. } else { width };
     let top = row().key("top").h(CHAT_HEADER).w_full().items_center();
-    let header = if let Some(page) = &s.host {
+    let header = if let Some(thread) = s.direct.current() {
+        direct::header(thread, top)
+    } else if let Some(page) = &s.host {
         host_ui::header(s, page, top)
     } else if s.settings {
         let (status, color) = s.badge();
@@ -1389,7 +1471,9 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         .min_w(0.)
         .h_full()
         .child(header)
-        .child(if let Some(page) = &s.host {
+        .child(if let Some(thread) = s.direct.current() {
+            direct::body(s, thread, cx.window_focused())
+        } else if let Some(page) = &s.host {
             host_ui::page(page, main_width, cx.window_size().1, scale)
         } else if s.settings {
             settings(s)
@@ -1409,6 +1493,14 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         .child(content);
     if s.departure.is_some() {
         return root.child(local_ui::prompt(s));
+    }
+    if let Some(dialog) = direct::dialog(s) {
+        return root.child(dialog);
+    }
+    if s.in_chat()
+        && let Some(viewer) = reply_files::dialog(s, cx.window_size())
+    {
+        return root.child(viewer);
     }
     if let Some(edit) = &s.appearance {
         return root.child(session_editor::panel(s, edit));
@@ -1436,7 +1528,9 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     if let Some(menu) = s.menu {
         return root.child(caption::panel(s, menu));
     }
-    if s.host.is_some() {
+    if s.direct.current().is_some() {
+        root
+    } else if s.host.is_some() {
         host_ui::escape(root)
     } else if s.transcript.open {
         transcript_ui::escape(s, root)
@@ -1525,13 +1619,16 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
         min_size: Some((740., 535.)),
         poll: Some(|s, now, tx| {
             let brand = s.logo.poll(now, tx);
+            direct::poll(s, now, tx);
             if !s.ctl.authorized() {
+                s.files = Default::default();
                 return s.login.poll(now, tx) || brand;
             }
             let activity = activity_ui::poll(s, now, tx);
             let media = composer::poll(s, tx);
             let project = projects::poll(s, tx);
-            session_editor::poll(s, tx) || project || activity || media || brand
+            let files = reply_files::poll(s, tx);
+            session_editor::poll(s, tx) || project || activity || media || files || brand
         }),
         families: (FONT_UI, FONT_MONO),
         ..AppSpec::without_init("Rewire Agent", (940., 680.), view)
@@ -1555,9 +1652,11 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
         .release_gpu_when_closed()
         .on_close_request(|s, _| s.close_request())
         .on_close(|s, _| {
+            s.direct.hide();
             if let Some(page) = &mut s.host {
                 page.data = None;
             }
+            s.files = Default::default();
             s.logo.stop();
             s.login.close_window();
             s.media.suspend();
@@ -1572,12 +1671,19 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
     }
     let handle = app.handle();
     let account_window = handle.clone();
+    let chat_window = handle.clone();
     thread::Builder::new()
         .name("panel-login".into())
         .spawn(move || {
-            crate::account::run(account_rx, move |attempt, result| {
-                account_window.update(move |s, tx| login::receive(s, tx, attempt, result));
-            });
+            crate::account::run(
+                account_rx,
+                move |attempt, result| {
+                    account_window.update(move |s, tx| login::receive(s, tx, attempt, result));
+                },
+                move |attempt, query, reply| {
+                    chat_window.update(move |s, tx| direct::receive(s, tx, attempt, query, reply));
+                },
+            );
         })?;
     let reply_window = handle.clone();
     let control = ctl.clone();
@@ -1722,8 +1828,9 @@ mod tests {
         assert_eq!(sizes, [16, 20, 24, 32, 48, 128]);
     }
 
-    fn fixture() -> (Desktop, std::sync::mpsc::Receiver<Action>) {
+    pub(super) fn fixture() -> (Desktop, std::sync::mpsc::Receiver<Action>) {
         let cfg = Config {
+            mcp: Default::default(),
             name: "本机A".into(),
             workspace: std::env::current_dir().unwrap(),
         };
@@ -1734,7 +1841,7 @@ mod tests {
         s.state = State::Busy;
         (s, rx)
     }
-    fn update(id: Option<&str>, explicit: bool) -> Event {
+    pub(super) fn update(id: Option<&str>, explicit: bool) -> Event {
         let mut groups = vec![Group {
             projects: vec![],
             project_binding: None,
@@ -1804,6 +1911,7 @@ mod tests {
                     revision: "1".into(),
                     can_start_context: true,
                     turns: Some(vec![Turn {
+                        reply_files: vec![],
                         request: None,
                         parts: vec![],
                         phase: String::new(),

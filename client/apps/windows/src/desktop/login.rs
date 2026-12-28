@@ -1,4 +1,4 @@
-//! A distinct window tree for the signed-out and unprivileged states.
+//! Login and member chats use separate window trees with no node controls.
 use super::*;
 use crate::account::{Command, Identity, Problem};
 use rune::{SecretInput, secret_input};
@@ -15,7 +15,7 @@ pub(super) struct Form {
     password: SecretInput,
     problem: Option<&'static str>,
     pending: bool,
-    attempt: u64,
+    pub(super) attempt: u64,
     field: Option<&'static str>,
     motion: artwork::Motion,
 }
@@ -77,6 +77,7 @@ impl Form {
 }
 
 fn conceal(s: &mut Desktop) {
+    s.direct = Default::default();
     s.ctl.panel_access(false);
     s.menu = None;
     s.archive.menu = None;
@@ -117,15 +118,14 @@ pub(super) fn receive(
     s.login.password.clear_and_hide();
     match result {
         Ok(user) => {
+            s.direct = Default::default();
             let owner = user.owner;
             s.login.user = Some(user);
             s.login.username = TextEdit::new("");
             s.login.problem = None;
             s.login.field = None;
             s.ctl.panel_access(owner);
-            if owner {
-                tx.request_poll();
-            }
+            tx.request_poll();
         }
         Err(problem) => {
             if s.login.user.is_some() {
@@ -287,33 +287,10 @@ fn form(f: &Form) -> El {
         .child(notice)
         .child(submit)
 }
-fn member(user: &Identity) -> El {
-    col()
-        .key("member-empty")
-        .w(344.)
-        .items_center()
-        .child(label("暂无可访问的内容", TYPE_TITLE, WEIGHT_TITLE, INK))
-        .child(el().h(SPACE_SM))
-        .child(
-            label(
-                format!("已登录为 {}", user.name),
-                TYPE_BODY,
-                WEIGHT_BODY,
-                QUIET,
-            )
-            .max_w(344.)
-            .max_lines(1),
-        )
-        .child(el().h(SPACE_XXL))
-        .child(
-            button("member-logout", "退出登录", true, |s, _| logout(s))
-                .h(48.)
-                .w_full()
-                .radius(RADIUS_SOFT),
-        )
-}
-
 pub(super) fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
+    if let Some(user) = &s.login.user {
+        return direct::member(s, cx, &user.name);
+    }
     let (w, h) = cx.window_size();
     let f = &s.login;
     let mut panel = col()
@@ -342,10 +319,7 @@ pub(super) fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         .child(el().h(SPACE_MD))
         .child(artwork::wordmark())
         .child(el().h(SPACE_BLOCK))
-        .child(match &f.user {
-            Some(user) => member(user),
-            None => form(f),
-        });
+        .child(form(f));
     panel = panel.shape(artwork::grid(w, h));
     panel.child(body)
 }
@@ -363,6 +337,7 @@ mod tests {
         std::sync::mpsc::Receiver<Action>,
     ) {
         let cfg = Config {
+            mcp: Default::default(),
             name: "PrivateHost".into(),
             workspace: std::env::current_dir().unwrap(),
         };
@@ -424,7 +399,7 @@ mod tests {
         assert!(
             rt.elements()
                 .iter()
-                .any(|e| e.key.as_deref() == Some("member-empty"))
+                .any(|e| e.key.as_deref() == Some("dm-workspace"))
         );
         press(&mut rt, "member-logout");
         hidden(&rt);

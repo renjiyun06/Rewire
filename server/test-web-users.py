@@ -8,6 +8,7 @@ import secrets
 import subprocess
 import sys
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sandbox = runpy.run_path(str(ROOT / "server/test-remote-activity.py"))
@@ -60,6 +61,7 @@ def run(port):
     users = home / "workbench/web"
     provision(users, "owner", "demo", b"demo-pass")
     provision(users, "add", "viewer", "访客登录".encode())
+    provision(users, "add", "peer", b"peer-pass")
     try:
         provision(users, "owner", "second", b"no")
         assert False
@@ -112,6 +114,14 @@ def run(port):
     login("demo", "x", 401)
     cookie = login("demo", "demo-pass")
     assert identity(cookie) == {"name":"demo", "owner":True}
+    # A live interface update must keep the current login and the connected node.
+    hot = "(Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-web-chats.st') contents)"
+    evaluate("RwWebAccess compile: 'refreshInterfaceFrom: root self error: ''outdated interface'''")
+    assert "refreshInterfaceFrom:" in evaluate(hot)
+    assert evaluate(hot + " isEmpty") == "true"
+    assert identity(cookie) == {"name":"demo", "owner":True}
+    assert agent("browse", id=sid)["view"]["id"] == sid
+    print("PASS live chat install and repeat update keep logins and node", flush=True)
     assert b'id="session-list"' in request("/", headers={"Cookie":cookie})[1]
     cur = dict(view, Cookie=cookie)
     result = json.loads(request("/node/sessions", headers=cur)[1])
@@ -139,18 +149,81 @@ def run(port):
     cookie = login("demo", "demo-pass")
     assert evaluate(load) == "Web accounts active"
     request("/node/sessions", headers=dict(view, Cookie=cookie), status=401)
-    print("PASS member empty view, no read/write, rotation, logout, invalidation", flush=True)
+    print("PASS member cannot read or operate nodes, rotation, logout, invalidation", flush=True)
     for _ in range(8):
         login("viewer", "wrong", 401)
     login("viewer", "wrong", 429)
     assert evaluate(load) == "Web accounts active"
     print("PASS rate limiting and repeat installation", flush=True)
+    check_chats(request, login, origin, evaluate, load)
     if "--browser" in sys.argv or os.getenv("REWIRE_DESKTOP_TEST"):
         # A phone with a single node immediately opens its main session.
         request("/agent", dict(op="hello", agent="Laptop", instance=secrets.token_hex(16),
                           machine=secrets.token_hex(32), ready=True, version="0.24.1",
                           protocol="object-v1"), secure=False, peer=2)
         browser(home, port, key)
+
+
+def check_chats(request, login, origin, evaluate, load):
+    # Two ordinary accounts can exchange messages without the owner's participation.
+    cookies = {name: login(name, password) for name, password in
+               [("demo", "demo-pass"), ("viewer", "访客登录"), ("peer", "peer-pass")]}
+
+    def chat(who, op="list", status=200, **kw):
+        opts = {"Origin": origin, "X-Rewire": "web-chats", "Cookie": cookies[who]}
+        _, body = request("/", dict(account=who, op=op, **kw), opts, status)
+        return json.loads(body) if body else None
+
+    headers = {"X-Rewire": "web-chats", "Origin": origin}
+    request("/", dict(op="list"), headers, 401)
+    headers["Cookie"] = cookies["viewer"]
+    request("/", dict(op="list", account="demo"), headers, 401)
+    request("/", dict(op="list", account="viewer"), dict(headers, Origin="https://example.invalid"), 403)
+    request("/", dict(op="list", account="viewer"), dict(headers, **{"Sec-Fetch-Site":"cross-site"}), 403)
+    assert chat("viewer")["contacts"] == ["demo", "peer"]
+    chat("viewer", "create", 400, peer="viewer", request=str(uuid.uuid4()))
+    chat("viewer", "create", 400, peer="peer", subject="a"*65, request=str(uuid.uuid4()))
+    spec = dict(peer="peer", subject="报价确认", request=str(uuid.uuid4()))
+    target = chat("viewer", "create", **spec)["id"]
+    assert chat("viewer", "create", **spec)["id"] == target
+    assert chat("peer", "create", peer="viewer", request=str(uuid.uuid4()))["id"] != target
+    msg = dict(id=target, text="你好\n<hello> 🎁", author="demo", request=str(uuid.uuid4()))
+    chat("viewer", "send", **msg)
+    chat("viewer", "send", **msg)
+    chat("viewer", "send", 409, **dict(msg, text="changed"))
+    chat("viewer", "send", 400, id=target, text=" ", request=str(uuid.uuid4()))
+    assert not chat("demo")["threads"]
+    for op in ("send", "read", "history"):
+        chat("demo", op, 404, **msg)
+    assert chat("peer")["threads"][0]["unread"] == 1
+    assert chat("viewer")["threads"][0]["unread"] == 0
+    assert evaluate("Rewire relay executionPeers: #('127.0.0.1') webChat: 'devices'") == "true"
+    outside = dict(headers, **{"X-Real-IP": "127.0.0.2"})
+    assert not json.loads(request("/", dict(op="list", account="viewer"), outside)[1])["writable"]
+    request("/", dict(op="create", account="viewer", **spec), outside, 403)
+    request("/", dict(op="send", account="viewer", **msg), outside, 403)
+    assert evaluate("Rewire relay executionPeers: #('127.0.0.1') webChat: 'lan'") == "true"
+    chat("peer", "read", 400, id=target, through=2)
+    chat("peer", "read", 204, id=target, through=1)
+    chat("peer", "read", 204, id=target, through=0)
+    state = chat("peer")
+    assert state["threads"][0]["unread"] == 0
+    chat("peer", revision=state["revision"], status=204)
+    # Reload from the private journal in the disposable image.
+    evaluate("RwWebAccess removeProperty: #chats. true")
+    assert evaluate(load) == "Web accounts active"
+    chat("peer", status=401)
+    cookies["peer"] = login("peer", "peer-pass")
+    assert chat("peer")["threads"][0]["unread"] == 0
+    history = chat("peer", "history", id=target)
+    assert history["count"] == 1 and history["messages"][0]["author"] == "viewer"
+    assert history["messages"][0]["text"] == msg["text"]
+    for i in range(51):
+        chat("peer", "send", id=target, text=str(i), request=str(uuid.uuid4()))
+    assert chat("peer", "history", id=target)["messages"][0]["number"] == 3
+    assert len(chat("peer", "history", id=target, before=3)["messages"]) == 2
+    assert len(chat("peer", "history", id=target, after=51)["messages"]) == 1
+    print("PASS private user chats, scope, multiple topics, retries, unread, journal, pagination", flush=True)
 
 
 def browser(home, port, key):

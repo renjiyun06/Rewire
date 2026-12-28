@@ -112,7 +112,10 @@ html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :i
 .bubble.mine>p{margin-left:auto;width:fit-content;max-width:min(var(--rw-chat-question-max),88%);padding:var(--rw-chat-bubble-pad-y) var(--rw-chat-bubble-pad-x);border-radius:var(--rw-chat-user-radius);background:var(--rw-chat-user-fill);color:var(--ink)}
 .bubble.mine .sent-part{display:inline-flex;align-items:center;vertical-align:middle;max-width:calc(100% - .3em);gap:.28em;margin:0 .12em;padding:0 .4em;line-height:1.36;border-radius:.42em;background:var(--selected);color:var(--ink);white-space:nowrap}
 .sent-part .sent-icon{width:1em;height:1em;flex:none}
-.sent-part bdi{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* Wrap the whole voice control. A fit-content bubble can otherwise clip
+   the last second by a fraction of a pixel and trigger an ellipsis. */
+.sent-part[data-kind=voice]{min-width:max-content}
+.sent-part[data-kind=file] bdi{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .bubble+.mine,.context-after+.mine{margin-top:var(--rw-chat-turn-gap)}
 .mine+.bubble{margin-top:var(--rw-chat-pair-gap)}
 .bubble>time{display:block;margin-top:var(--xs);color:var(--quiet);font:var(--rw-weight-note) var(--note)/var(--rw-leading-note) var(--rw-font-ui);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -418,7 +421,24 @@ html.handset{overflow:hidden;--touch:44px;--phone-height:100dvh;--phone-top:0px}
 .handset .current-check{margin-left:auto}
 .handset :is(.spinner,small)+.current-check{margin-left:0}
 .node-label{padding:0;gap:0;border-radius:var(--row)}
+.host-fold{flex:1;min-width:0;height:var(--rw-chat-nav-height);font:inherit;justify-content:flex-start;padding-right:var(--xs);container:host-heading / inline-size}
+.host-fold .host-chevron{margin-right:calc(-1 * var(--sm))}
+.host-fold small{margin-left:calc(-1 * var(--xs));max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The monitor still identifies the local host. Keep distinguishing suffixes for duplicate names. */
+@container host-heading (width < 110px){.host-fold .local-tag{display:none}}
+/* Draw at 14px in the 16px slot. Only the direction changes when folded. */
+.host-chevron,.tree-toggle .tree-arrow{scale:.875;transform-origin:center}
+.host-fold[aria-expanded=false] .host-chevron,.tree-toggle[aria-expanded=false] .tree-arrow{transform:rotate(-90deg)}
+.host-folded>:not(.node-label){display:none}
+.room:not(.viewing-host) .host-folded:has(.session-item[aria-current=true])>.node-label{background:var(--selected)}
 .host-link{flex:1;min-width:0;min-height:var(--touch,var(--rw-chat-nav-height));padding-inline:var(--sm);font:inherit;justify-content:start}
+.host-link.host-status{flex:0 0 var(--rw-control-small);min-height:var(--rw-control-small);justify-content:center;padding:0;border-radius:var(--row)}
+.host-status:last-child{margin-right:var(--xs)}
+.host-status svg{color:var(--quiet)}
+.host-status:is(:hover,:focus-visible,[aria-current]) svg{color:var(--ink)}
+@media(hover:hover) and (pointer:fine){
+  html:not(.handset) .node-label .host-status:enabled:hover{background:var(--selected)}
+}
 .handset .host-link svg:last-child{width:14px;height:14px;color:var(--quiet)}
 :where(html:not(.handset)) .host-link:is(:active,:focus-visible){background:var(--over)}
 html:not(.handset) .node-label .create-session{margin-right:var(--xs)}
@@ -429,8 +449,7 @@ html:not(.handset) #session-list{container-type:inline-size;--icon-inset:calc(va
 html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inset) + var(--indent,0px))}
 .group-head,.project-row{position:relative;display:flex;align-items:center;border-radius:var(--row)}
 .tree-toggle{justify-content:flex-start;width:100%;min-width:0;gap:var(--xs);padding:0 var(--sm) 0 var(--indent);min-height:var(--rw-chat-nav-height);font-weight:var(--rw-weight-group);color:var(--ink);border-radius:var(--row)}
-.tree-toggle .tree-arrow{width:calc(var(--icon-inset) - var(--xs));height:calc(var(--icon-inset) - var(--xs));color:var(--muted)}
-.tree-toggle[aria-expanded=true] .tree-arrow{transform:rotate(90deg)}
+.tree-toggle .tree-arrow{margin-right:calc(-1 * var(--xs));color:var(--muted)}
 .tree-toggle .session-symbol{color:var(--muted);margin-right:calc(var(--sm) - var(--xs))}
 .group-total{font-size:var(--note);color:var(--quiet);margin-left:auto;min-width:16px;text-align:center;font-variant-numeric:tabular-nums;font-weight:var(--rw-weight-ui)}
 .group-head.has-current{background:var(--selected)}
@@ -910,3 +929,63 @@ html:not(.handset) .recording #recorder #finish-voice{color:var(--rw-color-error
 .project-info,.project-more{margin-left:calc(var(--lg) + var(--indent));font-size:var(--note);line-height:var(--rw-leading-ui);color:var(--quiet);padding:var(--xs);overflow-wrap:anywhere}
 .project-more{color:var(--ink)}
 @media(hover:none){.project-refresh{opacity:1}}
+
+/* Reply previews keep their natural ratio. The viewer also allows 1:1 scrolling. */
+.reply-md :is(.reply-download,.reply-picture){max-width:100%;border:var(--rule);color:var(--ink);background:var(--paper);vertical-align:middle}
+.reply-md .reply-download{padding:var(--sm) var(--md);min-height:40px}
+.reply-download bdi,.picture-viewer bdi{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reply-download small{font-size:var(--note);color:var(--muted)}
+.reply-md .reply-picture{display:flex;width:fit-content;min-height:40px;min-width:min(70px,100%);white-space:normal;overflow:hidden;cursor:zoom-in;margin-block:var(--sm)}
+.reply-picture img{max-width:100%;max-height:min(400px,52dvh);object-fit:contain}
+/* Let the picture set the dialog size. A narrow portrait still has room for the tools. */
+.picture-viewer[open]{
+  --pad:var(--md);--head:64px;--picture-ratio:1.5;
+  --limit-x:min(840px,78vw);--limit-y:min(800px,78dvh);
+  --fit:min(var(--picture-width,100vw),calc(var(--limit-x) - 2 * var(--pad)),
+    calc((var(--limit-y) - var(--head) - var(--pad)) * var(--picture-ratio)));
+  display:flex;flex-direction:column;margin:auto;padding:0 var(--pad) var(--pad);
+  width:min(var(--limit-x),max(404px,calc(var(--fit) + 2 * var(--pad))));
+  height:min(var(--limit-y),max(240px,calc(var(--fit) / var(--picture-ratio) + var(--head) + var(--pad))));
+  max-width:none;max-height:none;overflow:hidden;outline:none;border-radius:18px;background:var(--paper);
+  box-shadow:0 18px 64px rgb(0 0 0 / .16),0 3px 12px rgb(0 0 0 / .07)
+}
+.picture-viewer::backdrop{background:rgb(15 15 15 / .34);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.picture-viewer header{display:flex;align-items:center;gap:var(--sm);flex:0 0 var(--head);padding-left:var(--sm)}
+.picture-info{display:grid;gap:1px;min-width:0;flex:1;container-type:inline-size}
+.picture-info bdi{font-size:var(--rw-type-body);font-weight:var(--rw-font-strong);line-height:var(--rw-leading-ui)}
+.picture-details{font-size:var(--note);line-height:var(--rw-leading-note);color:var(--quiet);font-variant-numeric:tabular-nums;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:128px){.picture-details span{display:none}}
+.picture-viewer header button{height:34px;flex:none;border-radius:var(--field);padding-inline:var(--md)}
+.picture-viewer header .picture-zoom{color:var(--muted);padding-inline:var(--sm)}
+.picture-viewer header .picture-save{color:var(--paper);background:var(--ink);gap:6px}
+.picture-viewer header .picture-save:not(:disabled):hover{background-color:var(--rw-color-action-hover);color:var(--paper)}
+.picture-viewer header button:disabled{opacity:.48}
+.picture-viewer header .picture-close{width:34px;padding:0;border-radius:50%;color:var(--muted)}
+.picture-viewer .picture-close svg:not(.art){width:19px;height:19px}
+.picture-stage{position:relative;flex:1;display:flex;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  background:var(--rail);border-radius:10px;color:var(--muted);outline:1px solid rgb(0 0 0 / .07);outline-offset:-1px}
+.picture-stage img{display:block;flex:none;margin:auto;max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in}
+.picture-stage.actual img{max-width:none;max-height:none;cursor:zoom-out}
+.picture-stage img.picture-placeholder{width:100%;height:100%;cursor:progress}
+.picture-loading{position:absolute;inset:0;margin:auto;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--paper);box-shadow:var(--elevation)}
+.picture-stage p{margin:auto;padding:var(--lg);text-align:center;font-size:var(--ui)}
+@media(max-width:720px){
+  .picture-viewer[open]{
+    --pad:var(--sm);--head:60px;
+    --limit-x:calc(100vw - 2 * max(14px,env(safe-area-inset-left),env(safe-area-inset-right)));
+    --limit-y:min(80dvh,calc(100dvh - 2 * max(14px,env(safe-area-inset-top),env(safe-area-inset-bottom))));
+    border-radius:16px
+  }
+}
+@media(max-height:480px){
+  .picture-viewer[open]{--head:52px;--pad:var(--sm);--limit-y:min(80dvh,calc(100dvh - 2 * max(14px,env(safe-area-inset-top),env(safe-area-inset-bottom))))}
+}
+@media(max-width:520px){
+  .picture-viewer header{gap:var(--xs)}
+  .picture-viewer header button,.picture-viewer header .picture-close{height:44px;min-width:44px}
+  .picture-viewer header .picture-save{padding-inline:10px;border-block:4px solid transparent;background-clip:padding-box;border-radius:12px}
+  .picture-save svg,.picture-zoom span{display:none}
+  .picture-viewer header .picture-zoom{padding-inline:var(--xs);font-variant-numeric:tabular-nums}
+  .picture-zoom::after{content:attr(data-short)}
+  .picture-viewer header button:focus-visible{outline-offset:-2px}
+}

@@ -82,7 +82,7 @@ fn roots(configured: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
     allowed
 }
 
-fn component(s: &str) -> bool {
+pub(crate) fn component(s: &str) -> bool {
     if s.is_empty() || matches!(s, "." | "..") || s.chars().any(|c| c.is_control() || c == '/') {
         return false;
     }
@@ -112,7 +112,7 @@ fn component(s: &str) -> bool {
     matches!(Path::new(s).components().next(), Some(Component::Normal(_)))
 }
 
-fn valid_root(p: &Path) -> bool {
+pub(crate) fn valid_root(p: &Path) -> bool {
     if !p.is_absolute() || p.to_str().is_none_or(|s| s.len() > 4096) {
         return false;
     }
@@ -135,10 +135,10 @@ fn io_reason(err: io::Error) -> &'static str {
 // Hold the directory open across enumeration. Each next name is resolved
 // from a pinned directory, never via a previously checked symbolic link.
 #[cfg(target_os = "linux")]
-struct Directory(fs::File);
+pub(crate) struct Directory(fs::File);
 #[cfg(target_os = "linux")]
 impl Directory {
-    fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let open = |p: &Path, last: bool| {
             let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | if last { 0 } else { libc::O_PATH };
@@ -164,20 +164,20 @@ impl Directory {
         }
         Ok(dir)
     }
-    fn path(&self) -> PathBuf {
+    pub(crate) fn path(&self) -> PathBuf {
         use std::os::fd::AsRawFd;
         PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
 }
 
 #[cfg(windows)]
-struct Directory {
+pub(crate) struct Directory {
     path: PathBuf,
     _handles: Vec<fs::File>,
 }
 #[cfg(windows)]
 impl Directory {
-    fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
         use windows_sys::Win32::Storage::FileSystem::*;
         let mut current = PathBuf::new();
@@ -205,7 +205,7 @@ impl Directory {
             _handles: handles,
         })
     }
-    fn path(&self) -> PathBuf {
+    pub(crate) fn path(&self) -> PathBuf {
         self.path.clone()
     }
 }

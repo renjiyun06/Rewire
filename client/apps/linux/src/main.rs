@@ -60,8 +60,14 @@ fn main() -> Result<()> {
         unsafe { libc::geteuid() } != 0,
         "请使用独立的普通用户运行，不能使用 root"
     );
-    let profile = Profile::load()?;
+    let profile = Profile::load(cmd == "--check")?;
     if cmd == "--check" {
+        let missing = profile.cfg.mcp.unavailable();
+        ensure!(
+            missing.is_empty(),
+            "请检查以下 MCP 服务的环境变量，{}",
+            missing.join("、")
+        );
         let cwd = env::current_dir()?;
         let codex = profile
             .codex()
@@ -69,6 +75,10 @@ fn main() -> Result<()> {
             .and_then(|exe| codex::probe(&exe, &cwd, &STOP));
         let pi = rewire_core::pi::catalog(&cwd, &STOP);
         println!("Rewire Agent {VERSION}，未连接 Rewire。");
+        println!(
+            "MCP 配置通过，内置 Rewire 和 {} 个扩展服务。",
+            profile.cfg.mcp.iter().count()
+        );
         match &codex {
             Ok(_) => println!("Codex 登录检查通过"),
             Err(e) => println!("Codex 不可用，{e}"),
@@ -93,7 +103,7 @@ fn main() -> Result<()> {
     let node = worker.clone();
     let notify: Notify = Arc::new(|event| match event {
         Event::Status(_, label) => eprintln!("{label}"),
-        Event::Problem(msg) => eprintln!("任务回执失败，{msg}"),
+        Event::Problem(msg) => eprintln!("{msg}"),
         // No GUI, chat text, command argument or activity stream in the journal.
         Event::Connection(_) | Event::Refresh | Event::Progress(_) => {}
     });

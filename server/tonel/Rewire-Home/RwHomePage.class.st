@@ -548,6 +548,7 @@ const storageKey="rewire.tab.session.v1";
 const drafts=new Map(),unconfirmed=new Map(),labels=new Map();
 let id="",view=null,groups=[],target=null,posting=false,issue="",cycle=0,poll;
 let autoChoose=true,signature="",focusPicker=false;
+let direct=null;
 const archiveOpen=el("archive-open"),archiveBack=el("archive-back"),restore=el("archive-restore");
 const archiveMenu=el("archive-menu"),archiveAction=el("archive-action"),archiveNotice=el("archive-notice");
 const pinAction=el("pin-action"),actionSheet=el("session-actions");
@@ -561,6 +562,8 @@ function hasActions(entry,group){return movable(entry)||pinnable(entry)||groupin
 function working(entry){return entry.busy||entry.waiting||entry.pending}
 function showArchive(open){
   hideActions();
+  if(open)direct?.leave();
+  if(direct)direct.section.hidden=open;
   inArchive=open;
   picker.scrollTop=0;
   drawPicker();
@@ -716,7 +719,7 @@ function actionIcon(key,cls){return svgIcon("rw-"+key,cls)}
 function branchTitle(button,expanded,icon,title){
   button.classList.add("tree-toggle");
   button.setAttribute("aria-expanded",String(expanded));
-  button.append(actionIcon("chevron-right","tree-arrow"),sessionIcon(icon),label("span",title,"pick-name"));
+  button.append(actionIcon("chevron-down","tree-arrow"),sessionIcon(icon),label("span",title,"pick-name"));
 }
 function editable(){
   return !!(canWrite&&!isArchived()&&!posting&&view?.id===id&&view.binding&&Number.isSafeInteger(target?.entry.appearanceVersion));
@@ -995,7 +998,7 @@ function heading(name,detail,status=""){
     fitHostLabel();
   }
   sub.dataset.tip=detail;
-  document.title="Rewire · "+name;
+  if(!direct?.active())document.title="Rewire · "+name;
 }
 const strip=el("session-control"),togglePause=el("toggle-pause"),queue=el("call-queue"),showCalls=el("show-calls");
 const queueRows=el("queue-rows"),activity=el("phone-processing");
@@ -1523,20 +1526,20 @@ function proseText(text){
   return text.replace(/&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/g,
     entity=>new DOMParser().parseFromString(entity,"text/html").body.textContent);
 }
-function appendMarkdown(parent,tokens){
+function appendMarkdown(parent,tokens,files){
   const add=(p,name)=>p.appendChild(document.createElement(name));
   for(const t of tokens){
     const tag=proseTags.get(t.type);
     if(tag){
       const node=add(parent,tag);
-      if(t.tokens)appendMarkdown(node,t.tokens);
+      if(t.tokens)appendMarkdown(node,t.tokens,files);
       continue;
     }
     switch(t.type){
       case "space":break;
-      case "heading":appendMarkdown(add(parent,"h"+t.depth),t.tokens);break;
+      case "heading":appendMarkdown(add(parent,"h"+t.depth),t.tokens,files);break;
       case "text":
-        if(t.tokens)appendMarkdown(parent,t.tokens);
+        if(t.tokens)appendMarkdown(parent,t.tokens,files);
         else parent.append(proseText(t.text));
         break;
       case "escape":parent.append(t.text);break;
@@ -1544,7 +1547,12 @@ function appendMarkdown(parent,tokens){
       case "code":add(add(parent,"pre"),"code").textContent=t.text;break;
       case "link":
       case "image":{
-        // Never fetch images embedded in an answer. Offer the label as a normal link.
+        const file=files?.find(f=>t.href==="rewire://asset/"+f.id&&/^[a-f0-9-]{36}$/.test(f.id));
+        if(file){
+          parent.append(media.replyResource(file,t.type==="image",t.text));
+          break;
+        }
+        // All other images remain text or explicit web links.
         let url;
         try{url=new URL(proseText(t.href));}catch{}
         let link=parent;
@@ -1572,7 +1580,7 @@ function appendMarkdown(parent,tokens){
             box.checked=item.checked;
             box.setAttribute("aria-label",box.checked?"已完成":"未完成");
           }
-          appendMarkdown(li,item.tokens);
+          appendMarkdown(li,item.tokens,files);
         }
         break;
       }
@@ -1586,7 +1594,7 @@ function appendMarkdown(parent,tokens){
             const td=add(tr,tag);
             if(tag==="th")td.scope="col";
             if(t.align[i])td.className=t.align[i];
-            appendMarkdown(td,cell.tokens);
+            appendMarkdown(td,cell.tokens,files);
           });
         }
         row(add(table,"thead"),t.header,"th");
@@ -1598,11 +1606,11 @@ function appendMarkdown(parent,tokens){
     }
   }
 }
-function replyBody(source){
+function replyBody(source,files){
   const body=document.createElement("div");
   body.className="reply-md";
   try{
-    appendMarkdown(body,marked.lexer(source,{gfm:true,breaks:true}));
+    appendMarkdown(body,marked.lexer(source,{gfm:true,breaks:true}),files);
   }catch{
     body.textContent=source;
     body.className=""; // Preserve the complete literal answer on a parser failure.
@@ -1629,6 +1637,7 @@ function sentParts(parent,parts,bind,editable=false){
     if(p.kind==="text"){parent.append(p.text);continue}
     const chip=document.createElement("span");
     chip.className="sent-part";
+    chip.dataset.kind=p.kind;
     let icon,caption;
     if(p.kind==="voice"){
       const t=Math.ceil(p.millis/1000);
@@ -1648,11 +1657,11 @@ function sentParts(parent,parts,bind,editable=false){
     parent.append(chip);
   }
 }
-function bubble(author,body,kind,ts,parts,bind){
+function bubble(author,body,kind,ts,parts,bind,files){
   const block=document.createElement("div"),by=document.createElement("div");
   block.className="bubble "+kind;by.className="byline";
   by.textContent=author;
-  const content=kind?document.createElement("p"):replyBody(body);
+  const content=kind?document.createElement("p"):replyBody(body,files);
   if(kind==="mine"&&Array.isArray(parts)&&parts.length)sentParts(content,parts,bind);
   else if(kind)content.textContent=body;
   if(kind==="failed")content.prepend(actionIcon("warn","warning-icon"));
@@ -1671,6 +1680,7 @@ function render(turns,force){
   const wasNearEnd=force||list.scrollHeight-list.scrollTop-list.clientHeight<95;
   const oldTop=list.scrollTop;
   const rows=document.createDocumentFragment();
+  media.resetPreviews?.();
   const boundary=turns.reduce((n,t,i)=>t.contextAfter?i:n,-1);
   for(const [index,t] of turns.entries()){
     const mine=bubble("你",t.question,"mine",t.at,t.parts,media.bind);
@@ -1680,7 +1690,7 @@ function render(turns,force){
       const time=mine.querySelector("time")||mine.appendChild(label("span","","cancel-info"));
       time.append(label("span","已取消","cancelled"));
     }else if(["completed","failed"].includes(t.state)){
-      rows.append(bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt));
+      rows.append(bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt,null,null,t.replyFiles));
     }
     if(t.contextAfter===true)rows.append(label("div","新上下文从这里开始","context-after"));
   }
@@ -2371,10 +2381,38 @@ function createProjects(){
 }
 const projects=phone?null:createProjects();
 const grouping=phone?null:createSessionGroups();
+// Fold the whole host, preserving all nested project and folder choices.
+const foldedHosts=new Set(),hostFoldsKey="rewire.collapsedHosts.v1";
+if(!phone)try{
+  const ids=JSON.parse(localStorage.getItem(hostFoldsKey));
+  if(Array.isArray(ids))for(const key of ids)if(typeof key==="string")foldedHosts.add(key);
+}catch{}
+function setHostFold(owner,folded){
+  if(folded)foldedHosts.add(owner);else foldedHosts.delete(owner);
+  try{localStorage.setItem(hostFoldsKey,JSON.stringify([...foldedHosts]))}catch{}
+}
+function hostDisclosure(block,owner,name){
+  const button=label("button","","host-fold");
+  button.type="button";button.dataset.foldHost=owner;
+  button.append(actionIcon("chevron-down","host-chevron"));
+  function update(){
+    const folded=foldedHosts.has(owner);
+    block.classList.toggle("host-folded",folded);
+    button.setAttribute("aria-expanded",String(!folded));
+    button.dataset.tip=(folded?"展开":"收起")+"主机 · "+name;
+    button.setAttribute("aria-label",button.dataset.tip);
+  }
+  button.addEventListener("click",()=>{
+    setHostFold(owner,!foldedHosts.has(owner));
+    update();
+  });
+  update();
+  return button;
+}
 function drawPicker(){
   // Preserve the native drag source across status-only poll responses.
   if(grouping?.dragging())return;
-  const stamp=JSON.stringify([groups,id,canWrite,inArchive]);
+  const stamp=JSON.stringify([groups,id,canWrite,inArchive,!!direct?.active()]);
   if(stamp===signature)return;
   signature=stamp;
   projects?.reconcile();
@@ -2409,16 +2447,27 @@ function drawPicker(){
     by.dataset.tip="代理 "+name;
     const owner=hostId(group),link=owner?document.createElement("button"):by;
     block.dataset.machine=owner;
+    // The host heading, status and creation actions are sibling buttons.
+    // Folding the tree leaves the right pane and its scroll position alone.
+    const fold=!phone&&!inArchive&&owner?hostDisclosure(block,owner,name):null;
+    const heading=fold||link;
+    heading.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
+    if(tag)heading.append(label("small",tag,fold&&group.local?"local-tag":""));
+    if(fold)by.append(fold);
     if(link!==by){
       link.type="button";link.className="host-link";link.dataset.host=owner;
       link.setAttribute("aria-label","查看主机状态 · "+name);
-      if(handset)link.setAttribute("aria-haspopup","dialog");
       link.setAttribute("aria-controls","host-dialog");
+      if(fold){
+        link.classList.add("host-status");
+        link.dataset.tip="查看主机状态";
+        link.append(actionIcon("pulse"));
+      }else if(handset){
+        link.setAttribute("aria-haspopup","dialog");
+        link.append(actionIcon("chevron-right"));
+      }
       by.append(link);
     }
-    link.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
-    if(tag)link.append(label("small",tag));
-    if(handset&&link!==by)link.append(actionIcon("chevron-right"));
     if(!inArchive&&canWrite&&owner&&(group.ready&&group.createBinding||grouping&&group.outline?.binding)){
       const menu=!!(grouping&&group.outline?.binding);
       const add=document.createElement("button");
@@ -2442,7 +2491,7 @@ function drawPicker(){
       const status=[item.online===false?"离线":"",item.paused?"暂停":!item.waiting&&(item.busy||item.pending)?"忙":"",item.waiting?"排队 "+item.waiting:""].filter(Boolean).join(" · ");
       const hasDraft=item.id!==id&&!!(drafts.get(item.id)?.parts||drafts.get(item.id)?.value.trim());
       button.setAttribute("aria-label",button.dataset.tip+(hasDraft?"，有草稿":"")+"，"+(status||"空闲"));
-      if(item.id===id)button.setAttribute("aria-current","true");
+      if(item.id===id&&!direct?.active())button.setAttribute("aria-current","true");
       button.append(sessionIcon(item.icon),label("span",item.name,"pick-name"));
       if(pinned)button.append(svgIcon("session-icon-pin","pin-mark"));
       if(hasDraft)button.append(label("small","草稿","draft-flag"));
@@ -2452,7 +2501,7 @@ function drawPicker(){
       }else if(item.busy||item.pending)button.append(actionIcon("spinner","spinner"));
       if(handset&&item.id===id)button.append(actionIcon("check","current-check"));
       if(hasActions(item,group)){
-        const row=label("div","","session-row"+(item.id===id?" selected":""));
+        const row=label("div","","session-row"+(item.id===id&&!direct?.active()?" selected":""));
         const more=label("button","","session-more");
         more.type="button";more.dataset.actions=item.id;
         more.setAttribute("aria-label",item.name+" 的更多操作");
@@ -2472,13 +2521,16 @@ function drawPicker(){
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.folder?row.dataset.folder===focused.folder:focused?.manage?row.dataset.manage===focused.manage:
     focused?.branch?row.dataset.branch===focused.branch:
+    focused?.foldHost?row.dataset.foldHost===focused.foldHost:
     focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
-  if(focusPicker&&groups.length)focusList();
+  if(focusPicker&&(groups.length||direct))focusList();
 }
 function focusList(){
-  const item=picker.querySelector(".group-head.has-current .group-toggle")||
+  let item=direct?.focusTarget()||picker.querySelector(".group-head.has-current .group-toggle")||
     picker.querySelector("[aria-current]")||picker.querySelector("button[data-session]");
+  item=picker.querySelector(".host-status[aria-current]")||item?.closest(".host-folded")?.querySelector(".host-fold")||
+    item||direct?.section.querySelector("button");
   if(item&&item.offsetWidth){
     focusPicker=false;item.focus({preventScroll:true});item.scrollIntoView({block:"nearest"});
   }
@@ -2524,7 +2576,8 @@ function closePicker(){
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
-  if(appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
+  if(e.target.closest("#dm-dialog"))return;
+  if(document.querySelector(".picture-viewer[open]")||appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
   if(!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
   if(!appMenu.hidden){e.preventDefault();hideAppMenu(true);return}
   if(menuEntry){e.preventDefault();hideActions(true);return}
@@ -2583,6 +2636,7 @@ rail.addEventListener("keydown",e=>{
 if(!handset)narrow.addEventListener("change",()=>toggle(false));
 window.addEventListener("resize",()=>layout());
 function choose(key,close=true){
+  if(close)direct?.leave();
   if(!handset)hostPage.close();
   autoChoose=false;
   if(close){
@@ -2606,7 +2660,7 @@ picker.addEventListener("click",e=>{
   const more=e.target.closest("button[data-actions]");
   if(more){openActions(more);return}
   const host=e.target.closest("button[data-host]");
-  if(host){hostPage.show(host.dataset.host);return}
+  if(host){direct?.leave();hostPage.show(host.dataset.host);return}
   const add=e.target.closest("button[data-owner]");
   if(add){if(add.getAttribute("aria-controls")!=="group-menu"){if(!handset)hostPage.close();openCreate(add.dataset.owner)}return}
   const button=e.target.closest("button[data-session]");
@@ -2632,7 +2686,7 @@ function apply(data){
   drawPicker();
   if(home&&!id){home.show();return}
   if(!target||!data.view){
-    view=null;list.replaceChildren();
+    media.resetPreviews(true);view=null;list.replaceChildren();
     if(id){
       const saved=labels.get(id);
       heading(saved?.name||"会话暂不可用",(saved?"代理 "+saved.agent+" · ":"")+"已离线");
@@ -2821,6 +2875,8 @@ async function sync(packet,owner,parts){
     if(parts&&(data.view?.id!==key||data.view.binding!==packet.binding||
         !data.view.turns?.some(t=>t.request===packet.request)))throw Error();
     if(creating){
+      direct?.leave();
+      if(foldedHosts.has(owner))setHostFold(owner,false);
       if(!handset)hostPage.close();
       const group=data.groups.find(g=>g.sessions.some(s=>s.main&&s.id===owner));
       const created=group?.sessions.find(s=>s.id===data.view?.id);
@@ -3535,7 +3591,164 @@ function createMedia(){
       return data;
     }finally{clearTimeout(timer)}
   }
-  async function getBlob(part){
+  // Only turn-scoped reply metadata can reach these controls. No URL from
+  // Markdown is ever passed to the browser as an image source.
+  const previews=new Map();
+  let viewer=null,watch=null;
+  function resetPreviews(clear=false){
+    watch?.disconnect();watch=null;
+    if(clear){previews.clear();viewer?.close()}
+  }
+  function imageSource(blob,mime){
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>reject(Error());
+      reader.onload=()=>resolve(reader.result);
+      reader.readAsDataURL(blob.slice(0,blob.size,mime));
+    });
+  }
+  async function enlarge(file,alt,thumbnail){
+    if(!view||!canWrite||viewer)return;
+    const panel=viewer=document.createElement("dialog"),bar=document.createElement("header");
+    panel.className="picture-viewer";panel.autofocus=true;
+    panel.setAttribute("aria-label","图片预览 · "+file.name);
+    const info=label("div","","picture-info"),name=label("bdi",file.name);
+    const details=label("span","","picture-details");
+    const size=file.size<1024?file.size+" B":file.size<1048576?
+      Math.ceil(file.size/1024)+" KB":Number((file.size/1048576).toFixed(2))+" MB";
+    name.title=file.name;details.textContent=size;info.append(name,details);
+    const zoom=label("button","","picture-zoom"),zoomText=label("span","");
+    zoom.append(zoomText);
+    function zoomLabel(actual){
+      const caption=actual?"适应窗口":"原始大小";
+      zoomText.textContent=caption;zoom.title=caption;
+      zoom.setAttribute("aria-label",caption);
+      zoom.dataset.short=actual?"适应":"1:1";
+    }
+    zoomLabel(false);
+    const save=label("button","","picture-save"),close=label("button","","picture-close");
+    save.append(actionIcon("download"),label("span","保存原图"));
+    save.setAttribute("aria-label","保存原图");save.title="保存原图";
+    close.append(actionIcon("close"));
+    close.setAttribute("aria-label","关闭");close.title="关闭";
+    zoom.disabled=save.disabled=true;
+    bar.append(info,zoom,save,close);
+    const stage=label("div","","picture-stage"),loading=label("div","","picture-loading");
+    loading.setAttribute("role","status");
+    loading.append(actionIcon("spinner","spinner"),label("span","正在读取原图…","sr-only"));
+    // Use the same frame for fit and 1:1, even after a resize or orientation change.
+    function aspect(img){
+      panel.style.setProperty("--picture-ratio",img.naturalWidth/img.naturalHeight);
+    }
+    if(thumbnail?.naturalHeight){
+      aspect(thumbnail);
+      const copy=thumbnail.cloneNode();
+      copy.alt="";copy.className="picture-placeholder";stage.append(copy);
+    }
+    stage.append(loading);panel.append(bar,stage);document.body.append(panel);
+    let original;
+    const active=()=>viewer===panel&&panel.open&&canWrite;
+    panel.addEventListener("close",()=>{panel.remove();viewer=null},{once:true});
+    close.onclick=()=>panel.close();
+    // Require both ends of the gesture outside, so a scroll cannot dismiss the viewer.
+    const outside=e=>{
+      if(e.target!==panel)return false;
+      const r=panel.getBoundingClientRect();
+      return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;
+    };
+    let backdrop=false;
+    panel.onpointerdown=e=>{backdrop=outside(e)};
+    panel.onclick=e=>{if(backdrop&&outside(e))panel.close()};
+    save.onclick=()=>{if(original)download(original,file.name);else{panel.close();open({...file,kind:"file"})}};
+    panel.showModal();
+    try{
+      original=await getBlob(file,active);
+      const img=new Image();
+      img.alt=alt;img.src=await imageSource(original,file.mime);
+      await img.decode();
+      if(!active())return;
+      aspect(img);
+      panel.style.setProperty("--picture-width",img.naturalWidth+"px");
+      details.replaceChildren(img.naturalWidth+" × "+img.naturalHeight,label("span","  ·  "+size));
+      details.title=details.textContent;
+      zoom.disabled=false;
+      img.onclick=zoom.onclick=e=>{
+        const box=img.getBoundingClientRect();
+        const x=e.target===img?(e.clientX-box.left)/box.width:.5;
+        const y=e.target===img?(e.clientY-box.top)/box.height:.5;
+        const actual=stage.classList.toggle("actual");
+        zoomLabel(actual);stage.tabIndex=actual?0:-1;
+        // Keep the point tapped on the photograph in view at full resolution.
+        stage.scrollLeft=actual?x*img.naturalWidth-stage.clientWidth/2:0;
+        stage.scrollTop=actual?y*img.naturalHeight-stage.clientHeight/2:0;
+      };
+      stage.replaceChildren(img);
+    }catch{
+      if(active())stage.replaceChildren(label("p","原图暂时无法显示，可尝试保存后查看。"));
+    }finally{save.disabled=false}
+  }
+  async function preview(button){
+    const {file,alt}=button.resource;
+    const active=()=>button.isConnected&&canWrite;
+    if(!active()||!view)return;
+    const img=new Image();
+    try{
+      let src=previews.get(file.id);
+      if(!src){
+        const blob=await getBlob({id:file.id+"-thumb",size:file.previewSize},active);
+        src=await imageSource(blob,"image/png");
+        if(!active())return;
+        if(previews.size>=16)previews.delete(previews.keys().next().value);
+        previews.set(file.id,src);
+      }
+      img.alt=alt;img.src=src;
+      await img.decode();
+      if(!active())return;
+      const atEnd=list.scrollHeight-list.clientHeight-list.scrollTop<95;
+      button.replaceChildren(img);
+      if(atEnd)list.scrollTop=list.scrollHeight;
+    }catch{
+      if(active())button.textContent="查看原图 · "+file.name;
+    }
+  }
+  function replyResource(file,asImage,caption){
+    const alt=caption||file.name;
+    if(!canWrite)return document.createTextNode(alt);
+    const button=document.createElement("button");
+    button.type="button";
+    if(asImage&&file.previewSize>0&&file.previewSize<=1048576&&/^image\/(png|jpeg|webp)$/.test(file.mime)){
+      button.className="reply-picture";
+      button.setAttribute("aria-label","查看原图 · "+alt);
+      button.setAttribute("aria-haspopup","dialog");
+      button.title=file.name;button.textContent=alt;
+      button.onclick=()=>enlarge(file,alt,button.querySelector("img"));
+      button.resource={file,alt};
+      if(typeof IntersectionObserver==="function"){
+        watch??=new IntersectionObserver(entries=>{
+          for(const entry of entries)if(entry.isIntersecting){
+            watch?.unobserve(entry.target);preview(entry.target);
+          }
+        },{root:list,rootMargin:"320px"});
+        watch.observe(button);
+      }else queueMicrotask(()=>preview(button));
+    }else{
+      button.className="reply-download";
+      button.title="下载 "+file.name;
+      button.append(actionIcon(fileIconName(file.name),"sent-icon"),label("bdi",alt),label("small","下载"));
+      button.onclick=async()=>{
+        button.disabled=true;
+        try{await open({...file,kind:"file"})}finally{button.disabled=false}
+      };
+    }
+    return button;
+  }
+  function download(blob,name){
+    const link=document.createElement("a"),url=URL.createObjectURL(blob);
+    link.download=name;link.href=url;link.hidden=true;
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }
+  async function getBlob(part,active=()=>retrieving===part){
     if(part.uid){
       const blob=part.blob||await part.ready;
       if(!blob)throw Error("无法准备录音。");
@@ -3544,9 +3757,9 @@ function createMedia(){
     const key=id,binding=view.binding,pieces=[];
     let offset=0;
     do{
-      if(id!==key||view?.binding!==binding||retrieving!==part)throw Error();
+      if(id!==key||view?.binding!==binding||!active())throw Error();
       const data=await request(key,binding,"web-media",{asset:part.id,offset});
-      if(data.offset!==offset||data.size!==part.size)throw Error();
+      if(id!==key||view?.binding!==binding||!active()||data.offset!==offset||data.size!==part.size)throw Error();
       const raw=atob(data.data);
       if(raw.length!==Math.min(block,part.size-offset))throw Error();
       const bytes=new Uint8Array(raw.length);
@@ -3586,11 +3799,7 @@ function createMedia(){
       if(part.kind==="file"){
         const blob=await getBlob(part);
         if(retrieving!==part)return;
-        const link=document.createElement("a");
-        const url=URL.createObjectURL(blob);
-        link.download=part.name;link.href=url;link.hidden=true;
-        document.body.append(link);link.click();link.remove();
-        setTimeout(()=>URL.revokeObjectURL(url),60000);
+        download(blob,part.name);
         return;
       }
       const audio=new Audio();
@@ -3701,14 +3910,15 @@ function createMedia(){
       if(secure){const link=secure.cloneNode(true);link.textContent="打开 HTTPS 对话";warn.append(" ",link)}
     }
     for(const b of list.querySelectorAll("[data-turn]"))b.disabled=!!posting||!target?.group.ready||!canWrite||!view||!!rec;
-    if(!canWrite&&(player||retrieving))silence();
+    if(!canWrite){resetPreviews(true);if(player||retrieving)silence()}
     if(canWrite===false&&rec)finish(true,true);
   }
   function leave(){
+    resetPreviews(true);
     if(rec)finish(true,true);
     choosing=null;progress="";silence();
   }
-  return {snapshot,restore,bind,retry,upload,update,leave,box,
+  return {snapshot,restore,bind,retry,upload,update,leave,box,replyResource,resetPreviews,
     hasParts:()=>!box.hidden&&local.size>0,
     clear:()=>{silence();restore(null)}};
 }
@@ -4319,6 +4529,26 @@ media.box.addEventListener("keydown",sendOnEnter);
 const hostPage=createHostPage();
 const mobile=handset?setupPhone():null;
 const home=handset?createPhoneHome():null;
+if(!phone&&window.mountRewireChats){
+  let position;
+  direct=window.mountRewireChats({
+    beforeEnter(){
+      const top=list.scrollTop;
+      position={id,top,pinned:list.scrollHeight-top-list.clientHeight<95};
+      media.leave();rememberDraft();
+    },
+    enter(){
+      hostPage.close();
+      toggle(false);drawPicker();
+    },
+    leave(){
+      document.title="Rewire · "+title.textContent;
+      drawPicker();layout();size();
+      if(position?.id===id)list.scrollTop=position.pinned?list.scrollHeight:position.top;
+      position=null;
+    }
+  });
+}
 setChoice(readChoice());
 autoChoose=!id;
 heading("对话","正在连接…");
@@ -4443,7 +4673,10 @@ html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :i
 .bubble.mine>p{margin-left:auto;width:fit-content;max-width:min(var(--rw-chat-question-max),88%);padding:var(--rw-chat-bubble-pad-y) var(--rw-chat-bubble-pad-x);border-radius:var(--rw-chat-user-radius);background:var(--rw-chat-user-fill);color:var(--ink)}
 .bubble.mine .sent-part{display:inline-flex;align-items:center;vertical-align:middle;max-width:calc(100% - .3em);gap:.28em;margin:0 .12em;padding:0 .4em;line-height:1.36;border-radius:.42em;background:var(--selected);color:var(--ink);white-space:nowrap}
 .sent-part .sent-icon{width:1em;height:1em;flex:none}
-.sent-part bdi{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* Wrap the whole voice control. A fit-content bubble can otherwise clip
+   the last second by a fraction of a pixel and trigger an ellipsis. */
+.sent-part[data-kind=voice]{min-width:max-content}
+.sent-part[data-kind=file] bdi{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .bubble+.mine,.context-after+.mine{margin-top:var(--rw-chat-turn-gap)}
 .mine+.bubble{margin-top:var(--rw-chat-pair-gap)}
 .bubble>time{display:block;margin-top:var(--xs);color:var(--quiet);font:var(--rw-weight-note) var(--note)/var(--rw-leading-note) var(--rw-font-ui);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -4749,7 +4982,24 @@ html.handset{overflow:hidden;--touch:44px;--phone-height:100dvh;--phone-top:0px}
 .handset .current-check{margin-left:auto}
 .handset :is(.spinner,small)+.current-check{margin-left:0}
 .node-label{padding:0;gap:0;border-radius:var(--row)}
+.host-fold{flex:1;min-width:0;height:var(--rw-chat-nav-height);font:inherit;justify-content:flex-start;padding-right:var(--xs);container:host-heading / inline-size}
+.host-fold .host-chevron{margin-right:calc(-1 * var(--sm))}
+.host-fold small{margin-left:calc(-1 * var(--xs));max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The monitor still identifies the local host. Keep distinguishing suffixes for duplicate names. */
+@container host-heading (width < 110px){.host-fold .local-tag{display:none}}
+/* Draw at 14px in the 16px slot. Only the direction changes when folded. */
+.host-chevron,.tree-toggle .tree-arrow{scale:.875;transform-origin:center}
+.host-fold[aria-expanded=false] .host-chevron,.tree-toggle[aria-expanded=false] .tree-arrow{transform:rotate(-90deg)}
+.host-folded>:not(.node-label){display:none}
+.room:not(.viewing-host) .host-folded:has(.session-item[aria-current=true])>.node-label{background:var(--selected)}
 .host-link{flex:1;min-width:0;min-height:var(--touch,var(--rw-chat-nav-height));padding-inline:var(--sm);font:inherit;justify-content:start}
+.host-link.host-status{flex:0 0 var(--rw-control-small);min-height:var(--rw-control-small);justify-content:center;padding:0;border-radius:var(--row)}
+.host-status:last-child{margin-right:var(--xs)}
+.host-status svg{color:var(--quiet)}
+.host-status:is(:hover,:focus-visible,[aria-current]) svg{color:var(--ink)}
+@media(hover:hover) and (pointer:fine){
+  html:not(.handset) .node-label .host-status:enabled:hover{background:var(--selected)}
+}
 .handset .host-link svg:last-child{width:14px;height:14px;color:var(--quiet)}
 :where(html:not(.handset)) .host-link:is(:active,:focus-visible){background:var(--over)}
 html:not(.handset) .node-label .create-session{margin-right:var(--xs)}
@@ -4760,8 +5010,7 @@ html:not(.handset) #session-list{container-type:inline-size;--icon-inset:calc(va
 html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inset) + var(--indent,0px))}
 .group-head,.project-row{position:relative;display:flex;align-items:center;border-radius:var(--row)}
 .tree-toggle{justify-content:flex-start;width:100%;min-width:0;gap:var(--xs);padding:0 var(--sm) 0 var(--indent);min-height:var(--rw-chat-nav-height);font-weight:var(--rw-weight-group);color:var(--ink);border-radius:var(--row)}
-.tree-toggle .tree-arrow{width:calc(var(--icon-inset) - var(--xs));height:calc(var(--icon-inset) - var(--xs));color:var(--muted)}
-.tree-toggle[aria-expanded=true] .tree-arrow{transform:rotate(90deg)}
+.tree-toggle .tree-arrow{margin-right:calc(-1 * var(--xs));color:var(--muted)}
 .tree-toggle .session-symbol{color:var(--muted);margin-right:calc(var(--sm) - var(--xs))}
 .group-total{font-size:var(--note);color:var(--quiet);margin-left:auto;min-width:16px;text-align:center;font-variant-numeric:tabular-nums;font-weight:var(--rw-weight-ui)}
 .group-head.has-current{background:var(--selected)}
@@ -5240,7 +5489,67 @@ html:not(.handset) .recording #recorder #finish-voice{color:var(--rw-color-error
 .project-row:is(:hover,:focus-within) .project-refresh{opacity:1}
 .project-info,.project-more{margin-left:calc(var(--lg) + var(--indent));font-size:var(--note);line-height:var(--rw-leading-ui);color:var(--quiet);padding:var(--xs);overflow-wrap:anywhere}
 .project-more{color:var(--ink)}
-@media(hover:none){.project-refresh{opacity:1}}'
+@media(hover:none){.project-refresh{opacity:1}}
+
+/* Reply previews keep their natural ratio. The viewer also allows 1:1 scrolling. */
+.reply-md :is(.reply-download,.reply-picture){max-width:100%;border:var(--rule);color:var(--ink);background:var(--paper);vertical-align:middle}
+.reply-md .reply-download{padding:var(--sm) var(--md);min-height:40px}
+.reply-download bdi,.picture-viewer bdi{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reply-download small{font-size:var(--note);color:var(--muted)}
+.reply-md .reply-picture{display:flex;width:fit-content;min-height:40px;min-width:min(70px,100%);white-space:normal;overflow:hidden;cursor:zoom-in;margin-block:var(--sm)}
+.reply-picture img{max-width:100%;max-height:min(400px,52dvh);object-fit:contain}
+/* Let the picture set the dialog size. A narrow portrait still has room for the tools. */
+.picture-viewer[open]{
+  --pad:var(--md);--head:64px;--picture-ratio:1.5;
+  --limit-x:min(840px,78vw);--limit-y:min(800px,78dvh);
+  --fit:min(var(--picture-width,100vw),calc(var(--limit-x) - 2 * var(--pad)),
+    calc((var(--limit-y) - var(--head) - var(--pad)) * var(--picture-ratio)));
+  display:flex;flex-direction:column;margin:auto;padding:0 var(--pad) var(--pad);
+  width:min(var(--limit-x),max(404px,calc(var(--fit) + 2 * var(--pad))));
+  height:min(var(--limit-y),max(240px,calc(var(--fit) / var(--picture-ratio) + var(--head) + var(--pad))));
+  max-width:none;max-height:none;overflow:hidden;outline:none;border-radius:18px;background:var(--paper);
+  box-shadow:0 18px 64px rgb(0 0 0 / .16),0 3px 12px rgb(0 0 0 / .07)
+}
+.picture-viewer::backdrop{background:rgb(15 15 15 / .34);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.picture-viewer header{display:flex;align-items:center;gap:var(--sm);flex:0 0 var(--head);padding-left:var(--sm)}
+.picture-info{display:grid;gap:1px;min-width:0;flex:1;container-type:inline-size}
+.picture-info bdi{font-size:var(--rw-type-body);font-weight:var(--rw-font-strong);line-height:var(--rw-leading-ui)}
+.picture-details{font-size:var(--note);line-height:var(--rw-leading-note);color:var(--quiet);font-variant-numeric:tabular-nums;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:128px){.picture-details span{display:none}}
+.picture-viewer header button{height:34px;flex:none;border-radius:var(--field);padding-inline:var(--md)}
+.picture-viewer header .picture-zoom{color:var(--muted);padding-inline:var(--sm)}
+.picture-viewer header .picture-save{color:var(--paper);background:var(--ink);gap:6px}
+.picture-viewer header .picture-save:not(:disabled):hover{background-color:var(--rw-color-action-hover);color:var(--paper)}
+.picture-viewer header button:disabled{opacity:.48}
+.picture-viewer header .picture-close{width:34px;padding:0;border-radius:50%;color:var(--muted)}
+.picture-viewer .picture-close svg:not(.art){width:19px;height:19px}
+.picture-stage{position:relative;flex:1;display:flex;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  background:var(--rail);border-radius:10px;color:var(--muted);outline:1px solid rgb(0 0 0 / .07);outline-offset:-1px}
+.picture-stage img{display:block;flex:none;margin:auto;max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in}
+.picture-stage.actual img{max-width:none;max-height:none;cursor:zoom-out}
+.picture-stage img.picture-placeholder{width:100%;height:100%;cursor:progress}
+.picture-loading{position:absolute;inset:0;margin:auto;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--paper);box-shadow:var(--elevation)}
+.picture-stage p{margin:auto;padding:var(--lg);text-align:center;font-size:var(--ui)}
+@media(max-width:720px){
+  .picture-viewer[open]{
+    --pad:var(--sm);--head:60px;
+    --limit-x:calc(100vw - 2 * max(14px,env(safe-area-inset-left),env(safe-area-inset-right)));
+    --limit-y:min(80dvh,calc(100dvh - 2 * max(14px,env(safe-area-inset-top),env(safe-area-inset-bottom))));
+    border-radius:16px
+  }
+}
+@media(max-height:480px){
+  .picture-viewer[open]{--head:52px;--pad:var(--sm);--limit-y:min(80dvh,calc(100dvh - 2 * max(14px,env(safe-area-inset-top),env(safe-area-inset-bottom))))}
+}
+@media(max-width:520px){
+  .picture-viewer header{gap:var(--xs)}
+  .picture-viewer header button,.picture-viewer header .picture-close{height:44px;min-width:44px}
+  .picture-viewer header .picture-save{padding-inline:10px;border-block:4px solid transparent;background-clip:padding-box;border-radius:12px}
+  .picture-save svg,.picture-zoom span{display:none}
+  .picture-viewer header .picture-zoom{padding-inline:var(--xs);font-variant-numeric:tabular-nums}
+  .picture-zoom::after{content:attr(data-short)}
+  .picture-viewer header button:focus-visible{outline-offset:-2px}
+}'
 ]
 
 { #category : 'node sessions' }
@@ -5315,7 +5624,9 @@ document.addEventListener("DOMContentLoaded",()=>{
   if(document.documentElement.classList.contains("handset"))return;
   const tip=document.getElementById("rw-tip");
   let anchor,delay;
-  function hide(){
+  function hide(event){
+    // WebKit may report a scroll as the chat restores its position during a refresh.
+    if(event?.type==="scroll"&&event.target.id==="history"&&anchor?.matches(".host-fold,.host-status"))return;
     clearTimeout(delay);
     tip.hidden=true;
     anchor=null;
