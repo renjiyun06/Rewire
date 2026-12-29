@@ -70,7 +70,7 @@ impl State {
     }
 }
 
-fn decode(bytes: &[u8], original: bool) -> Option<Image> {
+pub(super) fn decode(bytes: &[u8], original: bool) -> Option<Image> {
     let (w, h, limit) = if original {
         // Preserve the published pixel dimensions for the 1:1 view.
         (8192, 8192, MAX_FILE)

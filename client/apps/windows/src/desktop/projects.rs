@@ -7,6 +7,10 @@ use std::{
     time::Duration,
 };
 mod edit;
+mod viewer;
+pub(super) use viewer::open as open_file;
+#[cfg(test)]
+pub(super) use viewer::provide_text;
 mod tree;
 pub(super) use edit::dialog;
 pub(super) use tree::append_files;
@@ -14,11 +18,12 @@ pub(super) use tree::append_files;
 #[derive(Default)]
 pub(super) struct State {
     editor: Option<Editor>,
+    pub(super) file: Option<viewer::Viewer>,
     branches: HashMap<Branch, Read>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct Branch {
+pub(super) struct Branch {
     owner: String,
     binding: String,
     project: String,
@@ -42,13 +47,24 @@ impl Branch {
 }
 
 impl State {
+    pub(super) fn current_project(&self, owner: &str) -> Option<&str> {
+        let file = &self.file.as_ref()?.file;
+        (file.owner == owner).then_some(file.project.as_str())
+    }
+
     pub(super) fn icons_mut(&mut self) -> Option<&mut session_editor::IconPicker> {
         self.editor.as_mut().map(|e| &mut e.icons)
     }
     pub(super) fn editing(&self) -> bool {
         self.editor.is_some()
     }
+    pub(super) fn close_file(&mut self) {
+        self.file = None;
+    }
     pub(super) fn refresh(&mut self, groups: &[Group]) {
+        if self.file.as_ref().is_some_and(|f| !f.current(groups)) {
+            self.close_file();
+        }
         self.branches.retain(|b, _| {
             current(groups, &b.owner, &b.binding)
                 .is_some_and(|g| g.projects.iter().any(|p| p.id == b.project))
@@ -273,7 +289,7 @@ fn expand(s: &mut Desktop, tx: &mut Tx, branch: &Branch, offset: usize) {
 }
 
 pub(super) fn poll(s: &mut Desktop, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = viewer::poll(s, tx);
     let mut pending = false;
     for r in s.projects.branches.values_mut() {
         if let Some(result) = r.receive() {
@@ -392,12 +408,12 @@ pub(super) fn preview(s: &mut Desktop, name: &str) {
         },
         ..Default::default()
     };
-    if name != "host-projects" {
+    if matches!(name, "host-project-picker" | "host-project-icons") {
         s.projects.editor = Some(Editor {
             owner,
             binding,
             host: g.agent.clone(),
-            anchor: "new-m1".into(),
+            anchor: "host-more-m1".into(),
             name: TextEdit::new("工作台"),
             path: TextEdit::new(directory),
             existing: None,
@@ -431,6 +447,9 @@ pub(super) fn preview(s: &mut Desktop, name: &str) {
             icon_version: 0,
             path: directory.into(),
         });
+        if name == "host-project-code" || name == "host-project-markdown" {
+            s.projects.file = Some(viewer::reference(&root, name == "host-project-code"));
+        }
         s.projects.branches.insert(
             root.child("src"),
             listing(&[

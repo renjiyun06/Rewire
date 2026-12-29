@@ -88,7 +88,7 @@ fn remote_picker_creates_a_project_and_expands_without_switching_chats() {
         s.draft = TextEdit::new("草稿");
         let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, scale));
         settle(&mut rt);
-        press(&mut rt, "new-b");
+        press(&mut rt, "host-more-b");
         press(&mut rt, "project-new");
         assert!(rect(&rt, "project-dialog").is_some());
         let bounds = rect(&rt, "project-card").unwrap();
@@ -200,6 +200,7 @@ fn project_menu_protects_root_and_folds_files_with_sessions() {
             "folder-dissolve",
             "folder-rename",
             "project-new",
+            "host-status",
         ] {
             assert!(rect(&rt, key).is_none());
         }
@@ -236,7 +237,7 @@ fn expanded_project_picker_scrolls_but_keeps_actions_in_place() {
         s.receive(sample(true));
         let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, scale));
         settle(&mut rt);
-        press(&mut rt, "new-b");
+        press(&mut rt, "host-more-b");
         press(&mut rt, "project-new");
         complete(&mut rt, page("/work", &[("src", Kind::Dir)]));
         press(&mut rt, "project-name");
@@ -432,7 +433,7 @@ fn windows_picker_can_change_drives_and_join_a_drive_root() {
         })
     };
     settle(&mut rt);
-    press(&mut rt, "new-b");
+    press(&mut rt, "host-more-b");
     press(&mut rt, "project-new");
     let drives = || listing("", &[r"C:\", r"D:\"]);
     assert!(matches!(complete(&mut rt, drives()), Query::Pick {path,..} if path.is_empty()));
@@ -458,16 +459,195 @@ fn old_nodes_and_reconnects_do_not_redirect_directory_requests() {
     s.receive(sample(false));
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     settle(&mut rt);
-    press(&mut rt, "new-b");
+    press(&mut rt, "host-more-b");
     press(&mut rt, "project-new");
     assert!(rt.state.archive.issue.as_deref().unwrap().contains("升级"));
     rt.update(|s, tx| s.receive_directory(sample(true), tx));
     settle(&mut rt);
-    press(&mut rt, "new-b");
+    press(&mut rt, "host-more-b");
     press(&mut rt, "project-new");
     rt.update(|s, tx| s.receive_directory(sample(false), tx));
     complete(&mut rt, page("", &[("/work", Kind::Dir)]));
     assert!(rect(&rt, "project-choice-0").is_none());
     press(&mut rt, "project-cancel");
     assert!(!rt.state.projects.editing() && rx.try_recv().is_err());
+}
+
+#[test]
+fn file_viewer_switches_markdown_and_source_and_drops_a_stale_binding() {
+    let (mut s, rx) = fixture();
+    let mut event = sample(true);
+    if let Event::Chat(page, _, _) = &mut event {
+        page.groups[1].project_read = true;
+    }
+    s.receive(event);
+    s.draft = TextEdit::new("草稿不变");
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.25));
+    settle(&mut rt);
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "project-new");
+    complete(&mut rt, page("/work", &[]));
+    press(&mut rt, "project-name");
+    rt.paste("文档");
+    settle(&mut rt);
+    press(&mut rt, "project-save");
+    complete(
+        &mut rt,
+        Reply::Created(Project {
+            icon_version: 0,
+            id: "p".into(),
+            name: "文档".into(),
+            icon: "book".into(),
+            path: "/work".into(),
+        }),
+    );
+    complete(
+        &mut rt,
+        page(
+            "",
+            &[
+                ("README.md", Kind::File),
+                ("a.rs", Kind::File),
+                ("link", Kind::Link),
+            ],
+        ),
+    );
+    assert!(matches!(rx.try_recv(), Ok(Action::Refresh)));
+    assert!(rect(&rt, "file-project-p-link").is_none());
+    let top = rect(&rt, "top").unwrap();
+    let divider = rect(&rt, "header-divider").unwrap();
+    let panel = rect(&rt, "main-panel").unwrap();
+    let check_layout = |rt: &Runtime<Desktop>, body: &str| {
+        assert_eq!(rect(rt, "top"), Some(top));
+        assert_eq!(rect(rt, "header-divider"), Some(divider));
+        assert_eq!(top[3], CHAT_HEADER);
+        assert!(!rt.state.in_chat() && !rt.state.can_send());
+        assert!(rect(rt, "compose").is_none() && rect(rt, "file-overlay").is_none());
+        assert!(rect(rt, "file-project-p-a.rs").is_some());
+        let [x, y, w, h] = rect(rt, body).unwrap();
+        assert!((x - panel[0]).abs() < 1. && (w - panel[2]).abs() < 1.);
+        assert!((y - divider[1] - divider[3]).abs() < 1.);
+        assert!((y + h - panel[1] - panel[3]).abs() < 1.);
+        for key in ["file-name", "file-refresh", "file-close"] {
+            let [x, y, w, h] = rect(rt, key).unwrap();
+            assert!(x >= panel[0] && x + w <= panel[0] + panel[2] + 1.);
+            assert!(y >= top[1] && y + h <= top[1] + top[3] + 1.);
+        }
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| matches!(e.text.as_deref(), Some("只读" | "复制原文")))
+        );
+    };
+    let doc = "# 说明\n\n```rust\nfn demo() {}\n```";
+    press(&mut rt, "file-project-p-README.md");
+    rt.update(|s, _| projects::provide_text(s, doc));
+    settle(&mut rt);
+    check_layout(&rt, "file-document");
+    press(&mut rt, "file-raw");
+    check_layout(&rt, "file-source");
+    press(&mut rt, "file-refresh");
+    rt.update(|s, _| projects::provide_text(s, doc));
+    settle(&mut rt);
+    check_layout(&rt, "file-source");
+    press(&mut rt, "file-rendered");
+    check_layout(&rt, "file-document");
+    // The directory is live while reading. The session and editor stay intact.
+    press(&mut rt, "file-project-p-a.rs");
+    rt.update(|s, _| projects::provide_text(s, &"fn main() {}\n".repeat(120)));
+    settle(&mut rt);
+    check_layout(&rt, "file-source");
+    assert!(rect(&rt, "file-modes").is_none());
+    press(&mut rt, "file-close");
+    assert!(rt.state.in_chat() && rect(&rt, "compose").is_some());
+    assert_eq!(rt.state.draft.text, "草稿不变");
+    press(&mut rt, "file-project-p-README.md");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: Default::default(),
+    });
+    settle(&mut rt);
+    assert!(rt.state.in_chat());
+    press(&mut rt, "file-project-p-a.rs");
+    rt.update(|s, _| s.receive(sample(false)));
+    settle(&mut rt);
+    assert!(rt.state.in_chat() && rt.state.projects.file.is_none());
+    assert_eq!(rt.state.selected, "a");
+    assert_eq!(rt.state.draft.text, "草稿不变");
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn file_navigation_preserves_unsaved_settings_and_keeps_controls_visible() {
+    let name = format!("{}.md", "较长的文件名".repeat(14));
+    let leaf = format!("file-project-p-{name}");
+    for (width, scale) in [(664., 1.), (740., 1.25), (1080., 2.)] {
+        let (mut s, rx) = fixture();
+        let mut event = sample(true);
+        if let Event::Chat(page, _, _) = &mut event {
+            let group = &mut page.groups[1];
+            group.outline = None;
+            group.projects.push(Project {
+                id: "p".into(),
+                name: "较长的项目名称".repeat(8),
+                path: "/work".into(),
+                icon: "book".into(),
+                icon_version: 0,
+            });
+        }
+        s.receive(event);
+        s.draft = TextEdit::new("我的草稿");
+        let mut rt = Runtime::new(s, view, (width, 535.), Env::new(true, scale));
+        settle(&mut rt);
+        press(&mut rt, "project-p-");
+        complete(&mut rt, page("/work", &[(&name, Kind::File)]));
+        rt.update(|s, _| {
+            s.enter_settings();
+            s.name = TextEdit::new("未保存");
+        });
+        settle(&mut rt);
+        press(&mut rt, &leaf);
+        assert!(rt.state.dirty() && rt.state.projects.file.is_none());
+        press(&mut rt, "stay");
+        assert!(rt.state.settings && rt.state.dirty());
+        press(&mut rt, &leaf);
+        press(&mut rt, "discard");
+        assert!(!rt.state.settings && rect(&rt, "file-error").is_some());
+        assert!(rt.elements().iter().any(|e| {
+            e.text
+                .as_deref()
+                .is_some_and(|text| text.contains("0.36.0"))
+        }));
+        rt.update(|s, _| projects::provide_text(s, "# 说明"));
+        settle(&mut rt);
+        let mut x = rect(&rt, "main-panel").unwrap()[0];
+        for key in [
+            "file-name",
+            "file-rendered",
+            "file-raw",
+            "file-refresh",
+            "file-close",
+        ] {
+            let [left, y, w, h] = rect(&rt, key).unwrap();
+            assert!(
+                left >= x - 1.
+                    && w > 0.
+                    && left + w <= width
+                    && y >= TITLEBAR_HEIGHT - 1.
+                    && y + h <= TITLEBAR_HEIGHT + CHAT_HEADER + 1.,
+                "{key}: {left}, {w}, {width}, {x}"
+            );
+            x = left + w;
+        }
+        assert_eq!(rect(&rt, "file-location").is_some(), width > 664.);
+        press(&mut rt, "host-more-b");
+        press(&mut rt, "host-status");
+        assert!(rt.state.host.is_some() && rt.state.projects.file.is_none());
+        press(&mut rt, &leaf);
+        assert!(rt.state.host.is_none() && rt.state.projects.file.is_some());
+        press(&mut rt, "item-b");
+        assert!(rt.state.in_chat());
+        assert_eq!(rt.state.drafts["a"].edit.text, "我的草稿");
+        assert!(matches!(rx.try_recv(), Ok(Action::Open(id)) if id=="b"));
+    }
 }

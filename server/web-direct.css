@@ -1,4 +1,4 @@
-/* Private desktop Web chats share the existing workspace spacing and type. */
+/* Private chats share the existing workspace spacing and type. */
 body.dm-page{height:100vh;height:100dvh}
 .dm-member{display:grid;height:100%;grid-template-columns:var(--rw-chat-sidebar) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .dm-rail{display:flex;flex-direction:column;background:var(--rail);min-width:0}
@@ -39,7 +39,7 @@ body.dm-page{height:100vh;height:100dvh}
 .room.dm-current .conversation{display:none}
 #dm-pane{--inset:max(var(--rw-chat-gutter),calc((100% - var(--rw-chat-column))/2));display:flex;min-height:0;min-width:0;flex-direction:column;position:relative;background:var(--paper)}
 #dm-bar{height:var(--rw-chat-header);flex:none;margin-inline:var(--rw-chat-gutter);border-bottom:var(--rule)}
-.room:has(#picker-open[aria-expanded=false]) #dm-bar{margin-left:calc(var(--rw-control-small) + 2 * var(--sm))}
+html:not(.handset) .room:has(#picker-open[aria-expanded=false]) #dm-bar{margin-left:calc(var(--rw-control-small) + 2 * var(--sm))}
 #dm-with{max-width:45%;font-size:var(--ui)}
 #dm-with:not(:empty)::before{content:"·";margin-right:var(--sm)}
 #dm-feed{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:thin;padding:var(--lg) var(--inset)}
@@ -98,3 +98,41 @@ body.dm-page{height:100vh;height:100dvh}
   #dm-bar{margin-inline:var(--lg)}
   #dm-compose{width:calc(100% - 2 * var(--lg))}
 }
+
+/* Members have no agent workspace. Owners enter from either phone directory. */
+.dm-phone body.dm-page{
+  position:fixed;inset:var(--dm-top,0px) 0 auto;height:var(--dm-height,100dvh);overflow:hidden;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)
+}
+.dm-phone .dm-member{grid-template-columns:minmax(0,1fr)}
+.dm-phone .dm-member.dm-current .dm-rail,.dm-phone .dm-member:not(.dm-current) #dm-pane{display:none}
+.dm-phone .dm-rail{min-height:0;background:var(--paper)}
+.dm-phone .dm-brand{border-bottom:var(--rule)}
+.dm-phone .dm-foot{border-top:var(--rule);padding-bottom:max(var(--sm),env(safe-area-inset-bottom))}
+.dm-phone .dm-foot button{min-height:44px}
+.dm-phone #dm-section{padding:0;min-width:0}
+.dm-phone .dm-rail #dm-section{padding:var(--sm) var(--md)}
+.dm-phone #dm-section button{height:48px;min-width:44px;font-size:15px}
+.dm-phone #dm-section #dm-new{width:auto;padding-inline:var(--sm);margin:0;gap:var(--xs)}
+.dm-phone #dm-list .dm-item{padding-inline:var(--sm);gap:var(--md)}
+.dm-phone #dm-list .dm-person{width:28px;height:28px;font-size:14px}
+.dm-phone #dm-list .dm-peer{font-size:13px}
+.dm-phone #home-directory #dm-list{overflow:visible}
+.dm-phone #dm-pane{--inset:var(--lg)}
+.dm-phone #dm-pane #dm-bar{margin-inline:var(--xs) var(--lg);height:48px;gap:var(--xs)}
+.dm-phone #dm-pane #dm-back{display:inline-flex;width:44px;height:44px;flex:none}
+.dm-phone #dm-older,.dm-phone #dm-latest{min-height:44px}
+.dm-phone #dm-compose{width:calc(100% - 2 * var(--md));padding-bottom:max(var(--sm),env(safe-area-inset-bottom))}
+.dm-phone .dm-box{min-height:54px;flex-direction:row;align-items:flex-end;padding:var(--xs);gap:var(--xs);border-radius:24px}
+.dm-phone #dm-text{font-size:16px;line-height:22px;padding:11px 0 11px var(--md);min-height:44px;max-height:calc(var(--dm-height,100dvh) * .32);min-width:0}
+.dm-phone #dm-note{font-size:var(--note);max-width:32vw}
+.dm-phone #dm-send{width:44px;height:44px;flex:none}
+.dm-phone #dm-dialog[open]{
+  position:fixed;inset:auto 0 max(0px,calc(100% - var(--dm-top,0px) - var(--dm-height,100dvh)));
+  margin:0 auto;width:min(100%,540px);max-width:100%;max-height:calc(var(--dm-height,100dvh) - env(safe-area-inset-top) - 12px);
+  border-radius:22px 22px 0 0;padding:var(--lg) max(var(--lg),env(safe-area-inset-right)) max(var(--lg),env(safe-area-inset-bottom)) max(var(--lg),env(safe-area-inset-left))
+}
+.dm-phone #dm-dialog::backdrop{background:#0004}
+.dm-phone #dm-form :is(input,#dm-peer){font-size:16px;min-height:44px}
+.dm-phone #dm-contacts [role=option],.dm-phone .dm-buttons button{min-height:44px;font-size:15px}
+.dm-phone .dm-buttons{margin-top:var(--lg)}

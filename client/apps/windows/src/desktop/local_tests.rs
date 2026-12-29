@@ -24,7 +24,7 @@ fn press(rt: &mut Runtime<Desktop>, key: &str) {
 
 #[test]
 fn dirty_settings_guard_all_departures_and_discard_keeps_message() {
-    for key in ["item-b", "new", "back", "exit"] {
+    for key in ["item-b", "folder-new-session", "back", "exit"] {
         let (mut state, rx) = fixture();
         state.receive(update(Some("a"), true));
         state.draft = TextEdit::new("还在写");
@@ -34,6 +34,9 @@ fn dirty_settings_guard_all_departures_and_discard_keeps_message() {
         rt.frame(0.);
         press(&mut rt, "settings");
         assert!(rt.state.dirty());
+        if key == "folder-new-session" {
+            press(&mut rt, "host-more-a");
+        }
         press(&mut rt, key);
         assert!(rt.state.departure.is_some(), "{key}");
         assert!(!rt.state.ctl.closing());

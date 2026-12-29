@@ -40,7 +40,7 @@ fn footer_stays_fixed_while_switching_directories_settings_and_connection() {
         press(&mut rt, "archive-open");
         assert_eq!(rect(&rt, "settings"), Some(gear));
         assert!(rect(&rt, "item-c").is_some() && rect(&rt, "item-a").is_none());
-        assert!(rect(&rt, "new").is_none() && rect(&rt, "new-b").is_none());
+        assert!(rect(&rt, "host-more-a").is_none() && rect(&rt, "host-more-b").is_none());
         press(&mut rt, "settings");
         assert!(rt.state.settings);
         press(&mut rt, "archive-back");
@@ -61,7 +61,8 @@ fn footer_stays_fixed_while_switching_directories_settings_and_connection() {
 
 #[test]
 fn spinner_yields_the_right_edge_only_while_more_is_visible() {
-    for (width, scale, selected) in [(664., 1., "c"), (740., 1.25, "b"), (940., 1.5, "c")] {
+    for (width, scale) in [(664., 1.), (740., 1.25), (940., 1.5)] {
+        let selected = "a";
         let (mut s, rx) = fixture();
         s.receive(page(selected, false, true));
         let sessions = &mut s.groups[1].sessions;
@@ -109,6 +110,24 @@ fn spinner_yields_the_right_edge_only_while_more_is_visible() {
         assert_eq!(rect(&rt, "session-spinner-c"), Some(shifted));
         assert_eq!(rt.state.selected, selected);
         assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn selected_session_reserves_room_for_more_without_hover() {
+    for (selected, other) in [("b", "c"), ("c", "b")] {
+        let (mut s, _rx) = fixture();
+        s.receive(page(selected, false, true));
+        for row in &mut s.groups[1].sessions {
+            row.busy = true;
+            row.pin_binding = format!("{}/p0", row.id);
+        }
+        let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+        settle(&mut rt);
+        let [x, _, w, _] = rect(&rt, &format!("session-spinner-{selected}")).unwrap();
+        let [left, ..] = rect(&rt, &format!("session-more-{selected}")).unwrap();
+        assert!(x + w < left);
+        assert!(rect(&rt, &format!("session-spinner-{other}")).unwrap()[0] > x);
     }
 }
 

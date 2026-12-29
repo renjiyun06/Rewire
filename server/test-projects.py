@@ -2,6 +2,7 @@
 to the rewire_core test binary to exercise a real node and optionally --browser."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
+import base64
 import json
 import os
 from pathlib import Path
@@ -84,6 +85,10 @@ def run(port):
         assert group(desk("browse"), target)["projects"] == [entry]
         assert not group(web(), local)["projects"]
         listing = dict(op="project-list", binding=binding, parts=["docs"], project=entry["id"], offset=0)
+        read = dict(op="project-read", binding=binding, parts=["notes.md"], project=entry["id"])
+        assert "projectRead" not in group(web(), target)
+        assert web(target, read, 409)["reason"] == "preview-legacy"
+        web(target, read, 403, 2)
         for bad in [dict(parts=[".."]), dict(parts=["a/b"]), dict(path="/"), dict(offset=-1)]:
             assert web(target, dict(listing, **bad), 409)["reason"] == "invalid-request"
         assert web(local, dict(listing, binding=group(web(), local)["projectBinding"]), 409)["reason"] == "project-missing"
@@ -246,6 +251,27 @@ def run(port):
             assert first["page"]["items"] == [["docs","dir"],["src","dir"],["notes.md","file"],["external","link"]]
             assert "secret file body" not in json.dumps(first)
             assert action(listing,parts=["src"])["page"]["items"] == [["入口.rs","file"]]
+            assert g["projectRead"] and group(desk("browse"), owner)["projectRead"]
+            read.update(project=item["id"], binding=token)
+            for bad in [dict(parts=[]),dict(offset=0),dict(path="/"),dict(parts=["..","file"]),
+                        dict(parts=["bad/name"]),dict(parts=["file"], binding="stale")]:
+                assert action(read,409,**bad)["reason"] in ("invalid-request","reconnected")
+            web(owner, read, 403, 2)
+            assert action(read,409,parts=["external","file"])["reason"] in ("project-denied","project-missing")
+            assert action(read,409,parts=["unknown"])["reason"] == "project-missing"
+            text = action(read)["page"]
+            assert text["kind"] == "text" and base64.b64decode(text["data"]) == b"secret file body"
+            assert desk(**read,owner=owner)["page"] == text
+            assert action(read,parts=["src","入口.rs"])["page"] == {"kind":"text","data":""}
+            sample = root / "demo" / "test.bin"
+            for content, reason in [(b"\x00abc","file-unsupported"),(b"A"*262145,"file-size")]:
+                sample.write_bytes(content)
+                assert action(read,409,parts=["test.bin"])["reason"] == reason
+            sample.write_bytes(b"B"*262144)
+            assert len(base64.b64decode(action(read, parts=["test.bin"])["page"]["data"])) == 262144
+            sample.unlink()
+            assert "secret file body" not in json.dumps(web(owner))
+            print("PASS explicit bounded project reads, protected paths, desktop and web, empty / binary / large files",flush=True)
             assert action(listing,409,parts=["external"])["reason"] in ("project-denied","project-missing")
             many = action(create, name="大目录", path=str(root / "many"))["project"]
             p1 = action(listing, project=many["id"])["page"]
@@ -264,10 +290,26 @@ def run(port):
                 for name in ("说明.PDF", "表格.xlsx", "演示.pptx", "照片.png", "归档.tar.gz",
                              "音乐.mp3", "视频.mp4", "LICENSE"):
                     (root / "demo/docs" / name).touch()
+                (root / "demo/notes.md").write_text(
+                    "# 项目说明\n\n请在 `src` 中查看 **示例代码**。\n\n"
+                    "## 运行示例\n\n```typescript\nconst greet = (name: string) => '你好，' + name;\n```\n\n"
+                    "| 文件 | 说明 |\n| --- | --- |\n| client.TS | 客户端 |\n| 入口.rs | 主程序 |\n"
+                    "\n<script>window.injected=1</script>\n")
+                (root / "demo/src/client.TS").write_text(
+                    "// 返回问候语\nexport function greet(name: string) {\n  return '你好，' + name;\n}\n")
+                (root / "demo/src/page.html").write_text("<script>window.injected=1</script>")
+                (root / "demo/src/示例.st").write_text("greeting: name\n    ^ '你好，', name")
+                (root / "demo/docs/照片.png").write_bytes((HERE.parent / "client/assets/rewire.png").read_bytes())
+                (root / "demo/docs/说明.PDF").write_bytes(b"%PDF-1.4\x00")
                 ready = register(4)
                 try:
-                    subprocess.run(["node", str(HERE / "test-web-projects.cjs"), str(port), owner, local,
-                                    str(root), entry["id"]], check=True)
+                    # Keep the conversation node online alongside the Rust filesystem node.
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        tests = pool.submit(subprocess.run, ["node", str(HERE / "test-web-projects.cjs"),
+                                            str(port), owner, local, str(root), entry["id"]], check=True)
+                        while not tests.done():
+                            assert ready("take")["call"] is None
+                        tests.result()
                 finally:
                     ready("leave")
         finally:

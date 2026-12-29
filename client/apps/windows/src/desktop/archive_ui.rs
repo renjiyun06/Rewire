@@ -48,6 +48,9 @@ impl Desktop {
     }
 
     pub(super) fn show_archive(&mut self, showing: bool, tx: &mut Tx) {
+        if self.projects.file.is_some() {
+            self.navigate(Destination::Chat, tx);
+        }
         self.sidebar_collapsed = false;
         self.archive.menu = None;
         self.archive.issue = None;
@@ -274,7 +277,8 @@ pub(super) fn session_row(
     };
     let active = s.archive.menu.as_ref() == Some(&request);
     let id = session.id.as_str();
-    let visible = active
+    let visible = chosen
+        || active
         || s.archive.hovered.as_deref() == Some(id)
         || s.archive.focused.as_deref() == Some(id);
     let focus_id = id.to_owned();
@@ -285,21 +289,8 @@ pub(super) fn session_row(
             inside && tx.focus_visible(),
         );
     };
-    let mut more = row()
-        .key(key(&session.id))
-        .role("button")
-        .label(format!("{} · 更多操作", session.name))
-        .help("更多操作")
-        .has_popup(rune::HasPopup::Menu)
-        .expanded(active)
-        .cursor(rune::Cursor::Pointer)
-        .focusable(true)
+    let mut more = more_button(key(id), &session.name, active, visible)
         .on_focus_change(focus.clone())
-        .size(CONTROL_SMALL, CONTROL_SMALL)
-        .center()
-        .gap(3.)
-        .radius(RADIUS_ROW)
-        .hover(c(COLOR_HOVER))
         .on_press(move |s: &mut Desktop| {
             if !s.working {
                 s.archive.menu = Some(request.clone());
@@ -308,9 +299,6 @@ pub(super) fn session_row(
     // Keep the button in the tab order and at its normal hit position, but
     // take it out of the row layout while hidden so all statuses align.
     let item = if visible {
-        for _ in 0..3 {
-            more = more.child(el().size(3., 3.).radius(1.5).fill(c(SUB)));
-        }
         item.grow(1.).pr(SPACE_XS)
     } else {
         more = more.pin(

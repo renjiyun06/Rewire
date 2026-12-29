@@ -95,31 +95,55 @@ fn directory(s: &Desktop, g: &Group, width: f32, mut section: El, b: &Branch, p:
             section = directory(s, g, width, section, &b.child(name), p);
         } else {
             let link = *kind == Kind::Link;
-            section = section.child(
-                row()
-                    .h(CHAT_NAV_HEIGHT)
-                    .w_full()
-                    .items_center()
-                    .pl(inset)
-                    .pr(SPACE_SM)
-                    .gap(SPACE_SM)
-                    .child(if link {
-                        session_editor::glyph(s, "link", SUB)
+            let file = b.child(name);
+            let chosen = !link && s.projects.file.as_ref().is_some_and(|v| v.file == file);
+            let mut leaf = row()
+                .h(CHAT_NAV_HEIGHT)
+                .w_full()
+                .items_center()
+                .pl(inset)
+                .pr(SPACE_SM)
+                .gap(SPACE_SM)
+                .child(if link {
+                    session_editor::glyph(s, "link", SUB)
+                } else {
+                    icon(composer::file_icon(name), CONTROL_ICON).color(c(SUB))
+                })
+                .child(
+                    label(
+                        name,
+                        TYPE_UI,
+                        if chosen { WEIGHT_SELECTED } else { WEIGHT_UI },
+                        if chosen { INK } else { SUB },
+                    )
+                    .grow(1.)
+                    .min_w(0.)
+                    .max_lines(1)
+                    .help(if link {
+                        format!("{name} · 链接或特殊文件，无法展开")
                     } else {
-                        icon(composer::file_icon(name), CONTROL_ICON).color(c(SUB))
-                    })
-                    .child(
-                        label(name, TYPE_UI, WEIGHT_UI, SUB)
-                            .grow(1.)
-                            .min_w(0.)
-                            .max_lines(1)
-                            .help(if link {
-                                format!("{name} · 链接或特殊文件，无法展开")
-                            } else {
-                                name.clone()
-                            }),
-                    ),
-            );
+                        name.clone()
+                    }),
+                );
+            if !link {
+                leaf = leaf
+                    .key(format!("file-{}", file.key()))
+                    .role("button")
+                    .label(format!("预览 {name}"))
+                    .a11y_selected(chosen)
+                    .focusable(true)
+                    .radius(RADIUS_ROW)
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |s: &mut Desktop, tx: &mut Tx| {
+                        s.navigate(Destination::File(file.clone()), tx)
+                    });
+                leaf = if chosen {
+                    leaf.fill(c(TINT))
+                } else {
+                    leaf.hover(c(COLOR_HOVER))
+                };
+            }
+            section = section.child(leaf);
         }
     }
     if r.loading.is_some() {

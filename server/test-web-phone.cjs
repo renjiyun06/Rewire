@@ -194,12 +194,16 @@ async function run(browser,engine,width,height,phone){
       assert.equal(await loc("question").inputValue(),"留在原会话");
       await page.evaluate(()=>{sample.extra=true;window.dispatchEvent(new Event("online"))});
       await picker();
-      const add=page.locator(".create-session").nth(1);
-      await add.waitFor();
-      assert.match(await add.getAttribute("aria-label"),/新建会话/);
-      if(phone)assert.ok((await add.boundingBox()).width>=44);
-      assert.ok(await add.locator("svg").evaluate(svg=>svg.getBBox().width>0));
-      await tap(add);
+      const more=page.locator(".host-more").nth(1);
+      await more.waitFor();
+      assert.match(await more.getAttribute("aria-label"),/更多操作/);
+      if(phone)assert.ok((await more.boundingBox()).width>=44);
+      const create=async()=>{
+        if(!phone)await more.locator("..").hover();
+        await tap(more);
+        await tap(page.locator('#group-menu [data-command="session"]'));
+      };
+      await create();
       await checkEditor("新建会话");
       await click("appearance-more");await checkEditorPosition();
       await click("appearance-more");await checkEditorPosition();
@@ -236,7 +240,7 @@ async function run(browser,engine,width,height,phone){
       await click("switch-fast");await click("save-options");
       assert.deepEqual(await page.evaluate(()=>requests.at(-1)),{op:"configure",binding:"node_"+"c".repeat(56),serial:0,
         settings:{model:"gpt-6.2-sol",effort:"xhigh",fast:true}});
-      await picker();await tap(add);
+      await picker();await create();
       await loc("appearance-name").fill("新会话");
       assert.equal(await loc("appearance-save").textContent(),"打开会话");
       await click("appearance-save");
@@ -246,7 +250,8 @@ async function run(browser,engine,width,height,phone){
       await picker();
       const items=page.locator(".session-item");
       if(phone){
-        assert.ok(await items.last().evaluate(b=>b.matches('[aria-current="true"]:focus')));
+        assert.ok(await items.last().evaluate(b=>b.matches('[aria-current="true"]')&&getComputedStyle(b).outlineStyle==="none"));
+        assert.equal(await items.last().locator('use[href="#rw-check"]').count(),0);
         assert.equal(await items.last().locator(".session-symbol use").getAttribute("href"),"#session-icon-"+icon);
         assert.equal(await loc("phone-session").locator(".session-symbol").count(),0);
       }
@@ -480,16 +485,18 @@ async function run(browser,engine,width,height,phone){
           r.top>=innerHeight*.2&&Math.abs(r.bottom-innerHeight)<1&&Math.abs(2*r.left+r.width-innerWidth)<1;
       }),"session switcher is a bottom sheet over the current chat");
       assert.equal(await loc("phone-session").getAttribute("aria-expanded"),"true");
-      assert.ok(await page.locator(".session-item[aria-current]").evaluate(b=>document.activeElement===b&&!!b.querySelector(".current-check")));
+      assert.ok(await page.locator(".session-item[aria-current]").evaluate(b=>
+        !b.querySelector('use[href="#rw-check"]')&&getComputedStyle(b).outlineStyle==="none"&&
+        getComputedStyle(b).backgroundColor!=="rgba(0, 0, 0, 0)"),
+        "tapping the title highlights the current session without a checkmark or focus ring");
       if(dismiss==="close"){
         if(width===390){
-          // WebKit can mark the automatically focused row :focus-visible after a tap.
           await page.waitForTimeout(550);
           assert.ok(!await visible("rw-tip"),"session focus opened a tooltip");
           assert.match(await page.locator(".session-item[aria-current]").getAttribute("aria-label"),/产品发布/);
           await checkPress(page.locator(".session-item:not([aria-current])").first(),true);
         }
-        await checkHover(page.locator(".host-link").first());
+        await checkHover(page.locator(".host-more").first());
         await checkHover(page.locator(".session-item:not([aria-current])").first());
         assert.ok(await loc("session-list").evaluate(list=>{
           const tinted=[...list.querySelectorAll(".session-item")].filter(b=>getComputedStyle(b).backgroundColor!=="rgba(0, 0, 0, 0)");
@@ -503,6 +510,13 @@ async function run(browser,engine,width,height,phone){
       assert.ok(await loc("phone-session").evaluate(b=>document.activeElement===b));
       assert.equal(await loc("history").evaluate(node=>node.scrollTop),240);
       assert.equal(await field.inputValue(),"草稿");
+    }
+    if(width===390){
+      await loc("phone-session").press("Enter");
+      assert.ok(await page.locator(".session-item[aria-current]").evaluate(b=>
+        b.matches(":focus-visible")&&getComputedStyle(b).outlineStyle!=="none"),
+        "opening by keyboard keeps the focus ring on the current session");
+      await page.keyboard.press("Escape");
     }
     await field.fill("第一行");await field.press("Enter");await field.pressSequentially("test");
     assert.equal(await field.inputValue(),"第一行\ntest");assert.equal(await page.evaluate(()=>requests.length),3);
@@ -561,7 +575,7 @@ async function run(browser,engine,width,height,phone){
     assert.ok(await loc("send").isDisabled());
     await page.evaluate(()=>{sample.group.ready=true;sample.access="read";window.dispatchEvent(new Event("online"))});
     assert.equal(await loc("send-note").innerText(),"此设备仅可查看");
-    assert.equal(await page.locator(".create-session").count(),0);
+    assert.equal(await page.locator(".group-more").count(),0);
     await click("phone-more");
     assert.ok(!await visible("toggle-pause")&&await loc("send").isDisabled());
     await click("sheet-close");
@@ -695,17 +709,20 @@ async function checkHome(browser,engine){
     assert.equal(await rows.count(),0);
     assert.match(await home.innerText(),/等待主机上线/);
     await refresh({empty:false,access:"read"});
-    assert.equal(await home.locator(".create-session").count(),0);
+    assert.equal(await home.locator(".group-more").count(),0);
     assert.equal(await more.count(),0);
     await get("#archive-open").tap();
     assert.equal(await home.locator(".directory-note").textContent(),"暂无已归档的会话");
     await get("#archive-back").tap();
-    await home.locator(".host-link").first().tap();
+    await home.locator(".host-more").first().tap();
+    assert.deepEqual(await get("#group-menu button:visible").allTextContents(),["查看主机状态"]);
+    await get('#group-menu [data-command="host-status"]').tap();
     assert.match(await get("#host-note").innerText(),/权限/);
     await get("#host-close").tap();
     assert.ok(await home.isVisible());
     await refresh({access:"write"});
-    await home.locator(".create-session").last().tap();
+    await home.locator(".host-more").last().tap();
+    await get('#group-menu [data-command="session"]').tap();
     await get("#appearance-name").fill("新会话");
     await get("#appearance-save").tap();
     await get("#phone-session").waitFor();

@@ -286,13 +286,3 @@ pub(super) fn page(page: &Page, main_width: f32, height: f32, scale: f32) -> El 
         footer,
     )
 }
-
-pub(super) fn escape(root: El) -> El {
-    root.key_layer(|s: &mut Desktop, ev: &rune::KeyEvent, tx: &mut Tx| {
-        if ev.key != rune::Key::Escape || ev.mods != Default::default() {
-            return false;
-        }
-        s.navigate(Destination::Chat, tx);
-        true
-    })
-}

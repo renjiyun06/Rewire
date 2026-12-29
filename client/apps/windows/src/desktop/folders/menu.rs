@@ -2,36 +2,11 @@ use super::edit::Mode;
 use super::*;
 
 pub(super) fn key(g: &Group, id: &str) -> String {
-    if !id.is_empty() {
-        format!("folder-more-{id}")
-    } else if g.local {
-        "new".into()
+    if id.is_empty() {
+        format!("host-more-{}", agent_id(g))
     } else {
-        format!("new-{}", agent_id(g))
+        format!("folder-more-{id}")
     }
-}
-
-pub(in crate::desktop) fn add_button(s: &Desktop, g: &Group, title: &str) -> El {
-    let t = Target::new(g, "");
-    let hint = format!("在「{title}」新建会话、分组或项目");
-    row()
-        .key(key(g, ""))
-        .label(&hint)
-        .help(hint)
-        .role("button")
-        .focusable(true)
-        .has_popup(rune::HasPopup::Menu)
-        .expanded(s.folders.popup.as_ref() == Some(&t))
-        .cursor(rune::Cursor::Pointer)
-        .size(CONTROL_SMALL, CONTROL_SMALL)
-        .center()
-        .hover_brightness(0.65)
-        .child(icon(&ADD, CONTROL_ICON).color(c(SUB)))
-        .on_press(move |s: &mut Desktop| {
-            if !s.working {
-                s.folders.popup = Some(t.clone())
-            }
-        })
 }
 
 fn track(slot: &mut Option<String>, id: &str, active: bool) {
@@ -42,6 +17,68 @@ fn track(slot: &mut Option<String>, id: &str, active: bool) {
     }
 }
 
+// The disclosure and the menu are siblings. Moving between them keeps the
+// same row active without changing the selection or opening its children.
+fn action_row(s: &Desktop, g: &Group, id: &str, title: &str, header: El, selected: bool) -> El {
+    let target = Target::new(g, id);
+    let button = key(g, id);
+    let active = s.folders.popup.as_ref() == Some(&target);
+    let visible = selected
+        || active
+        || s.folders.hovered.as_ref() == Some(&button)
+        || s.folders.focused.as_ref() == Some(&button);
+    let focus_id = button.clone();
+    let focus = move |s: &mut Desktop, on: bool, tx: &mut Tx| {
+        track(&mut s.folders.focused, &focus_id, on && tx.focus_visible())
+    };
+    let more = more_button(button.clone(), title, active, visible)
+        .on_focus_change(focus.clone())
+        .on_press(move |s: &mut Desktop| {
+            if !s.working {
+                s.folders.popup = Some(target.clone())
+            }
+        });
+    let line = row()
+        .w_full()
+        .items_center()
+        .pr(SPACE_XS)
+        .radius(RADIUS_ROW)
+        .fill(c(if selected { CHAT_NAV_FILL } else { SIDEBAR }))
+        .group_fill(c(if selected { CHAT_NAV_FILL } else { COLOR_HOVER }))
+        .child(header.on_focus_change(focus))
+        .child(more);
+    let wrapper = row()
+        .w_full()
+        .hover_group_pointer()
+        .on_hover_change(move |s: &mut Desktop, on, _| track(&mut s.folders.hovered, &button, on));
+    if id.is_empty() {
+        wrapper.child(line.key(format!("agent-{}", agent_id(g))).h(CONTROL_NORMAL))
+    } else {
+        wrapper.key(format!("folder-row-{id}")).child(line)
+    }
+}
+
+pub(in crate::desktop) fn host_row(
+    s: &Desktop,
+    g: &Group,
+    title: &str,
+    header: El,
+    selected: bool,
+) -> El {
+    if !s.archive.showing {
+        return action_row(s, g, "", title, header, selected);
+    }
+    // Archived host names still lead directly to status, with no creation menu.
+    row()
+        .key(format!("agent-{}", agent_id(g)))
+        .w_full()
+        .h(CONTROL_NORMAL)
+        .radius(RADIUS_ROW)
+        .fill(c(if selected { CHAT_NAV_FILL } else { SIDEBAR }))
+        .hover(c(if selected { CHAT_NAV_FILL } else { COLOR_HOVER }))
+        .child(header)
+}
+
 pub(in crate::desktop) fn folder_row(
     s: &Desktop,
     g: &Group,
@@ -49,17 +86,8 @@ pub(in crate::desktop) fn folder_row(
     entry: &Entry,
     width: f32,
 ) -> El {
-    let target = Target::new(g, &f.id);
     let open = !s.folders.folded.contains(&f.id);
-    let active = s.folders.popup.as_ref() == Some(&target);
-    let visible = active
-        || s.folders.hovered.as_ref() == Some(&f.id)
-        || s.folders.focused.as_ref() == Some(&f.id);
     let left = indent(entry.depth, width);
-    let focus_id = f.id.clone();
-    let focus = move |s: &mut Desktop, on: bool, tx: &mut Tx| {
-        track(&mut s.folders.focused, &focus_id, on && tx.focus_visible())
-    };
     let id = f.id.clone();
     let project = g.projects.iter().find(|p| p.id == f.id);
     let header = branch_header(
@@ -69,8 +97,7 @@ pub(in crate::desktop) fn folder_row(
         &f.name,
     )
     .key(format!("folder-{id}"))
-    .label(format!("{}，{} 个会话", f.name, entry.total))
-    .on_focus_change(focus.clone())
+    .label(&f.name)
     .on_press(move |s: &mut Desktop| {
         if !s.folders.folded.remove(&id) {
             s.folders.folded.insert(id.clone());
@@ -84,61 +111,16 @@ pub(in crate::desktop) fn folder_row(
     } else {
         draggable(g, &f.id, &f.name, header)
     };
-    let action = if f.project {
-        "新建会话、分组或更换项目图标"
+    let header = if !open && entry.busy {
+        header.pr(SPACE_XS).child(
+            spinner(TYPE_UI, SUB)
+                .key(format!("folder-spinner-{}", f.id))
+                .help("正在处理"),
+        )
     } else {
-        "分组操作"
+        header
     };
-    let mut more = row()
-        .key(key(g, &f.id))
-        .role("button")
-        .label(format!("{} · {action}", f.name))
-        .help(action)
-        .has_popup(rune::HasPopup::Menu)
-        .expanded(active)
-        .focusable(true)
-        .on_focus_change(focus)
-        .cursor(rune::Cursor::Pointer)
-        .size(CONTROL_SMALL, CONTROL_SMALL)
-        .center()
-        .gap(3.)
-        .radius(RADIUS_ROW)
-        .hover(c(COLOR_HOVER))
-        .on_press(move |s: &mut Desktop| {
-            if !s.working {
-                s.folders.popup = Some(target.clone())
-            }
-        });
-    if f.project {
-        more = more.child(icon(&ADD, CONTROL_ICON).color(c(SUB)))
-    } else if visible {
-        for _ in 0..3 {
-            more = more.child(el().size(3., 3.).radius(1.5).fill(c(SUB)))
-        }
-    } else {
-        more = more.child(
-            label(entry.total.to_string(), TYPE_NOTE, WEIGHT_NOTE, QUIET)
-                .max_lines(1)
-                .min_w(0.)
-                .shrink(),
-        );
-    }
-    let id = f.id.clone();
-    let item = row()
-        .key(format!("folder-row-{id}"))
-        .w_full()
-        .hover_group()
-        .on_hover_change(move |s: &mut Desktop, on, _| track(&mut s.folders.hovered, &id, on))
-        .child(
-            row()
-                .w_full()
-                .pr(SPACE_XS)
-                .items_center()
-                .radius(RADIUS_ROW)
-                .group_fill(c(COLOR_HOVER))
-                .child(header)
-                .child(more),
-        );
+    let item = action_row(s, g, &f.id, &f.name, header, !open && entry.current);
     drop_row(s, g, &f.id, true, left, item)
 }
 
@@ -164,8 +146,10 @@ pub(super) fn popup(s: &Desktop, g: &Group, t: &Target) -> El {
     let mut menu = col()
         .key("folder-menu")
         .role("menu")
-        .label(if root || project {
-            "新建"
+        .label(if root {
+            "主机操作"
+        } else if project {
+            "项目操作"
         } else {
             "分组操作"
         })
@@ -180,14 +164,14 @@ pub(super) fn popup(s: &Desktop, g: &Group, t: &Target) -> El {
         .shadow(4., 16., Color::BLACK.alpha(0.12))
         .padding(SPACE_XS)
         .focus_group();
-    let create = g.create_target().map(|mut dest| {
+    let create = g.create_target().and_then(|mut dest| {
         if !root {
             dest.folder = Some(FolderTarget {
                 id: t.id.clone(),
-                binding: t.binding.clone(),
+                binding: t.binding.clone()?,
             })
         }
-        dest
+        Some(dest)
     });
     menu = menu.child(caption::command(
         "folder-new-session",
@@ -207,25 +191,40 @@ pub(super) fn popup(s: &Desktop, g: &Group, t: &Target) -> El {
             edit::open(s, tx, &target, mode)
         })
     };
-    menu = menu.child(action(
-        "folder-new",
-        session_editor::folder_icon(),
-        if root || project {
-            "新建分组"
-        } else {
-            "新建子分组"
-        },
-        Mode::New,
-    ));
+    if g.outline.is_some() {
+        menu = menu.child(action(
+            "folder-new",
+            session_editor::folder_icon(),
+            if root || project {
+                "新建分组"
+            } else {
+                "新建子分组"
+            },
+            Mode::New,
+        ));
+    }
     if root {
+        if g.outline.is_some() {
+            let owner = t.owner.clone();
+            let anchor = key(g, "");
+            menu = menu.child(caption::command(
+                "project-new",
+                session_editor::choice("layers").2,
+                "新建项目",
+                !s.working,
+                move |s, tx| projects::open(s, tx, &owner, &anchor),
+            ));
+        }
         let owner = t.owner.clone();
-        let anchor = key(g, "");
-        menu = menu.child(caption::command(
-            "project-new",
-            session_editor::choice("layers").2,
-            "新建项目",
-            !s.working,
-            move |s, tx| projects::open(s, tx, &owner, &anchor),
+        menu = menu.child(line()).child(caption::command(
+            "host-status",
+            &PULSE,
+            "查看主机状态",
+            true,
+            move |s, tx| {
+                s.folders.popup = None;
+                s.navigate(Destination::Host(owner.clone()), tx);
+            },
         ));
     } else if project {
         let owner = t.owner.clone();

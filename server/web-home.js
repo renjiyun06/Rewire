@@ -5,7 +5,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   let anchor,delay;
   function hide(event){
     // WebKit may report a scroll as the chat restores its position during a refresh.
-    if(event?.type==="scroll"&&event.target.id==="history"&&anchor?.matches(".host-fold,.host-status"))return;
+    if(event?.type==="scroll"&&event.target.id==="history"&&anchor?.matches(".host-fold,.host-more"))return;
     clearTimeout(delay);
     tip.hidden=true;
     anchor=null;

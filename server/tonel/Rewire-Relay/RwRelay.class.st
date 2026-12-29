@@ -262,7 +262,7 @@ RwRelay >> chatControlsFor: peer select: selectedId since: known sending: packet
         ^ self webActivity: packet from: peer session: selectedId ].
     op = 'web-host' ifTrue: [
         ^ self webHost: packet from: peer session: selectedId ].
-    (#('project-pick' 'project-create' 'project-list') includes: op) ifTrue: [ | wait |
+    (#('project-pick' 'project-create' 'project-list' 'project-read') includes: op) ifTrue: [ | wait |
         wait := lock critical: [
             (self writableWebPeer: peer) ifFalse: [ ^ self reject: 'restricted' ].
             self requestProject: packet owner: selectedId viewer: nil peer: peer ].
@@ -708,7 +708,7 @@ RwRelay >> handle: data from: peer [
     instance := data at: 'instance' ifAbsent: [ nil ].
     instance ifNil: [ ^ self reject: 'upgrade-required' ].
     op = 'hello' ifTrue: [ ^ lock critical: [ self register: data agent: agent from: peer ] ].
-    (#('project-pick' 'project-create' 'project-list') includes: op) ifTrue: [
+    (#('project-pick' 'project-create' 'project-list' 'project-read') includes: op) ifTrue: [
         ^ self waitForProject: (lock critical: [
             self expire. self process: data agent: agent instance: instance op: op peer: peer ]) ].
     op = 'host-watch' ifTrue: [ | wait |
@@ -870,7 +870,7 @@ RwRelay >> process: data agent: agent instance: instance op: op peer: peer [
     op = 'host-watch' ifTrue: [ ^ self requestHost: data viewer: current ].
     op = 'host-send' ifTrue: [ ^ self forwardHost: data producer: current ].
     op = 'project-reply' ifTrue: [ ^ self forwardProject: data producer: current ].
-    (#('project-pick' 'project-create' 'project-list') includes: op) ifTrue: [ | packet owner |
+    (#('project-pick' 'project-create' 'project-list' 'project-read') includes: op) ifTrue: [ | packet owner |
         (current at: #projectVersion ifAbsent: [ false ]) ifFalse: [ ^ self reject: 'invalid-op' ].
         owner := data at: 'owner' ifAbsent: [ ^ self reject: 'invalid-request' ].
         packet := data copy.
@@ -1040,6 +1040,7 @@ RwRelay >> register: data agent: agent from: peer [
     current at: #publicationRoot put: ((data at: 'replyFilesVersion' ifAbsent: [ nil ]) = 1
         ifTrue: [ data at: 'publicationRoot' ifAbsent: [ nil ] ] ifFalse: [ nil ]).
     current at: #projectVersion put: ((data at: 'projectVersion' ifAbsent: [ nil ]) = 1).
+    current at: #projectRead put: ((data at: 'projectReadVersion' ifAbsent: [ nil ]) = 1).
     current at: #activity put: ((data at: 'activityVersion' ifAbsent: [ nil ]) = 1).
     current at: #peer put: peer; at: #last put: Time millisecondClockValue;
         at: #ready put: ((data at: 'ready' ifAbsent: [ false ]) == true).
@@ -2566,7 +2567,10 @@ RwRelay >> addProjectsTo: page [
         group at: 'projects' put: (self publishedSessionAt: owner) node projects.
         online at: owner ifPresent: [ :record |
             (record at: #projectVersion ifAbsent: [ false ])
-                ifTrue: [ group at: 'projectBinding' put: (record at: #binding) ] ] ]
+                ifTrue: [
+                    group at: 'projectBinding' put: (record at: #binding).
+                    (record at: #projectRead ifAbsent: [ false ]) ifTrue: [
+                        group at: 'projectRead' put: true ] ] ] ]
 ]
 
 { #category : 'projects' }
@@ -2586,9 +2590,15 @@ RwRelay >> requestProject: packet owner: owner viewer: viewer peer: peer [
     (offset isInteger and: [ offset between: 0 and: 1000000 ])
         ifFalse: [ ^ self reject: 'invalid-request' ].
     parts := Array new.
-    op = 'project-list' ifTrue: [ | project |
-        packet keys asSet = #('op' 'binding' 'project' 'parts' 'offset') asSet
-            ifFalse: [ ^ self reject: 'invalid-request' ].
+    (#('project-list' 'project-read') includes: op) ifTrue: [ | project keys |
+        keys := #('op' 'binding' 'project' 'parts') asSet.
+        op = 'project-read'
+            ifTrue: [
+                (producer at: #projectRead ifAbsent: [ false ])
+                    ifFalse: [ ^ self reject: 'preview-legacy' ].
+                action := 'read' ]
+            ifFalse: [ keys add: 'offset'. action := 'list' ].
+        packet keys asSet = keys ifFalse: [ ^ self reject: 'invalid-request' ].
         project := node projects detect: [ :item | (item at: 'id') = (packet at: 'project') ]
             ifNone: [ ^ self reject: 'project-missing' ].
         path := project at: 'path'.
@@ -2597,7 +2607,7 @@ RwRelay >> requestProject: packet owner: owner viewer: viewer peer: peer [
             name isString and: [ (name size between: 1 and: 255) and: [
                 (#('.' '..') includes: name) not and: [ (name includes: $/) not ] ] ] ] ] ])
             ifFalse: [ ^ self reject: 'invalid-request' ].
-        action := 'list'
+        (action = 'read' and: [ parts isEmpty ]) ifTrue: [ ^ self reject: 'invalid-request' ]
     ] ifFalse: [
         path := packet at: 'path' ifAbsent: [ nil ].
         (path isString and: [ path size <= 4096 ]) ifFalse: [ ^ self reject: 'invalid-request' ].
@@ -2675,6 +2685,20 @@ RwRelay >> waitForProject: wait [
 { #category : 'projects' }
 RwRelay >> validProjectPage: page for: request [
     | items next action |
+    action := request at: 'action'.
+    action = 'read' ifTrue: [ | kind encoded limit bytes |
+        ((page isKindOf: Dictionary) and: [ page keys asSet = #('kind' 'data') asSet ])
+            ifFalse: [ ^ false ].
+        kind := page at: 'kind'.
+        (#('text' 'png') includes: kind) ifFalse: [ ^ false ].
+        limit := kind = 'text' ifTrue: [ 262144 ] ifFalse: [ 393216 ].
+        encoded := page at: 'data'.
+        (encoded isString and: [ encoded size <= ((limit + 2) // 3 * 4) and: [
+            (encoded size rem: 4) = 0 ] ]) ifFalse: [ ^ false ].
+        encoded isEmpty ifTrue: [ ^ kind = 'text' ].
+        bytes := [ ZnBase64Encoder new decode: encoded ] on: Error do: [ :err | ^ false ].
+        ^ bytes size <= limit and: [ kind = 'text' or: [
+            bytes beginsWith: #[137 80 78 71 13 10 26 10] ] ] ].
     ((page isKindOf: Dictionary) and: [
         page keys asSet = #('path' 'parent' 'separator' 'items' 'next' 'skipped') asSet ])
         ifFalse: [ ^ false ].
@@ -2683,7 +2707,6 @@ RwRelay >> validProjectPage: page for: request [
         path isString and: [ path size <= 4096 ] ]) ifFalse: [ ^ false ].
     (#('/' '\') includes: (page at: 'separator')) ifFalse: [ ^ false ].
     (#(true false) includes: (page at: 'skipped')) ifFalse: [ ^ false ].
-    action := request at: 'action'.
     items := page at: 'items'.
     (items isArray and: [ items size <= 64 ]) ifFalse: [ ^ false ].
     next := page at: 'next'.
@@ -2707,7 +2730,9 @@ RwRelay >> forwardProject: data producer: producer [
     wait := waits detect: [ :w | (w at: #sent) and: [ ((w at: #request) at: 'key') = key ] ]
         ifNone: [ ^ self reject: 'project-missing' ].
     data at: 'error' ifPresent: [ :error |
-        (#('project-denied' 'project-missing') includes: error)
+        ((#('project-denied' 'project-missing') includes: error) or: [
+            ((wait at: #request) at: 'action') = 'read' and: [
+                #('file-size' 'file-unsupported') includes: error ] ])
             ifFalse: [ ^ self reject: 'invalid-request' ].
         wait at: #error put: error
     ] ifAbsent: [ | page |

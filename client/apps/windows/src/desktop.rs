@@ -602,6 +602,30 @@ impl Desktop {
     }
 }
 
+// Keep the same keyboard target and hit area as the pointer enters and leaves a row.
+fn more_button(key: String, title: &str, active: bool, visible: bool) -> El {
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(format!("{title} · 更多操作"))
+        .help("更多操作")
+        .has_popup(rune::HasPopup::Menu)
+        .expanded(active)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .size(CONTROL_SMALL, CONTROL_SMALL)
+        .center()
+        .gap(2.)
+        .radius(RADIUS_ROW)
+        .hover(c(COLOR_HOVER));
+    if visible {
+        for _ in 0..3 {
+            button = button.child(el().size(3., 3.).radius(1.5).fill(c(SUB)));
+        }
+    }
+    button
+}
+
 fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
     let mut list = col().w_full().gap(CHAT_GROUP_GAP);
     for group in &s.groups {
@@ -612,8 +636,11 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
         let id = agent_id(group).to_owned();
         let section_key = format!("host:{id}");
         let folded = !s.archive.showing && s.folders.folded.contains(&section_key);
+        let current_project = s.projects.current_project(&id);
         let selected_host = s.host.as_ref().is_some_and(|p| p.id.as_ref() == id)
-            || folded && s.in_chat() && group.sessions.iter().any(|row| row.id == s.selected);
+            || folded
+                && (current_project.is_some()
+                    || s.in_chat() && group.sessions.iter().any(|row| row.id == s.selected));
         let open_id = id.clone();
         let mut host = row()
             .role("button")
@@ -667,89 +694,20 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .child(el().w(SPACE_XS))
                 .child(label("本机", TYPE_NOTE, WEIGHT_NOTE, QUIET));
         }
-        let mut header = row()
-            .key(format!("agent-{}", agent_id(group)))
-            .w_full()
-            .h(CONTROL_NORMAL)
-            .radius(RADIUS_ROW)
-            .fill(c(if selected_host {
-                CHAT_NAV_FILL
-            } else {
-                SIDEBAR
-            }))
-            .group_fill(c(if selected_host {
-                CHAT_NAV_FILL
-            } else {
-                COLOR_HOVER
-            }))
-            .pr(SPACE_XS)
-            .items_center()
-            .child(host);
-        if !s.archive.showing {
-            header = header.child(
-                row()
-                    .key(format!("host-{id}"))
-                    .role("button")
-                    .label(format!("查看主机状态 · {title}"))
-                    .help("查看主机状态")
-                    .focusable(true)
-                    .cursor(rune::Cursor::Pointer)
-                    .size(CONTROL_SMALL, CONTROL_SMALL)
-                    .center()
-                    .radius(RADIUS_ROW)
-                    .hover_brightness(0.65)
-                    .child(icon(&PULSE, CONTROL_ICON).color(c(if selected_host {
-                        INK
-                    } else {
-                        QUIET
-                    })))
-                    .on_press(move |s: &mut Desktop, tx: &mut Tx| {
-                        s.navigate(Destination::Host(id.clone()), tx)
-                    }),
-            );
-        }
         let grouped = !s.archive.showing && group.outline.is_some();
-        if grouped {
-            header = header.child(folders::add_button(s, group, &title));
-            header = folders::drop_host(s, group, header);
-        } else if !s.archive.showing
-            && let Some(target) = group.create_target()
-        {
-            let (key, hint) = if group.local {
-                ("new".to_owned(), "新建本机会话".to_owned())
-            } else {
-                (
-                    format!("new-{}", target.owner),
-                    format!("在「{title}」新建会话"),
-                )
-            };
-            header = header.child(
-                row()
-                    .key(key)
-                    .role("button")
-                    .focusable(true)
-                    .help(hint.clone())
-                    .label(hint)
-                    .has_popup(rune::HasPopup::Dialog)
-                    .cursor(rune::Cursor::Pointer)
-                    .size(CONTROL_SMALL, CONTROL_SMALL)
-                    .center()
-                    .hover_brightness(0.65)
-                    .child(icon(&ADD, CONTROL_ICON).color(c(SUB)))
-                    .on_press(move |s: &mut Desktop, tx: &mut Tx| {
-                        s.navigate(Destination::New(target.clone()), tx)
-                    }),
-            );
-        }
-        // A folded host keeps its status and creation buttons available.
-        let mut section = col()
-            .w_full()
-            .child(row().w_full().hover_group_pointer().child(header));
+        let header = folders::host_row(s, group, &title, host, selected_host);
+        let header = if grouped {
+            folders::drop_host(s, group, header)
+        } else {
+            header
+        };
+        let mut section = col().w_full().child(header);
         if folded {
             list = list.child(section);
             continue;
         }
-        for entry in folders::rows(group, s.archive.showing, &s.folders.folded) {
+        let current = current_project.or_else(|| s.in_chat().then_some(s.selected.as_str()));
+        for entry in folders::rows(group, s.archive.showing, &s.folders.folded, current) {
             let session = match entry.kind {
                 folders::Row::Folder(folder) => {
                     section = section.child(folders::folder_row(s, group, folder, &entry, width));
@@ -1434,20 +1392,23 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         let compact = main_width < 608.;
         let gutter = if compact { SPACE_MD } else { CHAT_GUTTER };
         let gap = if compact { SPACE_XS } else { SPACE_SM };
-        let agent_min = if compact { 44. } else { 72. };
-        // In addition to the two names, reserve space for the offline label,
-        // slash, session icon, edit button and gaps, even for very long models.
-        let identity_min = agent_min + SESSION_TITLE_MIN + 96.;
-        let actions_width = main_width - 2. * gutter - gap - identity_min;
-        let bar = top
-            .gap(gap)
-            .label(&s.heading)
-            .child(session_identity(s, agent_min))
-            .child(if s.archived() {
-                label("已归档", TYPE_NOTE, WEIGHT_NOTE, SUB).key("header-archive")
-            } else {
-                queue_ui::actions(s, compact, scale).max_w(actions_width)
-            });
+        let top = top.gap(gap);
+        let bar = if let Some(file) = &s.projects.file {
+            file.header(top, main_width)
+        } else {
+            let agent_min = if compact { 44. } else { 72. };
+            // In addition to the two names, reserve space for the offline label,
+            // slash, session icon, edit button and gaps, even for very long models.
+            let identity_min = agent_min + SESSION_TITLE_MIN + 96.;
+            let actions_width = main_width - 2. * gutter - gap - identity_min;
+            top.label(&s.heading)
+                .child(session_identity(s, agent_min))
+                .child(if s.archived() {
+                    label("已归档", TYPE_NOTE, WEIGHT_NOTE, SUB).key("header-archive")
+                } else {
+                    queue_ui::actions(s, compact, scale).max_w(actions_width)
+                })
+        };
         col()
             .w_full()
             .px(gutter)
@@ -1477,6 +1438,8 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
             host_ui::page(page, main_width, cx.window_size().1, scale)
         } else if s.settings {
             settings(s)
+        } else if let Some(file) = &s.projects.file {
+            file.body(cx.window_size().1)
         } else {
             chat(s, scale, cx.window_size().1)
         });
@@ -1530,8 +1493,8 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     }
     if s.direct.current().is_some() {
         root
-    } else if s.host.is_some() {
-        host_ui::escape(root)
+    } else if s.host.is_some() || s.projects.file.is_some() {
+        local_ui::escape_to_chat(root)
     } else if s.transcript.open {
         transcript_ui::escape(s, root)
     } else {
@@ -1657,6 +1620,7 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
                 page.data = None;
             }
             s.files = Default::default();
+            s.projects.close_file();
             s.logo.stop();
             s.login.close_window();
             s.media.suspend();
@@ -1845,6 +1809,7 @@ mod tests {
         let mut groups = vec![Group {
             projects: vec![],
             project_binding: None,
+            project_read: false,
             outline: None,
             agent: "本机A".into(),
             agent_version: Some(VERSION.into()),
@@ -1873,6 +1838,7 @@ mod tests {
             groups.push(Group {
                 projects: vec![],
                 project_binding: None,
+                project_read: false,
                 outline: None,
                 agent: "远端B".into(),
                 agent_version: Some("0.23.3".into()),

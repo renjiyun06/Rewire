@@ -82,17 +82,20 @@ async function run(engine,phone){
     await second.locator("#web-login").waitFor();
     await second.close();
     await login("viewer","访客登录");
-    const member=phone?"#web-empty":".dm-member";
+    const member=".dm-member";
     await page.locator(member).waitFor();
     assert.equal(await page.locator("#web-identity").textContent(),"viewer");
     assert.equal(await page.locator("#session-list").count(),0);
-    if(phone)assert.equal(await page.locator("#dm-section").count(),0);
+    if(phone){
+      await page.locator("#dm-new:enabled").waitFor();
+      assert.ok(!await page.locator("#dm-pane").isVisible());
+    }
     if(!phone){
       await page.locator(".dm-item").first().waitFor();
       assert.ok(await page.evaluate(()=>getComputedStyle(document.querySelector(".dm-member")).display==="grid"&&
         document.querySelector("#dm-pane").getBoundingClientRect().left>=168));
     }
-    await shot(phone?"empty":"member");
+    await shot("member");
     await page.locator(member+" [data-web-logout]").click();
     await page.locator("#web-login").waitFor();
     await login("demo","demo-pass");
@@ -100,10 +103,96 @@ async function run(engine,phone){
     await context.clearCookies();
     await page.evaluate(()=>window.dispatchEvent(new Event("online")));
     await page.locator("#web-login").waitFor();
-    if(!phone)await directChats(browser,page,login,errors,shot);
+    if(phone)await phoneChats(browser,page,login,errors,shot);
+    else await directChats(browser,page,login,errors,shot);
     assert.deepEqual(errors,[]);
     console.log("PASS",engine,view,"login, refresh, role, multi-tab logout, expiry");
   }finally{await browser.close()}
+}
+async function phoneChats(browser,page,login,errors,shot){
+  const viewer=await browser.newPage({...pw.devices["Pixel 7"],ignoreHTTPSErrors:true,serviceWorkers:"block"});
+  viewer.setDefaultTimeout(7000);
+  viewer.on("pageerror",e=>errors.push(e.message));
+  const row=p=>p.locator(".dm-item").filter({hasText:subject});
+  const subject="手机讨论 "+Date.now().toString().slice(-6);
+  const tap=s=>page.locator(s).tap();
+  try{
+    await login("demo","demo-pass");
+    await viewer.goto(url);
+    await viewer.locator("#web-username").fill("viewer");
+    await viewer.locator("#web-password").fill("访客登录");
+    await viewer.locator("#web-password").press("Enter");
+    await viewer.locator(".dm-member #dm-new:enabled").waitFor();
+    assert.equal(await viewer.locator("#session").count(),0);
+    await tap("#home-directory #chats-tab");
+    await tap("#dm-new:enabled");
+    await tap("#dm-peer");
+    await page.getByRole("option",{name:"viewer",exact:true}).tap();
+    await page.locator("#dm-subject").fill(subject);
+    await shot("new-chat");
+    await tap("#dm-create");
+    await page.locator("#dm-text:visible").waitFor();
+    assert.ok(!await page.locator("#phone-home").isVisible());
+    assert.ok(!await page.locator("#phone-caption h1").isVisible());
+    await page.locator("#dm-text").fill("你好");
+    await page.locator("#dm-text").press("Enter");
+    await page.locator("#dm-text").pressSequentially("hello");
+    assert.equal(await page.locator("#dm-text").inputValue(),"你好\nhello");
+    await tap("#dm-send");
+    await row(viewer).locator(".dm-count").waitFor();
+    await row(viewer).tap();
+    await viewer.locator(".dm-theirs").waitFor();
+    assert.equal(await viewer.locator(".dm-theirs p").textContent(),"你好\nhello");
+    await tap("#dm-back");
+    await page.locator("#home-directory .dm-item").first().waitFor();
+    await tap("#sessions-tab");
+    await page.locator(".session-item").first().tap();
+    await page.locator("#question:enabled").fill("会话草稿");
+    await viewer.locator("#dm-text").fill("已收到");
+    await viewer.locator("#dm-send").tap();
+    await page.locator("#phone-session.dm-unread").waitFor();
+    await tap("#phone-session");
+    await page.locator("#phone-picker #chats-unread").waitFor();
+    await tap("#chats-tab");
+    await row(page).locator(".dm-count").waitFor();
+    await shot("unread");
+    await row(page).tap();
+    await page.locator(".dm-theirs").waitFor();
+    await page.locator("#dm-text").fill("聊天草稿");
+    await shot("conversation");
+    for(const viewport of [{width:320,height:540},{width:740,height:330},{width:360,height:740}]){
+      await page.setViewportSize(viewport);
+      await page.waitForFunction(()=>{
+        const rect=id=>document.getElementById(id).getBoundingClientRect();
+        return rect("dm-send").bottom<=innerHeight&&rect("dm-back").height>=44&&
+          rect("dm-feed").height>60&&document.documentElement.scrollWidth<=innerWidth;
+      });
+    }
+    await tap("#dm-back");
+    await page.locator("#phone-picker .dm-draft").waitFor();
+    await tap("#sessions-tab");
+    await page.locator(".session-item[aria-current]").tap();
+    assert.equal(await page.locator("#question").inputValue(),"会话草稿");
+    await tap("#phone-session");await tap("#chats-tab");
+    await row(page).tap();
+    assert.equal(await page.locator("#dm-text").inputValue(),"聊天草稿");
+    await page.reload();
+    await page.locator(".dm-theirs").waitFor();
+    assert.equal(await page.locator("#dm-title").textContent(),subject);
+    await tap("#dm-back");await tap("#picker-close");
+    await page.locator("#question:enabled").waitFor();
+    await viewer.reload();
+    await viewer.locator(".dm-mine").waitFor();
+    await viewer.locator("#dm-back").tap();
+    await viewer.locator("#dm-new").tap();
+    await viewer.locator("#dm-peer").tap();
+    await viewer.getByRole("option",{name:"demo",exact:true}).tap();
+    await viewer.locator("#dm-create").tap();
+    await viewer.locator("#dm-title:text-is('demo')").waitFor();
+    assert.equal(await viewer.locator("#session-list").count(),0);
+    console.log("PASS phone owner and member chats, home, switcher, unread, drafts, multiline, rotation, reload");
+  }catch(e){await shot("chat-failure");console.error(errors);throw e}
+  finally{await viewer.close()}
 }
 async function directChats(browser,page,login,errors,shot){
   const ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:940,height:680}});
@@ -129,12 +218,13 @@ async function directChats(browser,page,login,errors,shot){
         symbol.getAttribute("viewBox"),path.getAttribute("stroke-width"),path.getAttribute("stroke-linecap"),
         path.getAttribute("stroke-linejoin")]};
     };
-    return ["#archive-open",".host-fold",".host-link",".create-session","#dm-fold","#dm-new"].map(icon);
+    return ["#archive-open",".host-fold","#dm-fold","#dm-new"].map(icon);
   });
-  for(const item of [icons[2],icons[3],icons[5]])assert.deepEqual(item.style,icons[0].style);
+  assert.deepEqual(icons[3].style,icons[0].style);
   assert.deepEqual(icons[1].style,[14,14,...icons[0].style.slice(2)]);
-  assert.deepEqual(icons[1],icons[4]);
-  assert.deepEqual(icons[3],icons[5]);
+  assert.deepEqual(icons[1],icons[2]);
+  const center=button=>button.evaluate(b=>{const r=b.getBoundingClientRect();return r.x+r.width/2});
+  assert.equal(await center(entry.locator(".host-more")),await center(page.locator("#dm-new")));
   assert.equal(icons[1].shape,await page.locator("#rw-chevron-down path").getAttribute("d"));
   const arrow=button=>button.locator("svg").first().evaluate(svg=>{
     const r=svg.getBoundingClientRect(),b=svg.parentElement.getBoundingClientRect();
@@ -154,7 +244,8 @@ async function directChats(browser,page,login,errors,shot){
   await entry.waitFor();
   assert.equal(await fold.getAttribute("aria-expanded"),"false");
   await fold.click();
-  await entry.locator(".host-status").click();
+  await fold.hover();await entry.locator(".host-more").click();
+  await page.locator('#group-menu [data-command="host-status"]').click();
   await page.locator("#host-dialog").waitFor();
   await entry.locator(".session-item").first().click();
   await page.locator("#host-dialog").waitFor({state:"hidden"});

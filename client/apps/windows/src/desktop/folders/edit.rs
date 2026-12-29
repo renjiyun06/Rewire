@@ -207,7 +207,7 @@ pub(super) fn dialog(s: &Desktop, e: &Editor) -> El {
                     .w_full()
                     .child(destination(e, "", &format!("{host} · 主机下"), 0));
             let mut count = 1;
-            for entry in rows(g, false, &HashSet::new()) {
+            for entry in rows(g, false, &HashSet::new(), None) {
                 if let Row::Folder(f) = entry.kind
                     && o.allows(id, &f.id)
                 {

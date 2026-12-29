@@ -50,11 +50,11 @@ fn host_highlight_spans_both_buttons_and_the_trailing_padding() {
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     rt.set_srgb_blend(false);
     settle(&mut rt);
-    for (row, name, add) in [("agent-a", "host-a", "new"), ("agent-b", "host-b", "new-b")] {
+    for (row, more) in [("agent-a", "host-more-a"), ("agent-b", "host-more-b")] {
         let area = rect(&rt, row).unwrap();
         let [x, y, w, h] = area;
-        let plus = rect(&rt, add).unwrap();
-        assert!(plus[0] + plus[2] < x + w);
+        let trigger = rect(&rt, more).unwrap();
+        assert!(trigger[0] + trigger[2] < x + w);
         let check = |rt: &Runtime<Desktop>, color: &str| {
             let expected = c(color).premul(1.);
             assert!(
@@ -66,7 +66,7 @@ fn host_highlight_spans_both_buttons_and_the_trailing_padding() {
                 "{row} {color}"
             );
         };
-        for px in [x + 20., plus[0] + plus[2] / 2., x + w - 1.] {
+        for px in [x + 20., trigger[0] + trigger[2] / 2., x + w - 1.] {
             rt.pointer_move(px, y + h / 2.);
             settle(&mut rt);
             check(&rt, COLOR_HOVER);
@@ -74,7 +74,11 @@ fn host_highlight_spans_both_buttons_and_the_trailing_padding() {
         rt.pointer_move(1., 1.);
         settle(&mut rt);
         check(&rt, SIDEBAR);
-        press(&mut rt, name);
+        press(&mut rt, more);
+        assert!(rect(&rt, "folder-new-session").is_some());
+        assert!(rect(&rt, "folder-new").is_none());
+        assert!(rect(&rt, "project-new").is_none());
+        press(&mut rt, "host-status");
         rt.pointer_move(1., 1.);
         settle(&mut rt);
         check(&rt, CHAT_NAV_FILL);
@@ -99,7 +103,8 @@ fn host_version_follows_the_registration_even_before_samples_arrive() {
         let title = rect(rt, "host-title").unwrap();
         assert!(title[0] + title[2] <= version.rect[0] && version.rect[0] + version.rect[2] < 740.);
     };
-    press(&mut rt, "host-b");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "host-status");
     check(&rt, "代理 v0.23.3");
     rt.update(|s, _| s.groups[1].agent_version = None);
     settle(&mut rt);
@@ -110,7 +115,8 @@ fn host_version_follows_the_registration_even_before_samples_arrive() {
     });
     settle(&mut rt);
     check(&rt, "代理 v0.24.1");
-    press(&mut rt, "host-a");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "host-status");
     check(&rt, &format!("代理 v{VERSION}"));
 }
 #[test]
@@ -129,7 +135,8 @@ fn host_details_use_the_main_page_and_preserve_the_original_chat() {
         settle(&mut rt);
         let old = rect(&rt, "editor").unwrap();
         let rail = rect(&rt, "sidebar").unwrap();
-        press(&mut rt, "host-b");
+        press(&mut rt, "host-more-b");
+        press(&mut rt, "host-status");
         let target = rt.state.host.as_ref().unwrap().id.clone();
         assert_eq!(target.as_ref(), "b");
         assert!(!rt.state.in_chat() && !rt.state.can_send());
@@ -189,9 +196,11 @@ fn host_switches_ignore_late_replies_and_session_click_opens_that_draft() {
     s.draft = TextEdit::new("原会话");
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     settle(&mut rt);
-    press(&mut rt, "host-b");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "host-status");
     let old = rt.state.host.as_ref().unwrap().id.clone();
-    press(&mut rt, "host-a");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "host-status");
     let current = rt.state.host.as_ref().unwrap().id.clone();
     assert_eq!(current.as_ref(), "a");
     rt.update(|s, _| s.receive(Event::Host(old, Ok(sample(System::Linux)))));
@@ -210,7 +219,8 @@ fn host_switches_ignore_late_replies_and_session_click_opens_that_draft() {
     assert_eq!(rt.state.drafts["a"].edit.text, "原会话");
     assert!(matches!(rx.try_recv(),Ok(Action::Open(id)) if id=="b"));
     rt.update(|s, _| s.receive(update(Some("b"), true)));
-    press(&mut rt, "host-a");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "host-status");
     rt.update(|s, _| s.receive(Event::Host(current, Ok(sample(System::Windows)))));
     assert!(rt.state.host.as_ref().unwrap().data.is_none());
     rt.key(KeyEvent {
@@ -219,7 +229,8 @@ fn host_switches_ignore_late_replies_and_session_click_opens_that_draft() {
     });
     settle(&mut rt);
     assert!(rt.state.in_chat() && rt.state.selected == "b");
-    press(&mut rt, "host-b");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "host-status");
     press(&mut rt, "item-a");
     assert!(rt.state.in_chat() && rt.state.selected == "a");
     assert_eq!(rt.state.draft.text, "原会话");
@@ -232,18 +243,22 @@ fn host_navigation_respects_unsaved_settings_and_new_session() {
     s.name = TextEdit::new("未保存");
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     settle(&mut rt);
-    press(&mut rt, "host-b");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "host-status");
     assert!(rt.state.dirty() && rt.state.host.is_none());
     press(&mut rt, "stay");
     assert!(rt.state.settings && rt.state.dirty());
-    press(&mut rt, "host-b");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "host-status");
     press(&mut rt, "discard");
     assert!(rt.state.host.is_some() && !rt.state.settings);
     let back = rect(&rt, "host-back").unwrap();
     press(&mut rt, "settings");
     assert!(rt.state.host.is_none() && rt.state.settings);
     assert_eq!(back[1], rect(&rt, "back").unwrap()[1]);
-    press(&mut rt, "host-b");
-    press(&mut rt, "new");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "host-status");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "folder-new-session");
     assert!(rt.state.host.is_none() && rt.state.appearance.is_some());
 }

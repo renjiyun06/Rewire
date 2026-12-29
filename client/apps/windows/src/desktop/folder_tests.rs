@@ -39,6 +39,83 @@ fn start(width: f32, scale: f32) -> (Runtime<Desktop>, Receiver<Action>) {
     (rt, rx)
 }
 
+fn dots(rt: &Runtime<Desktop>, key: &str) -> usize {
+    let [x, y, w, h] = rect(rt, key).unwrap();
+    rt.elements()
+        .iter()
+        .filter(|i| {
+            let [left, top, width, height] = i.rect;
+            width == 3. && height == 3. && (x..x + w).contains(&left) && (y..y + h).contains(&top)
+        })
+        .count()
+}
+
+#[test]
+fn only_the_active_row_shows_more_and_only_the_host_offers_status() {
+    let (mut rt, _rx) = start(740., 1.);
+    assert!(rect(&rt, "host-status").is_none());
+    assert_eq!(dots(&rt, "host-more-b"), 0);
+    assert_eq!(dots(&rt, "folder-more-p"), 0);
+    let [x, y, _, h] = rect(&rt, "host-fold-b").unwrap();
+    rt.pointer_move(x + 20., y + h / 2.);
+    settle(&mut rt);
+    assert_eq!(dots(&rt, "host-more-b"), 3);
+    press(&mut rt, "host-more-b");
+    rt.pointer_move(1., 1.);
+    settle(&mut rt);
+    assert_eq!(dots(&rt, "host-more-b"), 3);
+    let status = rect(&rt, "host-status").unwrap();
+    for key in ["folder-new-session", "folder-new", "project-new"] {
+        assert!(rect(&rt, key).unwrap()[1] < status[1]);
+    }
+    press(&mut rt, "host-status");
+    rt.pointer_move(1., 1.);
+    settle(&mut rt);
+    assert_eq!(dots(&rt, "host-more-b"), 3);
+    rt.update(|_, tx| tx.focus("folder-p", true));
+    settle(&mut rt);
+    assert_eq!(dots(&rt, "folder-more-p"), 3);
+    rt.update(|_, tx| tx.focus("folder-q", true));
+    settle(&mut rt);
+    assert_eq!(dots(&rt, "folder-more-p"), 0);
+    assert_eq!(dots(&rt, "folder-more-q"), 3);
+    press(&mut rt, "folder-more-q");
+    assert!(rect(&rt, "host-status").is_none());
+    assert!(rect(&rt, "folder-new").is_some());
+}
+
+#[test]
+fn folded_groups_show_nested_activity_and_selection_without_totals() {
+    let (mut rt, _rx) = start(740., 1.);
+    rt.update(|s, _| {
+        s.select("c");
+        s.groups[1].sessions[1].busy = true;
+    });
+    settle(&mut rt);
+    assert!(rect(&rt, "folder-spinner-p").is_none());
+    for key in ["folder-p", "folder-q", "folder-r"] {
+        let [x, y, w, h] = rect(&rt, key).unwrap();
+        assert!(!rt.elements().iter().any(|e| {
+            (x..x + w).contains(&e.rect[0])
+                && (y..y + h).contains(&e.rect[1])
+                && e.text
+                    .as_deref()
+                    .is_some_and(|t| t.parse::<usize>().is_ok())
+        }));
+    }
+    press(&mut rt, "folder-p");
+    rt.pointer_move(1., 1.);
+    settle(&mut rt);
+    let spinner = rect(&rt, "folder-spinner-p").unwrap();
+    assert!(spinner[0] + spinner[2] < rect(&rt, "folder-more-p").unwrap()[0]);
+    assert_eq!(dots(&rt, "folder-more-p"), 3);
+    press(&mut rt, "host-fold-b");
+    rt.pointer_move(1., 1.);
+    settle(&mut rt);
+    assert_eq!(dots(&rt, "host-more-b"), 3);
+    assert_eq!(rt.state.selected, "c");
+}
+
 #[test]
 fn nested_order_collapse_and_menu_keep_current_draft() {
     for (w, scale) in [(664., 1.), (740., 1.25), (940., 2.)] {
@@ -78,7 +155,7 @@ fn nested_order_collapse_and_menu_keep_current_draft() {
 #[test]
 fn menu_new_group_and_nested_session_use_the_clicked_computer() {
     let (mut rt, rx) = start(740., 1.25);
-    press(&mut rt, "new-b");
+    press(&mut rt, "host-more-b");
     press(&mut rt, "folder-new");
     press(&mut rt, "folder-name");
     rt.paste(" 项目资料 ");
@@ -307,7 +384,7 @@ fn saved_folds_are_local_and_reply_clicks_respect_the_group_dialog() {
     assert!(restored.folded.contains("p"));
     assert!(rx.try_recv().is_err());
     rt.update(|s, _| s.folders = restored);
-    press(&mut rt, "new-b");
+    press(&mut rt, "host-more-b");
     press(&mut rt, "folder-new");
     rt.update(|s, tx| s.open_reply("c", tx));
     settle(&mut rt);

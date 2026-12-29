@@ -15,8 +15,8 @@ function createHostPage(){
   }
   function selectHost(){
     if(handset)return;
-    for(const link of picker.querySelectorAll("[data-host]")){
-      if(link.dataset.host===page?.id)link.setAttribute("aria-current","page");
+    for(const link of picker.querySelectorAll("[data-owner],[data-host]")){
+      if((link.dataset.owner||link.dataset.host)===page?.id)link.setAttribute("aria-current","page");
       else link.removeAttribute("aria-current");
     }
   }
@@ -191,6 +191,7 @@ function createHostPage(){
   }
   function show(id){
     if(!id||page?.id===id||!groups.some(g=>hostId(g)===id))return;
+    projects.preview.close();direct?.leave();
     stop();
     page={id};
     if(handset)sheet.showModal();

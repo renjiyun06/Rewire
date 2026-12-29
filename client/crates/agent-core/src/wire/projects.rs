@@ -115,3 +115,47 @@ impl Wire {
         Ok(Reply::Page(page))
     }
 }
+
+#[cfg(feature = "desktop")]
+pub enum Preview {
+    Text(String),
+    Png(Vec<u8>),
+}
+
+#[cfg(feature = "desktop")]
+impl Wire {
+    pub fn read_project_file(
+        &self,
+        owner: &str,
+        binding: &str,
+        project: &str,
+        parts: &[String],
+    ) -> Result<Preview> {
+        use crate::projects::preview::{PNG_LIMIT, TEXT_LIMIT};
+        let reply = self.op(
+            "project-read",
+            json!({
+                "owner":owner, "binding":binding, "project":project, "parts":parts
+            }),
+        )?;
+        ensure!(
+            reply["owner"] == owner && reply["binding"] == binding,
+            "主机连接已变化"
+        );
+        let page = &reply["page"];
+        let encoded = page["data"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("文件回执无效"))?;
+        ensure!(encoded.len() <= PNG_LIMIT / 3 * 4, "预览超过大小限制");
+        let bytes = rune_base64::STANDARD
+            .decode(encoded)
+            .map_err(|_| anyhow::anyhow!("文件回执无效"))?;
+        match page["kind"].as_str() {
+            Some("text") if bytes.len() <= TEXT_LIMIT => Ok(Preview::Text(
+                String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("文件不是 UTF-8 文本"))?,
+            )),
+            Some("png") if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok(Preview::Png(bytes)),
+            _ => anyhow::bail!("文件回执无效"),
+        }
+    }
+}

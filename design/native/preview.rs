@@ -482,20 +482,28 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
     }
     if name.starts_with("host-project") {
         projects::preview(&mut s, name);
+        let id = match name {
+            "host-project-host-menu" => Some(""),
+            "host-project-actions" => Some("sample"),
+            _ => None,
+        };
+        if let Some(id) = id {
+            s.folders.popup = Some(folders::Target::new(&s.groups[1], id));
+        }
     }
     let spec = AppSpec::<Desktop> {
         scenes: &[
             ("archive-hover", |_| rune::scene_hover("item-a")),
             ("header-hover", |_| rune::scene_hover("session-toggle")),
-            ("host-hover-name", |_| rune::scene_hover("host-m0")),
-            ("host-hover-add", |_| rune::scene_hover("new-m1")),
+            ("host-hover-name", |_| rune::scene_hover("host-fold-m0")),
+            ("host-hover-add", |_| rune::scene_hover("host-more-m1")),
             ("tip-attach", |_| rune::scene_hover("attach")),
             ("tip-context", |_| rune::scene_hover("composer-context")),
             ("tip-voice", |_| rune::scene_hover("voice")),
             ("tip-caption", |_| rune::scene_hover("toggle-sidebar")),
             ("tip-model", |_| rune::scene_hover("session-options")),
             ("tip-send", |_| rune::scene_hover("send")),
-            ("tip-new", |_| rune::scene_hover("new")),
+            ("tip-new", |_| rune::scene_hover("host-more-m0")),
             ("tip-settings", |_| rune::scene_hover("settings")),
             ("tip-menu-session", |_| rune::scene_hover("menu-session")),
             ("options-hover-fast", |_| rune::scene_hover("fast")),
@@ -557,8 +565,18 @@ fn groups_reference() {
 fn projects_reference() {
     std::fs::create_dir_all("../../out/design-proof").unwrap();
     render_reference("host-projects", (940., 680.), "1", false, false);
+    render_reference("host-project-host-menu", (940., 680.), "1.25", false, false);
+    render_reference("host-project-actions", (940., 680.), "1.25", false, false);
     render_reference("host-project-picker", (740., 535.), "1.25", false, false);
     render_reference("host-project-icons", (740., 535.), "1.25", false, false);
+}
+
+#[test]
+#[ignore = "render project files in the main pane without starting an agent"]
+fn project_file_reference() {
+    std::fs::create_dir_all("../../out/design-proof").unwrap();
+    render_reference("host-project-code", (1080., 680.), "1.25", false, false);
+    render_reference("host-project-markdown", (740., 535.), "1.5", false, false);
 }
 
 #[test]

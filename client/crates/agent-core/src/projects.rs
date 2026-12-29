@@ -1,6 +1,9 @@
-//! Directory metadata only. Both the picker and every expansion go through
-//! this node's policy. Nothing is executed by the chat worker or a shell.
+//! The picker and directory listings only return metadata. A separate request
+//! can preview one regular file under the same roots, without starting a turn.
+pub(crate) mod preview;
+mod regular;
 use crate::wire::Wire;
+pub(crate) use regular::read_regular;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -234,9 +237,11 @@ fn kind(e: &fs::DirEntry) -> io::Result<u8> {
 fn browse(req: &Request, allowed: &[PathBuf]) -> Result<Value> {
     let picker = req.action == "pick";
     let check = req.action == "check";
+    let reading = req.action == "read";
     if req.offset > 1_000_000
         || req.parts.len() > 128
-        || (!picker && !check && req.action != "list")
+        || (!picker && !check && !reading && req.action != "list")
+        || (reading && (req.parts.is_empty() || req.offset != 0))
         || ((picker || check) && !req.parts.is_empty())
     {
         return Err(DENIED);
@@ -274,6 +279,11 @@ fn browse(req: &Request, allowed: &[PathBuf]) -> Result<Value> {
     }
     if path.as_os_str().len() > 4096 {
         return Err(DENIED);
+    }
+    if reading {
+        let parent = path.parent().ok_or(DENIED)?;
+        let directory = Directory::open(parent)?;
+        return preview::render(&directory, req.parts.last().ok_or(DENIED)?);
     }
     let dir = Directory::open(&path)?;
     let entries = fs::read_dir(dir.path()).map_err(io_reason)?;

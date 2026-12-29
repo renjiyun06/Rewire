@@ -501,19 +501,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   </div>
   <div id="archive-menu" role="menu" aria-label="会话操作" hidden>
     <button type="button" id="pin-action" role="menuitem" hidden></button>
-    <button type="button" id="group-session" role="menuitem" hidden><svg aria-hidden="true"><use href="#session-icon-folder"/></svg>移动到分组</button>
+    <button type="button" id="group-session" role="menuitem" hidden><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>移动到分组</span></button>
+    <button type="button" id="sort-session" role="menuitem" hidden><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg>调整顺序</button>
     <button type="button" id="archive-action" role="menuitem"></button>
     <p id="archive-hint" hidden>请等任务结束后再归档</p>
   </div>
-  <div id="group-menu" role="menu" aria-label="分组操作" hidden>
+  <div id="group-menu" role="menu" aria-label="更多操作" hidden>
     <button type="button" role="menuitem" data-command="session"><svg aria-hidden="true"><use href="#rw-chat"/></svg>新建会话</button>
     <button type="button" role="menuitem" data-command="create-group"><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>新建分组</span></button>
     <button type="button" role="menuitem" data-command="project"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>新建项目</button>
     <button type="button" role="menuitem" data-command="project-icon" hidden><svg aria-hidden="true"><use href="#rw-edit"/></svg>更换项目图标</button>
     <button type="button" role="menuitem" data-command="rename-group"><svg aria-hidden="true"><use href="#rw-edit"/></svg>重命名</button>
     <button type="button" role="menuitem" data-command="move-group"><svg aria-hidden="true"><use href="#session-icon-branch"/></svg>移动分组</button>
+    <button type="button" role="menuitem" data-command="order-row" hidden><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg>调整顺序</button>
     <button type="button" role="menuitem" data-command="dissolve-group"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>解散分组</button>
+    <button type="button" role="menuitem" data-command="host-status" aria-controls="host-dialog" hidden><svg aria-hidden="true"><use href="#rw-pulse"/></svg>查看主机状态</button>
   </div>
+  <dialog id="file-viewer" aria-labelledby="file-name" aria-describedby="file-location">
+    <div class="file-head">
+      <button id="file-back" type="button" aria-label="返回文件列表" title="返回文件列表"><svg aria-hidden="true"><use href="#rw-arrow-left"/></svg></button>
+      <div class="file-label">
+        <span id="file-location"></span>
+        <span id="file-icon" aria-hidden="true"></span>
+        <h2 id="file-name" tabindex="-1"></h2>
+      </div>
+      <div class="file-modes" hidden>
+        <button id="file-rendered" type="button" aria-pressed="true">预览</button>
+        <button id="file-raw" type="button" aria-pressed="false">原文</button>
+      </div>
+      <button id="file-refresh" type="button" aria-label="重新读取文件" title="重新读取文件"><svg aria-hidden="true"><use href="#rw-reset"/></svg></button>
+      <button id="file-close" type="button" aria-label="关闭文件预览" title="关闭文件预览 (Esc)"><svg aria-hidden="true"><use href="#rw-close"/></svg></button>
+    </div>
+    <div id="file-body" tabindex="0" role="region" aria-label="文件内容"></div>
+  </dialog>
   <dialog id="project-dialog" aria-labelledby="project-title" aria-describedby="project-host">
     <form id="project-form" autocomplete="off">
       <header><h2 id="project-title" tabindex="-1">新建项目</h2><p id="project-host"></p></header>
@@ -563,6 +583,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       <div><button type="button" id="group-cancel">取消</button><button type="submit" id="group-save">保存</button></div>
     </form>
   </dialog>
+  <div id="directory-tabs" role="group" aria-label="切换列表" hidden>
+    <button type="button" id="sessions-tab" aria-pressed="true" aria-controls="session-list">会话</button>
+    <button type="button" id="chats-tab" aria-pressed="false" aria-controls="dm-section">聊天<span id="chats-unread" class="dm-count" hidden></span></button>
+  </div>
   <dialog id="phone-picker" aria-labelledby="picker-title">
     <div class="sheet-head">
       <h2 id="picker-title" tabindex="-1" autofocus>切换会话</h2>
@@ -730,23 +754,23 @@ const storageKey="rewire.tab.session.v1";
 // Remember only the selected id across a refresh. Text lives in this page, per session.
 const drafts=new Map(),unconfirmed=new Map(),labels=new Map();
 let id="",view=null,groups=[],target=null,posting=false,issue="",cycle=0,poll;
-let autoChoose=true,signature="",focusPicker=false;
-let direct=null;
+let autoChoose=true,signature="",pickerAction=null;
+let direct=null,showChats=false;
 const archiveOpen=el("archive-open"),archiveBack=el("archive-back"),restore=el("archive-restore");
 const archiveMenu=el("archive-menu"),archiveAction=el("archive-action"),archiveNotice=el("archive-notice");
 const pinAction=el("pin-action"),actionSheet=el("session-actions");
 const appMore=el("app-more"),appMenu=el("app-menu");
-let inArchive=false,menuEntry=null,undoEntry=null,noticeTimer;
+let inArchive=false,menuEntry=null,menuOutline=null,undoEntry=null,noticeTimer;
 function isArchived(entry=target?.entry){return entry?.archivedAt!=null}
 function directory(group){return group.sessions.concat(group.archivedSessions||[])}
 function movable(entry){return canWrite&&entry&&!entry.main&&!!entry.archiveBinding}
 function pinnable(entry){return phone&&canWrite&&entry&&!isArchived(entry)&&!!entry.pinBinding}
-function hasActions(entry,group){return movable(entry)||pinnable(entry)||grouping?.canMove(entry,group)}
+function hasActions(entry,group){return movable(entry)||pinnable(entry)||grouping.canMove(entry,group)||grouping.canSort(entry,group)}
 function working(entry){return entry.busy||entry.waiting||entry.pending}
 function showArchive(open){
-  hideActions();
+  projects.preview.close();hideActions();
   if(open)direct?.leave();
-  if(direct)direct.section.hidden=open;
+  if(direct&&!handset)direct.section.hidden=open;
   inArchive=open;
   picker.scrollTop=0;
   drawPicker();
@@ -789,7 +813,7 @@ appMenu.addEventListener("click",e=>{
 function hideActions(refocus=false){
   if(!menuEntry)return;
   const button=picker.querySelector(''.session-more[aria-expanded="true"]'');
-  menuEntry=null;archiveMenu.hidden=true;
+  menuEntry=menuOutline=null;archiveMenu.hidden=true;
   button?.setAttribute("aria-expanded","false");
   button?.parentNode.classList.remove("menu-open");
   if(actionSheet.open)actionSheet.close();
@@ -800,15 +824,17 @@ function updateArchiveAction(entry){
   el("archive-hint").hidden=archiveAction.hidden||!archiveAction.disabled;
 }
 function openActions(button,last=false){
-  const entry=find(button.dataset.actions)?.entry;
+  const {entry,group}=find(button.dataset.actions)||{};
   const same=menuEntry?.id===entry?.id;
   hideActions();
   if(same||!hasActions(entry)||posting)return;
   menuEntry=entry;
+  menuOutline=group.outline?.binding;
   button.setAttribute("aria-expanded","true");
   button.parentNode.classList.add("menu-open");
   const archived=isArchived(entry);
-  el("group-session").hidden=!grouping?.canMove(entry);
+  el("group-session").hidden=!grouping.canMove(entry,group);
+  el("sort-session").hidden=!grouping.canSort(entry,group);
   pinAction.hidden=!pinnable(entry);
   if(!pinAction.hidden)pinAction.replaceChildren(svgIcon("session-icon-pin"),entry.pinOrder>0?"取消置顶":"置顶会话");
   archiveAction.hidden=!movable(entry);
@@ -1543,7 +1569,7 @@ function updateControls(){
   editSession.disabled=menuAppearance.disabled=!editable();
   editSession.hidden=!handset&&(!view||!canWrite||archived);
   if(appearance.open)checkAppearance();
-  grouping?.validate();
+  grouping.validate();
   const active=canWrite&&!archived&&view?.id===id&&target?.group.ready;
   const enabled=available();
   start.disabled=!enabled;
@@ -1727,7 +1753,12 @@ function appendMarkdown(parent,tokens,files){
         break;
       case "escape":parent.append(t.text);break;
       case "codespan":add(parent,"code").textContent=t.text;break;
-      case "code":add(add(parent,"pre"),"code").textContent=t.text;break;
+      case "code":{
+        const code=add(add(parent,"pre"),"code");
+        code.textContent=t.text;
+        if(t.lang)code.dataset.language=t.lang.split(/\s+/)[0];
+        break;
+      }
       case "link":
       case "image":{
         const file=files?.find(f=>t.href==="rewire://asset/"+f.id&&/^[a-f0-9-]{36}$/.test(f.id));
@@ -1921,14 +1952,15 @@ function headerAgent(group){
   const unique=!groups.some(g=>g!==group&&g.agent===group.agent);
   return !handset&&unique?group.agent:agentTitle(group);
 }
-// Desktop Web only. Session IDs still select the same flat directory entries.
+// Shared desktop and touch directory. Session IDs select the same entries.
 // Only the disclosure state belongs to the browser, never names or membership.
 function createSessionGroups(){
   const menu=el("group-menu"),sheet=el("group-dialog"),form=el("group-form");
   const field=el("group-name"),destinations=el("group-destinations"),save=el("group-save");
   const cancel=el("group-cancel"),message=el("group-message");
   const titles={"create-group":"新建分组","rename-group":"重命名分组","move-group":"移动分组",
-    "dissolve-group":"解散分组","group-session":"移动到分组"};
+    "dissolve-group":"解散分组","group-session":phone?"移动到分组或项目":"移动到分组","order-row":"调整顺序"};
+  if(phone)el("group-session").querySelector("span").textContent=titles["group-session"];
   const folded=new Set(),storage="rewire.collapsedGroups.v1";
   try{
     const saved=JSON.parse(localStorage.getItem(storage));
@@ -1971,28 +2003,54 @@ function createSessionGroups(){
   function canMove(entry,group=find(entry?.id)?.group){
     return canDrag(entry,group)&&group.outline.folders.length>0;
   }
+  function canSort(entry,group=find(entry?.id)?.group){
+    return phone&&canDrag(entry,group)&&hasSibling(group,entry.id,group.outline.members[entry.id]||"");
+  }
+  function hasSibling(group,key,parent){
+    const {members,folders}=group.outline;
+    return group.sessions.some(s=>s.id!==key&&(members[s.id]||"")===parent)||
+      folders.some(f=>!f.project&&f.id!==key&&f.parent===parent);
+  }
   function draggable(button){
+    if(phone)return; // Touch scrolling should never start a drag.
     button.draggable=true;
     button.setAttribute("aria-keyshortcuts","Alt+ArrowUp Alt+ArrowDown");
     button.setAttribute("aria-description","拖动排序，或按住 Alt 用上下方向键移动");
   }
 
-  function draw(group,entries,block,sessionRow){
-    const {root,nodes}=hierarchy(group),owner=hostId(group);
-    for(const entry of entries)(nodes.get(group.outline.members[entry.id])||root).entries.push(entry);
-    // Existing hosts without a stored order keep the original directory layout.
+  function directoryTree(group){
+    const tree=hierarchy(group);
+    for(const entry of group.sessions)(tree.nodes.get(group.outline.members[entry.id])||tree.root).entries.push(entry);
+    return tree;
+  }
+  function childrenOf(group,node){
+    const rows=!node.id&&node.entries[0]?.main?
+      [node.entries[0],...node.children,...node.entries.slice(1)]:[...node.children,...node.entries];
+    const children=ordered(group,node.id,rows);
+    if(!node.id)children.sort((a,b)=>Number(!!a.project)-Number(!!b.project));
+    return children;
+  }
+  function moreButton(group,folder){
+    const button=label("button","",folder?"group-more":"host-more");
+    button.type="button";
+    if(folder)button.dataset.manage=folder.id;
+    else button.dataset.owner=hostId(group);
+    button.dataset.tip="更多操作";
+    button.setAttribute("aria-label",(folder?.name||agentTitle(group))+" 的更多操作");
+    button.setAttribute("aria-controls","group-menu");
+    button.setAttribute("aria-haspopup",handset?"dialog":"menu");
+    button.setAttribute("aria-expanded","false");
+    return button;
+  }
+  function draw(group,block,sessionRow){
+    const {root}=directoryTree(group),owner=hostId(group);
     function contents(node,container,depth){
-      let count=node.entries.length;
-      const rows=!depth&&node.entries[0]?.main?
-        [node.entries[0],...node.children,...node.entries.slice(1)]:[...node.children,...node.entries];
-      const children=ordered(group,node.id,rows);
-      if(!depth)children.sort((a,b)=>Number(!!a.project)-Number(!!b.project));
-      for(const child of children){
+      for(const child of childrenOf(group,node)){
         if(!child.children){sessionRow(child,container,depth);continue}
         const project=child.project&&group.projects?.find(p=>p.id===child.id);
         const branch=label("div","","session-group"),head=label("div","","group-head");
         const expanded=!folded.has(child.id),toggle=label("button","","group-toggle");
-        const body=label("div","","group-children"),total=label("small","","group-total");
+        const body=label("div","","group-children");
         head.style.setProperty("--level",depth);
         head.dataset.machine=owner;
         toggle.type="button";toggle.dataset.folder=child.id;
@@ -2003,35 +2061,25 @@ function createSessionGroups(){
           toggle.dataset.project=project.id;
         }
         toggle.setAttribute("aria-controls","branch-"+child.id);
-        toggle.append(total);
         head.append(toggle);
         if(canWrite&&group.outline.binding){
           if(!child.project)draggable(toggle);
-          const more=label("button","","group-more");
-          more.type="button";more.dataset.manage=child.id;
-          if(child.project){more.classList.add("project-add");more.append(actionIcon("add"))}
-          more.dataset.tip=child.project?"在「"+child.name+"」新建会话、分组或更换项目图标":"分组操作";
-          more.setAttribute("aria-label",child.project?more.dataset.tip:child.name+" 的分组操作");
-          more.setAttribute("aria-controls","group-menu");
-          more.setAttribute("aria-haspopup","menu");more.setAttribute("aria-expanded","false");
-          head.append(more);
+          head.append(moreButton(group,child));
         }
         branch.append(head,body);container.append(branch);
         body.id="branch-"+child.id;body.hidden=!expanded;
         body.setAttribute("role","group");body.setAttribute("aria-label",child.name);
-        const size=contents(child,body,depth+1);
-        count+=size;total.textContent=String(size);
-        toggle.dataset.tip=child.name+" · "+size+" 个会话"+(project?" · "+project.path:"");
+        contents(child,body,depth+1);
+        toggle.dataset.tip=child.name+(project?" · "+project.path:"");
         toggle.setAttribute("aria-label",toggle.dataset.tip);
         if(!expanded&&body.querySelector("[aria-current]"))head.classList.add("has-current");
-        if(!expanded&&body.querySelector(".spinner"))total.replaceChildren(actionIcon("spinner","spinner"));
+        if(!expanded&&body.querySelector(".spinner"))toggle.append(actionIcon("spinner","spinner"));
         if(project)projects.files(group,project,body);
         else if(!body.childElementCount){
-          const empty=label("p",canWrite?"拖入会话或点 ⋯":"暂无会话","group-empty");
+          const empty=label("p",canWrite&&!phone?"拖入会话或点 ⋯":"暂无会话","group-empty");
           empty.style.setProperty("--level",depth+1);body.append(empty);
         }
       }
-      return count;
     }
     contents(root,block,0);
   }
@@ -2046,41 +2094,59 @@ function createSessionGroups(){
     if(!popup)return;
     const {button}=popup;
     popup=null;menu.hidden=true;
+    if(handset&&actionSheet.open)actionSheet.close();
     button.setAttribute("aria-expanded","false");
     if(restore)button.focus({preventScroll:true});
   }
   function showMenu(button,last=false){
     const again=popup?.button===button;
     hideMenu();hideActions();hideAppMenu();
-    if(again||posting||!canWrite)return;
+    if(again||posting)return;
     const owner=button.dataset.owner||button.parentElement.dataset.machine;
     const group=find(owner)?.group,folder=button.dataset.manage||"";
-    if(!group?.outline?.binding)return;
-    const nested=!!folder&&!group.outline.folders.find(f=>f.id===folder)?.project;
-    popup={button,owner,folder,binding:group.outline.binding};
+    if(!group)return;
+    // A host can still show status without a writable outline, including legacy directories.
+    const binding=group.outline?.binding,manage=canWrite&&!!binding;
+    const row=folder&&group.outline?.folders.find(f=>f.id===folder);
+    if(folder&&(!manage||!row))return;
+    const nested=!!row&&!row.project;
+    popup={button,owner,folder,binding,writable:canWrite};
     button.setAttribute("aria-expanded","true");
+    menu.setAttribute("aria-label",button.getAttribute("aria-label"));
     for(const item of menu.querySelectorAll("[data-command]")){
       const op=item.dataset.command;
-      if(op==="session")item.disabled=!group.ready||!group.createBinding;
-      else if(op==="project")item.hidden=!!folder;
+      if(op==="host-status")item.hidden=!!folder;
+      else if(op==="session"){
+        item.hidden=!canWrite;
+        item.disabled=!group.ready||!group.createBinding;
+      }
+      else if(op==="project")item.hidden=!manage||!!folder;
       else if(op==="project-icon")item.hidden=!folder||nested;
-      else if(op==="create-group")item.querySelector("span").textContent=nested?"新建子分组":"新建分组";
+      else if(op==="order-row")item.hidden=!phone||!nested||!hasSibling(group,folder,row.parent);
+      else if(op==="create-group"){
+        item.hidden=!manage;
+        item.querySelector("span").textContent=nested?"新建子分组":"新建分组";
+      }
       else item.hidden=!nested;
     }
-    menu.hidden=false;placeMenu(menu,button,last);
+    menu.hidden=false;
+    if(handset){
+      el("session-actions-title").textContent=row?.name||agentTitle(group);
+      actionSheet.showModal();
+    }else placeMenu(menu,button,last);
   }
   // Polling can replace the row while the pointer is moving into its menu.
   function restoreMenu(){
     if(!popup)return;
     const {owner,folder,binding}=popup,group=find(owner)?.group;
-    if(!canWrite||group?.outline?.binding!==binding)return hideMenu();
+    if(!group||canWrite!==popup.writable||group.outline?.binding!==binding)return hideMenu();
     const button=[...picker.querySelectorAll(''[aria-controls="group-menu"]'')].find(b=>
       folder?b.dataset.manage===folder&&b.parentElement.dataset.machine===owner:b.dataset.owner===owner);
     if(!button?.offsetWidth)return hideMenu();
     popup.button=button;
     button.setAttribute("aria-expanded","true");
     menu.querySelector(''[data-command="session"]'').disabled=!group.ready||!group.createBinding;
-    placeMenu(menu,button,false,false);
+    if(!handset)placeMenu(menu,button,false,false);
   }
   menu.addEventListener("keydown",e=>menuKeys(e,hideMenu));
   menu.addEventListener("click",e=>{
@@ -2088,13 +2154,16 @@ function createSessionGroups(){
     if(!op||!popup||posting)return;
     const {owner,folder}=popup;
     hideMenu(true);
-    if(op==="session"){hostPage.close();openCreate(owner,folder)}
+    if(op==="host-status")hostPage.show(owner);
+    else if(op==="session"){hostPage.close();openCreate(owner,folder)}
     else if(op==="project")projects.open(owner);
     else if(op==="project-icon")projects.open(owner,folder);
     else open(op,owner,folder);
   });
-  window.addEventListener("resize",()=>hideMenu());
-  picker.addEventListener("scroll",()=>hideMenu(),{passive:true});
+  if(!handset){
+    window.addEventListener("resize",()=>hideMenu());
+    picker.addEventListener("scroll",()=>hideMenu(),{passive:true});
+  }
   picker.addEventListener("click",e=>{
     const button=e.target.closest(''[aria-controls="group-menu"]''),toggle=e.target.closest("[data-folder]");
     if(button)showMenu(button);
@@ -2114,6 +2183,30 @@ function createSessionGroups(){
     const entry=menuEntry;hideActions(true);
     if(canMove(entry))open("group-session",hostId(find(entry.id).group),"",entry);
   });
+  el("sort-session").addEventListener("click",()=>{
+    const entry=menuEntry;hideActions(true);
+    if(canSort(entry))open("order-row",hostId(find(entry.id).group),"",entry);
+  });
+
+  // Use the same named anchors as a desktop drop, even for pinned sessions.
+  // The first position means "before the first sibling", all others "after".
+  function positions(group,parent,key){
+    const rows=childrenOf(group,directoryTree(group).nodes.get(parent)).filter(r=>!r.project);
+    const index=rows.findIndex(r=>r.id===key);
+    edit.previous=index>0?rows[index-1].id:"";
+    const others=rows.filter(r=>r.id!==key);
+    edit.first=others[0]?.id;
+    destinations.querySelectorAll("label").forEach(node=>node.remove());
+    for(const sibling of [null,...others]){
+      const row=label("label","","destination"),radio=document.createElement("input");
+      radio.type="radio";radio.name="destination";radio.value=sibling?.id||"";
+      radio.checked=radio.value===edit.previous;
+      row.style.setProperty("--level",0);
+      row.append(radio,sibling?sessionIcon(sibling.children?"folder":sibling.icon):actionIcon("chevron-up"),
+        label("span",sibling?"排在「"+sibling.name+"」后":"排在最前"),actionIcon("check"));
+      destinations.append(row);
+    }
+  }
 
   function choices(group,current,exclude){
     const {root}=hierarchy(group);
@@ -2145,7 +2238,8 @@ function createSessionGroups(){
     el("group-field").hidden=!naming;
     field.value=op==="rename-group"?row.name:"";
     destinations.hidden=naming||dissolving;
-    if(!destinations.hidden)choices(group,current,folder);
+    if(op==="order-row")positions(group,current,session?.id||folder);
+    else if(!destinations.hidden)choices(group,current,folder);
     validate();sheet.showModal();
     if(naming){field.focus();field.select()}
     else if(dissolving)cancel.focus();
@@ -2171,7 +2265,8 @@ function createSessionGroups(){
     const busy=!!posting;
     message.textContent=busy?"正在保存…":problem||(dissolving?"其中的会话和子分组将移到上一级，聊天记录会保留。":"");
     message.hidden=!message.textContent;
-    save.disabled=busy||!!problem||(naming?!name||op==="rename-group"&&name===edit.original:!dissolving&&selected===current);
+    save.disabled=busy||!!problem||(naming?!name||op==="rename-group"&&name===edit.original:
+      op==="order-row"?!edit.first||selected===edit.previous:!dissolving&&selected===current);
     field.disabled=destinations.disabled=cancel.disabled=busy;
     return !save.disabled;
   }
@@ -2186,6 +2281,10 @@ function createSessionGroups(){
     if(!sheet.open||!validate())return;
     const {op,folder,owner,binding,session}=edit,name=field.value.trim();
     const destination=destinations.querySelector(":checked")?.value;
+    if(op==="order-row"){
+      move({owner,binding,item:session?.id||folder},edit.current,destination||edit.first,destination?"after":"before");
+      return;
+    }
     const detail=op==="create-group"?{parent:folder,name}:op==="rename-group"?{folder,name}:
       op==="group-session"?{session:session.id,folder:destination}:
       op==="move-group"?{folder,parent:destination}:{folder};
@@ -2211,6 +2310,7 @@ function createSessionGroups(){
       if(data.item!==packet.item||!Number.isInteger(at)||at<0||
           (packet.edge==="inside"?at!==keys.length-1:keys[at+(packet.edge==="before"?1:-1)]!==packet.anchor))throw Error();
       group.outline=outline;
+      if(sheet.open){sheet.close();edit=null}
       unfold(group,packet.parent);
       drawPicker();
       const moved=picker.querySelector(''[data-session="''+packet.item+''"],[data-folder="''+packet.item+''"]'');
@@ -2223,6 +2323,7 @@ function createSessionGroups(){
     const removed=packet.op==="dissolve-group";
     if(removed){folded.delete(folder);storeFolds()}
     group.outline=outline;
+    if(foldedHosts.has(owner)){setHostFold(owner,false);signature=""}
     if(!removed)unfold(group,folder);
     drawPicker();
     const target=packet.session?picker.querySelector(''[data-session="''+packet.session+''"]''):
@@ -2360,8 +2461,232 @@ function createSessionGroups(){
   });
   document.addEventListener("dragend",endDrag);
   window.addEventListener("blur",endDrag);
-  return {draw,canMove,canDrag,draggable,dragging:()=>!!drag,hideMenu,restoreMenu,path,reveal,validate,finish,failed,
-    isEdit:op=>op==="order-row"||Object.hasOwn(titles,op)};
+  return {draw,moreButton,canMove,canSort,canDrag,draggable,dragging:()=>!!drag,hideMenu,restoreMenu,path,reveal,validate,finish,failed,
+    isEdit:op=>Object.hasOwn(titles,op)};
+}
+// Instantiate the bundled lexers on first use. The project text is never
+// executed or parsed as HTML, even when the file itself contains markup.
+let projectHighlighter;
+function syntaxEngine(){
+  if(!projectHighlighter){
+    /*
+BSD 3-Clause License
+
+Copyright (c) 2006, Ivan Sagalaev.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+*/
+var ProjectSyntax=(()=>{var Ee=Object.defineProperty;var Fn=Object.getOwnPropertyDescriptor;var jn=Object.getOwnPropertyNames;var Pn=Object.prototype.hasOwnProperty;var Un=(e,n)=>{for(var t in n)Ee(e,t,{get:n[t],enumerable:!0})},Gn=(e,n,t,i)=>{if(n&&typeof n=="object"||typeof n=="function")for(let s of jn(n))!Pn.call(e,s)&&s!==t&&Ee(e,s,{get:()=>n[s],enumerable:!(i=Fn(n,s))||i.enumerable});return e};var Zn=e=>Gn(Ee({},"__esModule",{value:!0}),e);var Wt={};Un(Wt,{default:()=>Ht});var pe=class{constructor(n){n.data===void 0&&(n.data={}),this.data=n.data,this.isMatchIgnored=!1}ignoreMatch(){this.isMatchIgnored=!0}};function je(e){return e.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/''/g,"&#x27;")}function te(e,...n){let t=Object.create(null);for(let i in e)t[i]=e[i];return n.forEach(i=>{for(let s in i)t[s]=i[s]}),t}function Pe(e){if(e===null||typeof e!="object"||Object.isFrozen(e))return e;Object.freeze(e);for(let n of Object.getOwnPropertyNames(e))Pe(e[n]);return e}var Se=e=>!!e.scope,we=class{constructor(n,t){this.buffer="",this.classPrefix=t.classPrefix,n.walk(this)}addText(n){this.buffer+=je(n)}openNode(n){if(!Se(n))return;let t=((i,{prefix:s})=>{if(i.startsWith("language:"))return i.replace("language:","language-");if(i.includes(".")){let a=i.split(".");return[`${s}${a.shift()}`,...a.map((c,r)=>`${c}${"_".repeat(r+1)}`)].join(" ")}return`${s}${i}`})(n.scope,{prefix:this.classPrefix});this.span(t)}closeNode(n){Se(n)&&(this.buffer+="</span>")}value(){return this.buffer}span(n){this.buffer+=`<span class="${n}">`}},Ce=(e={})=>{let n={children:[]};return Object.assign(n,e),n},Ne=class e{constructor(){this.rootNode=Ce(),this.stack=[this.rootNode]}get top(){return this.stack[this.stack.length-1]}get root(){return this.rootNode}add(n){this.top.children.push(n)}openNode(n){let t=Ce({scope:n});this.add(t),this.stack.push(t)}closeNode(){if(this.stack.length>1)return this.stack.pop()}closeAllNodes(){for(;this.closeNode(););}toJSON(){return JSON.stringify(this.rootNode,null,4)}walk(n){return this.constructor._walk(n,this.rootNode)}static _walk(n,t){return typeof t=="string"?n.addText(t):t.children&&(n.openNode(t),t.children.forEach(i=>this._walk(n,i)),n.closeNode(t)),n}static _collapse(n){typeof n!="string"&&n.children&&(n.children.every(t=>typeof t=="string")?n.children=[n.children.join("")]:n.children.forEach(t=>{e._collapse(t)}))}},xe=class extends Ne{constructor(n){super(),this.options=n}addText(n){n!==""&&this.add(n)}startScope(n){this.openNode(n)}endScope(){this.closeNode()}__addSublanguage(n,t){let i=n.root;t&&(i.scope="language:"+t),this.add(i)}toHTML(){return new we(this,this.options).value()}finalize(){return this.closeAllNodes(),!0}};function de(e){return e?typeof e=="string"?e:e.source:null}function Ue(e){return re("(?=",e,")")}function Kn(e){return re("(?:",e,")*")}function qn(e){return re("(?:",e,")?")}function re(...e){return e.map(n=>de(n)).join("")}function he(...e){return"("+((t=>{let i=t[t.length-1];return typeof i=="object"&&i.constructor===Object?(t.splice(t.length-1,1),i):{}})(e).capture?"":"?:")+e.map(t=>de(t)).join("|")+")"}function Ge(e){return RegExp(e.toString()+"|").exec("").length-1}var Hn=RegExp(he(/\[(?:[^\\\]]|\\.)*\]/,/\(\?<(?![=!])[^>]+>/,/\(\?''[^'']+''/,/\(\??/,/\\([1-9][0-9]*)/,/\\./));function ke(e,{joinWith:n}){let t=0;return e.map(i=>{t+=1;let s=t,a=de(i),c="";for(;a.length>0;){let r=Hn.exec(a);if(!r){c+=a;break}c+=a.substring(0,r.index),a=a.substring(r.index+r[0].length),r[0][0]==="\\"&&r[1]?c+="\\"+(Number(r[1])+s):(c+=r[0],(r[0]==="("||/^\(\?[<'']/.test(r[0]))&&t++)}return c}).map(i=>`(${i})`).join(n)}var Te="[a-zA-Z]\\w*",ve="[a-zA-Z_]\\w*",Re="\\b\\d+(\\.\\d+)?",De="(-?)(\\b0[xX][a-fA-F0-9]+|(\\b\\d+(\\.\\d*)?|\\.\\d+)([eE][-+]?\\d+)?)",Ie="\\b(0b[01]+)",le={begin:"\\\\[\\s\\S]",relevance:0},Wn={scope:"string",begin:"''",end:"''",illegal:"\\n",contains:[le]},Xn={scope:"string",begin:''"'',end:''"'',illegal:"\\n",contains:[le]},fe=(e,n,t={})=>{let i=te({scope:"comment",begin:e,end:n,contains:[]},t);i.contains.push({scope:"doctag",begin:"[ ]*(?=(TODO|FIXME|NOTE|BUG|OPTIMIZE|HACK|XXX):)",end:/(TODO|FIXME|NOTE|BUG|OPTIMIZE|HACK|XXX):/,excludeBegin:!0,relevance:0});let s=he("I","a","is","so","us","to","at","if","in","it","on",/[A-Za-z]+[''](d|ve|re|ll|t|s|n)/,/[A-Za-z]+[-][a-z]+/,/[A-Za-z][a-z]{2,}/);return i.contains.push({begin:re(/[ ]+/,"(",s,/[.]?[:]?([.][ ]|[ ])/,"){3}")}),i},Qn=fe("//","$"),Vn=fe("/\\*","\\*/"),Jn=fe("#","$"),be=Object.freeze({__proto__:null,APOS_STRING_MODE:Wn,BACKSLASH_ESCAPE:le,BINARY_NUMBER_MODE:{scope:"number",begin:Ie,relevance:0},BINARY_NUMBER_RE:Ie,COMMENT:fe,C_BLOCK_COMMENT_MODE:Vn,C_LINE_COMMENT_MODE:Qn,C_NUMBER_MODE:{scope:"number",begin:De,relevance:0},C_NUMBER_RE:De,END_SAME_AS_BEGIN:e=>Object.assign(e,{"on:begin":(n,t)=>{t.data._beginMatch=n[1]},"on:end":(n,t)=>{t.data._beginMatch!==n[1]&&t.ignoreMatch()}}),HASH_COMMENT_MODE:Jn,IDENT_RE:Te,MATCH_NOTHING_RE:/\b\B/,METHOD_GUARD:{begin:"\\.\\s*"+ve,relevance:0},NUMBER_MODE:{scope:"number",begin:Re,relevance:0},NUMBER_RE:Re,PHRASAL_WORDS_MODE:{begin:/\b(a|an|the|are|I''m|isn''t|don''t|doesn''t|won''t|but|just|should|pretty|simply|enough|gonna|going|wtf|so|such|will|you|your|they|like|more)\b/},QUOTE_STRING_MODE:Xn,REGEXP_MODE:{scope:"regexp",begin:/\/(?=[^/\n]*\/)/,end:/\/[gimuy]*/,contains:[le,{begin:/\[/,end:/\]/,relevance:0,contains:[le]}]},RE_STARTERS_RE:"!|!=|!==|%|%=|&|&&|&=|\\*|\\*=|\\+|\\+=|,|-|-=|/=|/|:|;|<<|<<=|<=|<|===|==|=|>>>=|>>=|>=|>>>|>>|>|\\?|\\[|\\{|\\(|\\^|\\^=|\\||\\|=|\\|\\||~",SHEBANG:(e={})=>{let n=/^#![ ]*\//;return e.binary&&(e.begin=re(n,/.*\b/,e.binary,/\b.*/)),te({scope:"meta",begin:n,end:/$/,relevance:0,"on:begin":(t,i)=>{t.index!==0&&i.ignoreMatch()}},e)},TITLE_MODE:{scope:"title",begin:Te,relevance:0},UNDERSCORE_IDENT_RE:ve,UNDERSCORE_TITLE_MODE:{scope:"title",begin:ve,relevance:0}});function Yn(e,n){e.input[e.index-1]==="."&&n.ignoreMatch()}function et(e,n){e.className!==void 0&&(e.scope=e.className,delete e.className)}function nt(e,n){n&&e.beginKeywords&&(e.begin="\\b("+e.beginKeywords.split(" ").join("|")+")(?!\\.)(?=\\b|\\s)",e.__beforeBegin=Yn,e.keywords=e.keywords||e.beginKeywords,delete e.beginKeywords,e.relevance===void 0&&(e.relevance=0))}function tt(e,n){Array.isArray(e.illegal)&&(e.illegal=he(...e.illegal))}function at(e,n){if(e.match){if(e.begin||e.end)throw Error("begin & end are not supported with match");e.begin=e.match,delete e.match}}function it(e,n){e.relevance===void 0&&(e.relevance=1)}var rt=(e,n)=>{if(!e.beforeMatch)return;if(e.starts)throw Error("beforeMatch cannot be used with starts");let t=Object.assign({},e);Object.keys(e).forEach(i=>{delete e[i]}),e.keywords=t.keywords,e.begin=re(t.beforeMatch,Ue(t.begin)),e.starts={relevance:0,contains:[Object.assign(t,{endsParent:!0})]},e.relevance=0,delete t.beforeMatch},st=["of","and","for","in","not","or","if","then","parent","list","value"];function Ze(e,n,t="keyword"){let i=Object.create(null);return typeof e=="string"?s(t,e.split(" ")):Array.isArray(e)?s(t,e):Object.keys(e).forEach(a=>{Object.assign(i,Ze(e[a],n,a))}),i;function s(a,c){n&&(c=c.map(r=>r.toLowerCase())),c.forEach(r=>{let g=r.split("|");i[g[0]]=[a,ot(g[0],g[1])]})}}function ot(e,n){return n?Number(n):(t=>st.includes(t.toLowerCase()))(e)?0:1}var Le={},ie=e=>{console.error(e)},Be=(e,...n)=>{console.log("WARN: "+e,...n)},se=(e,n)=>{Le[`${e}/${n}`]||(console.log(`Deprecated as of ${e}. ${n}`),Le[`${e}/${n}`]=!0)},me=Error();function ze(e,n,{key:t}){let i=0,s=e[t],a={},c={};for(let r=1;r<=n.length;r++)c[r+i]=s[r],a[r+i]=!0,i+=Ge(n[r-1]);e[t]=c,e[t]._emit=a,e[t]._multi=!0}function ct(e){(n=>{n.scope&&typeof n.scope=="object"&&n.scope!==null&&(n.beginScope=n.scope,delete n.scope)})(e),typeof e.beginScope=="string"&&(e.beginScope={_wrap:e.beginScope}),typeof e.endScope=="string"&&(e.endScope={_wrap:e.endScope}),(n=>{if(Array.isArray(n.begin)){if(n.skip||n.excludeBegin||n.returnBegin)throw ie("skip, excludeBegin, returnBegin not compatible with beginScope: {}"),me;if(typeof n.beginScope!="object"||n.beginScope===null)throw ie("beginScope must be object"),me;ze(n,n.begin,{key:"beginScope"}),n.begin=ke(n.begin,{joinWith:""})}})(e),(n=>{if(Array.isArray(n.end)){if(n.skip||n.excludeEnd||n.returnEnd)throw ie("skip, excludeEnd, returnEnd not compatible with endScope: {}"),me;if(typeof n.endScope!="object"||n.endScope===null)throw ie("endScope must be object"),me;ze(n,n.end,{key:"endScope"}),n.end=ke(n.end,{joinWith:""})}})(e)}function lt(e){function n(s,a){return RegExp(de(s),"m"+(e.case_insensitive?"i":"")+(e.unicodeRegex?"u":"")+(a?"g":""))}class t{constructor(){this.matchIndexes={},this.regexes=[],this.matchAt=1,this.position=0}addRule(a,c){c.position=this.position++,this.matchIndexes[this.matchAt]=c,this.regexes.push([c,a]),this.matchAt+=Ge(a)+1}compile(){this.regexes.length===0&&(this.exec=()=>null);let a=this.regexes.map(c=>c[1]);this.matcherRe=n(ke(a,{joinWith:"|"}),!0),this.lastIndex=0}exec(a){this.matcherRe.lastIndex=this.lastIndex;let c=this.matcherRe.exec(a);if(!c)return null;let r=c.findIndex((o,d)=>d>0&&o!==void 0),g=this.matchIndexes[r];return c.splice(0,r),Object.assign(c,g)}}class i{constructor(){this.rules=[],this.multiRegexes=[],this.count=0,this.lastIndex=0,this.regexIndex=0}getMatcher(a){if(this.multiRegexes[a])return this.multiRegexes[a];let c=new t;return this.rules.slice(a).forEach(([r,g])=>c.addRule(r,g)),c.compile(),this.multiRegexes[a]=c,c}resumingScanAtSamePosition(){return this.regexIndex!==0}considerAll(){this.regexIndex=0}addRule(a,c){this.rules.push([a,c]),c.type==="begin"&&this.count++}exec(a){let c=this.getMatcher(this.regexIndex);c.lastIndex=this.lastIndex;let r=c.exec(a);if(this.resumingScanAtSamePosition()&&!(r&&r.index===this.lastIndex)){let g=this.getMatcher(0);g.lastIndex=this.lastIndex+1,r=g.exec(a)}return r&&(this.regexIndex+=r.position+1,this.regexIndex===this.count&&this.considerAll()),r}}if(e.compilerExtensions||(e.compilerExtensions=[]),e.contains&&e.contains.includes("self"))throw Error("ERR: contains `self` is not supported at the top-level of a language.  See documentation.");return e.classNameAliases=te(e.classNameAliases||{}),(function s(a,c){let r=a;if(a.isCompiled)return r;[et,at,ct,rt].forEach(o=>o(a,c)),e.compilerExtensions.forEach(o=>o(a,c)),a.__beforeBegin=null,[nt,tt,it].forEach(o=>o(a,c)),a.isCompiled=!0;let g=null;return typeof a.keywords=="object"&&a.keywords.$pattern&&(a.keywords=Object.assign({},a.keywords),g=a.keywords.$pattern,delete a.keywords.$pattern),g=g||/\w+/,a.keywords&&(a.keywords=Ze(a.keywords,e.case_insensitive)),r.keywordPatternRe=n(g,!0),c&&(a.begin||(a.begin=/\B|\b/),r.beginRe=n(r.begin),a.end||a.endsWithParent||(a.end=/\B|\b/),a.end&&(r.endRe=n(r.end)),r.terminatorEnd=de(r.end)||"",a.endsWithParent&&c.terminatorEnd&&(r.terminatorEnd+=(a.end?"|":"")+c.terminatorEnd)),a.illegal&&(r.illegalRe=n(a.illegal)),a.contains||(a.contains=[]),a.contains=[].concat(...a.contains.map(o=>(d=>(d.variants&&!d.cachedVariants&&(d.cachedVariants=d.variants.map(m=>te(d,{variants:null},m))),d.cachedVariants?d.cachedVariants:Ke(d)?te(d,{starts:d.starts?te(d.starts):null}):Object.isFrozen(d)?te(d):d))(o==="self"?a:o))),a.contains.forEach(o=>{s(o,r)}),a.starts&&s(a.starts,c),r.matcher=(o=>{let d=new i;return o.contains.forEach(m=>d.addRule(m.begin,{rule:m,type:"begin"})),o.terminatorEnd&&d.addRule(o.terminatorEnd,{type:"end"}),o.illegal&&d.addRule(o.illegal,{type:"illegal"}),d})(r),r})(e)}function Ke(e){return!!e&&(e.endsWithParent||Ke(e.starts))}var Oe=class extends Error{constructor(n,t){super(n),this.name="HTMLInjectionError",this.html=t}},ye=je,$e=te,Fe=Symbol("nomatch"),qe=e=>{let n=Object.create(null),t=Object.create(null),i=[],s=!0,a="Could not find the language ''{}'', did you forget to load/include a language module?",c={disableAutodetect:!0,name:"Plain text",contains:[]},r={ignoreUnescapedHTML:!1,throwUnescapedHTML:!1,noHighlightRe:/^(no-?highlight)$/i,languageDetectRe:/\blang(?:uage)?-([\w-]+)\b/i,classPrefix:"hljs-",cssSelector:"pre code",languages:null,__emitter:xe};function g(u){return r.noHighlightRe.test(u)}function o(u,f,N){let k="",E="";typeof f=="object"?(k=u,N=f.ignoreIllegals,E=f.language):(se("10.7.0","highlight(lang, code, ...args) has been deprecated."),se("10.7.0",`Please use highlight(code, options) instead.
+https://github.com/highlightjs/highlight.js/issues/2277`),E=u,k=f),N===void 0&&(N=!0);let A={code:k,language:E};w("before:highlight",A);let C=A.result?A.result:d(A.language,A.code,N);return C.code=A.code,w("after:highlight",C),C}function d(u,f,N,k){let E=Object.create(null);function A(y,x){return y.keywords[x]}function C(){if(!O.keywords)return void $.addText(T);let y=0;O.keywordPatternRe.lastIndex=0;let x=O.keywordPatternRe.exec(T),z="";for(;x;){z+=T.substring(y,x.index);let R=Z.case_insensitive?x[0].toLowerCase():x[0],j=A(O,R);if(j){let[I,V]=j;if($.addText(z),z="",E[R]=(E[R]||0)+1,E[R]<=7&&(H+=V),I.startsWith("_"))z+=x[0];else{let ne=Z.classNameAliases[I]||I;M(x[0],ne)}}else z+=x[0];y=O.keywordPatternRe.lastIndex,x=O.keywordPatternRe.exec(T)}z+=T.substring(y),$.addText(z)}function D(){O.subLanguage!=null?(()=>{if(T==="")return;let y=null;if(typeof O.subLanguage=="string"){if(!n[O.subLanguage])return void $.addText(T);y=d(O.subLanguage,T,!0,X[O.subLanguage]),X[O.subLanguage]=y._top}else y=m(T,O.subLanguage.length?O.subLanguage:null);O.relevance>0&&(H+=y.relevance),$.__addSublanguage(y._emitter,y.language)})():C(),T=""}function M(y,x){y!==""&&($.startScope(x),$.addText(y),$.endScope())}function L(y,x){let z=1,R=x.length-1;for(;z<=R;){if(!y._emit[z]){z++;continue}let j=Z.classNameAliases[y[z]]||y[z],I=x[z];j?M(I,j):(T=I,C(),T=""),z++}}function P(y,x){return y.scope&&typeof y.scope=="string"&&$.openNode(Z.classNameAliases[y.scope]||y.scope),y.beginScope&&(y.beginScope._wrap?(M(T,Z.classNameAliases[y.beginScope._wrap]||y.beginScope._wrap),T=""):y.beginScope._multi&&(L(y.beginScope,x),T="")),B.push(y),O=y,O}function q(y,x,z){let R=B[y],j=((I,V)=>{let ne=I&&I.exec(V);return ne&&ne.index===0})(R.endRe,z);if(j){if(R["on:end"]){let I=new pe(R);R["on:end"](x,I),I.isMatchIgnored&&(j=!1)}if(j){for(;B[y].endsParent&&y>0;)y--;return y}}return R.endsWithParent&&y>0?q(y-1,x,z):null}function ae(y){return O.matcher.regexIndex===0?(T+=y[0],1):(ee=!0,0)}function W(y){let x=y[0],z=f.substring(y.index),R=q(B.length-1,y,z);if(R===null)return Fe;let j=B[R],I=O;for(O.endScope&&O.endScope._wrap?(D(),M(x,O.endScope._wrap)):O.endScope&&O.endScope._multi?(D(),L(O.endScope,y)):I.skip?T+=x:(I.returnEnd||I.excludeEnd||(T+=x),D(),I.excludeEnd&&(T=x));B.length>R;)O.scope&&$.closeNode(),O.skip||O.subLanguage||(H+=O.relevance),B.pop(),O=B[B.length-1];return j.starts&&P(j.starts,y),I.returnEnd?0:x.length}let G={};function Y(y,x){let z=x&&x[0];if(T+=y,z==null)return D(),0;if(G.type==="begin"&&x.type==="end"&&G.index===x.index&&z===""){if(T+=f.slice(x.index,x.index+1),!s){let R=Error(`0 width match regex (${u})`);throw R.languageName=u,R.badRule=G.rule,R}return 1}if(G=x,x.type==="begin")return(R=>{let j=R[0],I=R.rule,V=new pe(I),ne=[I.__beforeBegin,I["on:begin"]];for(let oe of ne)if(oe&&(oe(R,V),V.isMatchIgnored))return ae(j);return I.skip?T+=j:(I.excludeBegin&&(T+=j),D(),I.returnBegin||I.excludeBegin||(T=j)),P(I,R),I.returnBegin?0:j.length})(x);if(x.type==="illegal"&&!N){let R=Error(''Illegal lexeme "''+z+''" for mode "''+(O.scope||"<unnamed>")+''"'');throw R.mode=O,R}if(x.type==="end"){let R=W(x);if(R!==Fe)return R}if(x.type==="illegal"&&z==="")return x.index===f.length||(T+=`
+`),1;if(Q>1e5&&Q>3*x.index)throw Error("potential infinite loop, way more iterations than matches");return T+=z,z.length}let Z=b(u);if(!Z)throw ie(a.replace("{}",u)),Error(''Unknown language: "''+u+''"'');let J=lt(Z),U="",B=k?k.slice():[J],O=B[B.length-1],X={},$=new r.__emitter(r);(()=>{for(let y=1;y<B.length;y++){let x=B[y].scope;x&&$.openNode(x)}})();let T="",H=0,K=0,Q=0,ee=!1;try{if(Z.__emitTokens)Z.__emitTokens(f,$);else{for(O.matcher.considerAll();;){Q++,ee?ee=!1:O.matcher.considerAll(),O.matcher.lastIndex=K;let y=O.matcher.exec(f);if(!y)break;let x=Y(f.substring(K,y.index),y);K=y.index+x}Y(f.substring(K))}return $.finalize(),U=$.toHTML(),{language:u,value:U,relevance:H,illegal:!1,_emitter:$,_top:B}}catch(y){if(y.message&&y.message.includes("Illegal"))return{language:u,value:ye(f),illegal:!0,relevance:0,_illegalBy:{message:y.message,index:K,context:f.slice(K-100,K+100),mode:y.mode,resultSoFar:U},_emitter:$};if(s)return{language:u,value:ye(f),illegal:!1,relevance:0,errorRaised:y,_emitter:$,_top:B};throw y}}function m(u,f){f=f||r.languages||Object.keys(n);let N=(M=>{let L={value:ye(M),illegal:!1,relevance:0,_top:[c],_emitter:new r.__emitter(r)};return L._emitter.addText(M),L})(u),k=f.filter(b).filter(v).map(M=>d(M,u,!1));k.unshift(N);let E=k.sort((M,L)=>{if(M.relevance!==L.relevance)return L.relevance-M.relevance;if(M.language&&L.language){if(b(M.language).supersetOf===L.language)return 1;if(b(L.language).supersetOf===M.language)return-1}return 0}),[A,C]=E,D=A;return D.secondBest=C,D}function l(u){let f=null,N=(A=>{let C=A.className+" ";C+=A.parentNode?A.parentNode.className:"";let D=r.languageDetectRe.exec(C);if(D){let M=b(D[1]);return M||(Be(a.replace("{}",D[1])),Be("Falling back to no-highlight mode for this block.",A)),M?D[1]:"no-highlight"}return C.split(/\s+/).find(M=>g(M)||b(M))})(u);if(g(N))return;if(w("before:highlightElement",{el:u,language:N}),u.dataset.highlighted)return void console.log("Element previously highlighted. To highlight again, first unset `dataset.highlighted`.",u);if(u.children.length>0&&(r.ignoreUnescapedHTML||(console.warn("One of your code blocks includes unescaped HTML. This is a potentially serious security risk."),console.warn("https://github.com/highlightjs/highlight.js/wiki/security"),console.warn("The element with unescaped HTML:"),console.warn(u)),r.throwUnescapedHTML))throw new Oe("One of your code blocks includes unescaped HTML.",u.innerHTML);f=u;let k=f.textContent,E=N?o(k,{language:N,ignoreIllegals:!0}):m(k);u.innerHTML=E.value,u.dataset.highlighted="yes",((A,C,D)=>{let M=C&&t[C]||D;A.classList.add("hljs"),A.classList.add("language-"+M)})(u,N,E.language),u.result={language:E.language,re:E.relevance,relevance:E.relevance},E.secondBest&&(u.secondBest={language:E.secondBest.language,relevance:E.secondBest.relevance}),w("after:highlightElement",{el:u,result:E,text:k})}let p=!1;function h(u){let f=u&&u.root||document;if(f===document&&document.readyState==="loading")return p||window.addEventListener("DOMContentLoaded",()=>{h(u)},!1),void(p=!0);f.querySelectorAll(r.cssSelector).forEach(l)}function b(u){return u=(u||"").toLowerCase(),n[u]||n[t[u]]}function _(u,{languageName:f}){typeof u=="string"&&(u=[u]),u.forEach(N=>{t[N.toLowerCase()]=f})}function v(u){let f=b(u);return f&&!f.disableAutodetect}function w(u,f){let N=u;i.forEach(k=>{k[N]&&k[N](f)})}Object.assign(e,{highlight:o,highlightAuto:m,highlightAll:h,highlightElement:l,highlightBlock:u=>(se("10.7.0","highlightBlock will be removed entirely in v12.0"),se("10.7.0","Please use highlightElement now."),l(u)),configure:u=>{r=$e(r,u)},initHighlighting:()=>{h(),se("10.6.0","initHighlighting() deprecated.  Use highlightAll() now.")},initHighlightingOnLoad:()=>{h(),se("10.6.0","initHighlightingOnLoad() deprecated.  Use highlightAll() now.")},registerLanguage:(u,f)=>{let N=null;try{N=f(e)}catch(k){if(ie("Language definition for ''{}'' could not be registered.".replace("{}",u)),!s)throw k;ie(k),N=c}N.name||(N.name=u),n[u]=N,N.rawDefinition=f.bind(null,e),N.aliases&&_(N.aliases,{languageName:u})},unregisterLanguage:u=>{delete n[u];for(let f of Object.keys(t))t[f]===u&&delete t[f]},listLanguages:()=>Object.keys(n),getLanguage:b,registerAliases:_,autoDetection:v,inherit:$e,addPlugin:u=>{(f=>{f["before:highlightBlock"]&&!f["before:highlightElement"]&&(f["before:highlightElement"]=N=>{f["before:highlightBlock"](Object.assign({block:N.el},N))}),f["after:highlightBlock"]&&!f["after:highlightElement"]&&(f["after:highlightElement"]=N=>{f["after:highlightBlock"](Object.assign({block:N.el},N))})})(u),i.push(u)},removePlugin:u=>{let f=i.indexOf(u);f!==-1&&i.splice(f,1)}}),e.debugMode=()=>{s=!1},e.safeMode=()=>{s=!0},e.versionString="11.13.0",e.regex={concat:re,lookahead:Ue,either:he,optional:qn,anyNumberOfTimes:Kn};for(let u in be)typeof be[u]=="object"&&Pe(be[u]);return Object.assign(e,be),e},S=qe({});S.newInstance=()=>qe({});var dt=(()=>{"use strict";return e=>{let n=e.regex,t=n.concat(/[\p{L}_]/u,n.optional(/[\p{L}0-9_.-]*:/u),/[\p{L}0-9_.-]*/u),i={className:"symbol",begin:/&[a-z]+;|&#[0-9]+;|&#x[a-f0-9]+;/},s={begin:/\s/,contains:[{className:"keyword",begin:/#?[a-z_][a-z1-9_-]+/,illegal:/\n/}]},a=e.inherit(s,{begin:/\(/,end:/\)/}),c=e.inherit(e.APOS_STRING_MODE,{className:"string"}),r=e.inherit(e.QUOTE_STRING_MODE,{className:"string"}),g={endsWithParent:!0,illegal:/</,relevance:0,contains:[{className:"attr",begin:/[\p{L}0-9._:-]+/u,relevance:0},{begin:/=\s*/,relevance:0,contains:[{className:"string",endsParent:!0,variants:[{begin:/"/,end:/"/,contains:[i]},{begin:/''/,end:/''/,contains:[i]},{begin:/[^\s"''=<>`]+/}]}]}]};return{name:"HTML, XML",aliases:["html","xhtml","rss","atom","xjb","xsd","xsl","plist","wsf","svg"],case_insensitive:!0,unicodeRegex:!0,contains:[{className:"meta",begin:/<![a-z]/,end:/>/,relevance:10,contains:[s,r,c,a,{begin:/\[/,end:/\]/,contains:[{className:"meta",begin:/<![a-z]/,end:/>/,contains:[s,a,r,c]}]}]},e.COMMENT(/<!--/,/-->/,{relevance:10}),{begin:/<!\[CDATA\[/,end:/\]\]>/,relevance:10},i,{className:"meta",end:/\?>/,variants:[{begin:/<\?xml/,relevance:10,contains:[r]},{begin:/<\?[a-z][a-z0-9]+/}]},{className:"tag",begin:/<style(?=\s|>)/,end:/>/,keywords:{name:"style"},contains:[g],starts:{end:/<\/style>/,returnEnd:!0,subLanguage:"css"}},{className:"tag",begin:/<script(?=\s|>)/,end:/>/,keywords:{name:"script"},contains:[g],starts:{end:/<\/script>/,returnEnd:!0,subLanguage:"javascript"}},{className:"tag",begin:/<>|<\/>/},{className:"tag",begin:n.concat(/</,n.lookahead(n.concat(t,n.either(/\/>/,/>/,/\s/)))),end:/\/?>/,contains:[{className:"name",begin:t,relevance:0,starts:g}]},{className:"tag",begin:n.concat(/<\//,n.lookahead(n.concat(t,/>/))),contains:[{className:"name",begin:t,relevance:0},{begin:/>/,relevance:0,endsParent:!0}]}]}}})(),He=dt;var gt=(()=>{"use strict";let e="\\\\(?:[\\da-fA-F]{6}(?=[\\da-fA-F])|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?|[^\\da-fA-F\\r\\n])",n=(l,p)=>"(?:"+l+"|"+e+")(?:"+p+"|"+e+")*",t=["svmin","svmax","lvmin","lvmax","dvmin","dvmax","cqmin","cqmax","vmin","vmax","dpcm","dppx","grad","turn","svw","svh","svi","svb","lvw","lvh","lvi","lvb","dvw","dvh","dvi","dvb","cqw","cqh","cqi","cqb","rem","dpi","kHz","deg","rad","em","ex","ch","vw","vh","vi","vb","cm","mm","in","pt","pc","px","Hz","ms","%","s"],i=["a","abbr","address","article","aside","audio","b","blockquote","body","button","canvas","caption","cite","code","dd","del","details","dfn","div","dl","dt","em","fieldset","figcaption","figure","footer","form","h1","h2","h3","h4","h5","h6","header","hgroup","html","i","iframe","img","input","ins","kbd","label","legend","li","main","mark","menu","nav","object","ol","optgroup","option","p","picture","q","quote","samp","section","select","source","span","strong","summary","sup","table","tbody","td","textarea","tfoot","th","thead","time","tr","ul","var","video","defs","g","marker","mask","pattern","svg","switch","symbol","feBlend","feColorMatrix","feComponentTransfer","feComposite","feConvolveMatrix","feDiffuseLighting","feDisplacementMap","feFlood","feGaussianBlur","feImage","feMerge","feMorphology","feOffset","feSpecularLighting","feTile","feTurbulence","linearGradient","radialGradient","stop","circle","ellipse","image","line","path","polygon","polyline","rect","text","use","textPath","tspan","foreignObject","clipPath"],s=(l,p,{lineComments:h=!1,selectorInterpolation:b}={})=>{let _=l.regex,v=h?[l.C_BLOCK_COMMENT_MODE,l.C_LINE_COMMENT_MODE]:[l.C_BLOCK_COMMENT_MODE],w=n("[a-zA-Z_-]","[a-zA-Z0-9_-]"),u=n("[a-zA-Z0-9_-]","[a-zA-Z0-9_-]"),f={begin:/\(/,end:/\)/,contains:[...v,p.ATTRIBUTE_SELECTOR_MODE,...b?[b]:[],{match:_.concat(/\./,w),scope:"selector-class"},{match:_.concat(/#/,u),scope:"selector-id"},{match:_.concat(/::?/,"(?:"+m.join("|")+")",/(?![\w-])/),scope:"selector-pseudo"},"self"]};return{begin:/@scope(?!\s*(?::|\[|\(\s*\)))(?=[\s({]|\/\*|$)/,beginScope:"keyword",end:/(?=[{};])/,keywords:{$pattern:/[a-z-]+/,keyword:"to"},contains:[...v,f]}},a=["any-hover","any-pointer","aspect-ratio","color","color-gamut","color-index","device-aspect-ratio","device-height","device-width","display-mode","dynamic-range","forced-colors","grid","height","hover","inverted-colors","monochrome","orientation","overflow-block","overflow-inline","pointer","prefers-color-scheme","prefers-contrast","prefers-reduced-data","prefers-reduced-motion","prefers-reduced-transparency","resolution","scan","scripting","update","video-dynamic-range","width","min-width","max-width","min-height","max-height"].sort().reverse(),c=["active","any-link","blank","checked","current","default","defined","dir","disabled","drop","empty","enabled","first","first-child","first-of-type","fullscreen","future","focus","focus-visible","focus-within","has","host","host-context","hover","indeterminate","in-range","invalid","is","lang","last-child","last-of-type","left","link","local-link","not","nth-child","nth-col","nth-last-child","nth-last-col","nth-last-of-type","nth-of-type","only-child","only-of-type","optional","out-of-range","past","placeholder-shown","read-only","read-write","required","right","root","scope","target","target-within","user-invalid","valid","visited","where"].sort().reverse(),r=["checkmark","details-content","file-selector-button","picker","picker-icon","after","backdrop","before","cue","cue-region","first-letter","first-line","grammar-error","highlight","marker","part","placeholder","search-text","selection","slotted","spelling-error","target-text","view-transition","view-transition-group","view-transition-group-children","view-transition-image-pair","view-transition-old","view-transition-new"].sort().reverse(),g=["accent-color","align-content","align-items","align-self","alignment-baseline","all","anchor-name","anchor-scope","animation","animation-composition","animation-delay","animation-direction","animation-duration","animation-fill-mode","animation-iteration-count","animation-name","animation-play-state","animation-range","animation-range-end","animation-range-start","animation-timeline","animation-timing-function","appearance","aspect-ratio","backdrop-filter","backface-visibility","background","background-attachment","background-blend-mode","background-clip","background-color","background-image","background-origin","background-position","background-position-x","background-position-y","background-repeat","background-size","baseline-shift","block-size","border","border-block","border-block-color","border-block-end","border-block-end-color","border-block-end-style","border-block-end-width","border-block-start","border-block-start-color","border-block-start-style","border-block-start-width","border-block-style","border-block-width","border-bottom","border-bottom-color","border-bottom-left-radius","border-bottom-right-radius","border-bottom-style","border-bottom-width","border-collapse","border-color","border-end-end-radius","border-end-start-radius","border-image","border-image-outset","border-image-repeat","border-image-slice","border-image-source","border-image-width","border-inline","border-inline-color","border-inline-end","border-inline-end-color","border-inline-end-style","border-inline-end-width","border-inline-start","border-inline-start-color","border-inline-start-style","border-inline-start-width","border-inline-style","border-inline-width","border-left","border-left-color","border-left-style","border-left-width","border-radius","border-right","border-right-color","border-right-style","border-right-width","border-spacing","border-start-end-radius","border-start-start-radius","border-style","border-top","border-top-color","border-top-left-radius","border-top-right-radius","border-top-style","border-top-width","border-width","bottom","box-align","box-decoration-break","box-direction","box-flex","box-flex-group","box-lines","box-ordinal-group","box-orient","box-pack","box-shadow","box-sizing","break-after","break-before","break-inside","caption-side","caret-color","clear","clip","clip-path","clip-rule","color","color-interpolation","color-interpolation-filters","color-profile","color-rendering","color-scheme","column-count","column-fill","column-gap","column-rule","column-rule-color","column-rule-style","column-rule-width","column-span","column-width","columns","contain","contain-intrinsic-block-size","contain-intrinsic-height","contain-intrinsic-inline-size","contain-intrinsic-size","contain-intrinsic-width","container","container-name","container-type","content","content-visibility","corner-bottom-left-shape","corner-bottom-right-shape","corner-shape","corner-top-left-shape","corner-top-right-shape","counter-increment","counter-reset","counter-set","cue","cue-after","cue-before","cursor","cx","cy","direction","display","dominant-baseline","empty-cells","enable-background","field-sizing","fill","fill-opacity","fill-rule","filter","flex","flex-basis","flex-direction","flex-flow","flex-grow","flex-shrink","flex-wrap","float","flood-color","flood-opacity","flow","font","font-display","font-family","font-feature-settings","font-kerning","font-language-override","font-optical-sizing","font-palette","font-size","font-size-adjust","font-smooth","font-smoothing","font-stretch","font-style","font-synthesis","font-synthesis-position","font-synthesis-small-caps","font-synthesis-style","font-synthesis-weight","font-variant","font-variant-alternates","font-variant-caps","font-variant-east-asian","font-variant-emoji","font-variant-ligatures","font-variant-numeric","font-variant-position","font-variation-settings","font-weight","forced-color-adjust","gap","glyph-orientation-horizontal","glyph-orientation-vertical","grid","grid-area","grid-auto-columns","grid-auto-flow","grid-auto-rows","grid-column","grid-column-end","grid-column-start","grid-gap","grid-row","grid-row-end","grid-row-start","grid-template","grid-template-areas","grid-template-columns","grid-template-rows","hanging-punctuation","height","hyphenate-character","hyphenate-limit-chars","hyphens","icon","image-orientation","image-rendering","image-resolution","ime-mode","initial-letter","initial-letter-align","inline-size","inset","inset-area","inset-block","inset-block-end","inset-block-start","inset-inline","inset-inline-end","inset-inline-start","isolation","justify-content","justify-items","justify-self","kerning","left","letter-spacing","lighting-color","line-break","line-height","line-height-step","list-style","list-style-image","list-style-position","list-style-type","margin","margin-block","margin-block-end","margin-block-start","margin-bottom","margin-inline","margin-inline-end","margin-inline-start","margin-left","margin-right","margin-top","margin-trim","marker","marker-end","marker-mid","marker-start","marks","mask","mask-border","mask-border-mode","mask-border-outset","mask-border-repeat","mask-border-slice","mask-border-source","mask-border-width","mask-clip","mask-composite","mask-image","mask-mode","mask-origin","mask-position","mask-repeat","mask-size","mask-type","masonry-auto-flow","math-depth","math-shift","math-style","max-block-size","max-height","max-inline-size","max-width","min-block-size","min-height","min-inline-size","min-width","mix-blend-mode","nav-down","nav-index","nav-left","nav-right","nav-up","none","normal","object-fit","object-position","offset","offset-anchor","offset-distance","offset-path","offset-position","offset-rotate","opacity","order","orphans","outline","outline-color","outline-offset","outline-style","outline-width","overflow","overflow-anchor","overflow-block","overflow-clip-margin","overflow-inline","overflow-wrap","overflow-x","overflow-y","overlay","overscroll-behavior","overscroll-behavior-block","overscroll-behavior-inline","overscroll-behavior-x","overscroll-behavior-y","padding","padding-block","padding-block-end","padding-block-start","padding-bottom","padding-inline","padding-inline-end","padding-inline-start","padding-left","padding-right","padding-top","page","page-break-after","page-break-before","page-break-inside","paint-order","pause","pause-after","pause-before","perspective","perspective-origin","place-content","place-items","place-self","pointer-events","position","position-anchor","position-area","position-try","position-try-fallbacks","position-try-order","position-visibility","print-color-adjust","quotes","r","resize","rest","rest-after","rest-before","right","rotate","row-gap","ruby-align","ruby-position","scale","scroll-behavior","scroll-margin","scroll-margin-block","scroll-margin-block-end","scroll-margin-block-start","scroll-margin-bottom","scroll-margin-inline","scroll-margin-inline-end","scroll-margin-inline-start","scroll-margin-left","scroll-margin-right","scroll-margin-top","scroll-padding","scroll-padding-block","scroll-padding-block-end","scroll-padding-block-start","scroll-padding-bottom","scroll-padding-inline","scroll-padding-inline-end","scroll-padding-inline-start","scroll-padding-left","scroll-padding-right","scroll-padding-top","scroll-snap-align","scroll-snap-stop","scroll-snap-type","scroll-timeline","scroll-timeline-axis","scroll-timeline-name","scrollbar-color","scrollbar-gutter","scrollbar-width","shape-image-threshold","shape-margin","shape-outside","shape-rendering","speak","speak-as","src","stop-color","stop-opacity","stroke","stroke-dasharray","stroke-dashoffset","stroke-linecap","stroke-linejoin","stroke-miterlimit","stroke-opacity","stroke-width","tab-size","table-layout","text-align","text-align-all","text-align-last","text-anchor","text-combine-upright","text-decoration","text-decoration-color","text-decoration-line","text-decoration-skip","text-decoration-skip-ink","text-decoration-style","text-decoration-thickness","text-emphasis","text-emphasis-color","text-emphasis-position","text-emphasis-style","text-indent","text-justify","text-orientation","text-overflow","text-rendering","text-shadow","text-size-adjust","text-transform","text-underline-offset","text-underline-position","text-wrap","text-wrap-mode","text-wrap-style","timeline-scope","top","touch-action","transform","transform-box","transform-origin","transform-style","transition","transition-behavior","transition-delay","transition-duration","transition-property","transition-timing-function","translate","unicode-bidi","unicode-range","user-modify","user-select","vector-effect","vertical-align","view-timeline","view-timeline-axis","view-timeline-inset","view-timeline-name","view-transition-class","view-transition-group","view-transition-name","view-transition-scope","visibility","voice-balance","voice-duration","voice-family","voice-pitch","voice-range","voice-rate","voice-stress","voice-volume","white-space","white-space-collapse","widows","width","will-change","word-break","word-spacing","word-wrap","writing-mode","x","y","z-index","zoom"].sort().reverse(),o=["additive-symbols","fallback","negative","pad","prefix","range","speak-as","suffix","symbols","system"],d=(l,p,{lineComments:h=!1}={})=>{let b=l.regex,_=h?[l.C_BLOCK_COMMENT_MODE,l.C_LINE_COMMENT_MODE]:[l.C_BLOCK_COMMENT_MODE],v=/(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/,w=n("[a-zA-Z_\\u0080-\\uffff-]","[a-zA-Z0-9_\\u0080-\\uffff-]"),u=[..._,l.QUOTE_STRING_MODE,l.APOS_STRING_MODE,p.CSS_NUMBER_MODE,p.FUNCTION_DISPATCH],f={begin:/\(/,end:/\)/,contains:[...u,"self"]};return{begin:b.concat(/@counter-style/,b.lookahead(b.concat(v,"+",w,v,"*",/\{/))),beginScope:"keyword",end:/\}/,contains:[..._,{begin:[/(?:^|[\s;{])/,b.either(...o),b.lookahead(b.concat(v,"*",/:/))],beginScope:{2:"attribute"},end:/(?=[;}])/,contains:[...u,f]}]}},m=c.concat(r).sort().reverse();return l=>{let p=l.regex,h=(v=>{let w=v.regex;return{IMPORTANT:{scope:"meta",begin:"!important"},BLOCK_COMMENT:v.C_BLOCK_COMMENT_MODE,HEXCOLOR:{scope:"number",begin:/#(([0-9a-fA-F]{3,4})|(([0-9a-fA-F]{2}){3,4}))\b/},UNICODE_RANGE:{scope:"number",begin:/\b[Uu]\+[0-9A-Fa-f][0-9A-Fa-f?]{0,5}(-[0-9A-Fa-f][0-9A-Fa-f]{0,5})?/},FUNCTION_DISPATCH:{className:"built_in",begin:/[\w-]+(?=\()/},URL_FUNCTION:{begin:[/\b(?:url|data-uri)\b/,/\(/],beginScope:{1:"built_in"},end:/\)|\n/,endsWithParent:!0,contains:[v.APOS_STRING_MODE,v.QUOTE_STRING_MODE,{scope:"string",begin:/[^)\s,''"{}]/,end:/(?=[)\s''"{}])/}]},ATTRIBUTE_SELECTOR_MODE:{scope:"selector-attr",begin:/\[/,end:/\]/,illegal:"$",contains:[v.APOS_STRING_MODE,v.QUOTE_STRING_MODE]},CSS_NUMBER_MODE:{scope:"number",begin:w.concat(v.NUMBER_RE,w.optional(w.either(...t)))},CSS_IDENTIFIER:{match:/[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,relevance:0},CSS_VARIABLE:{scope:"attr",match:/--[A-Za-z0-9_-]+/},KEYFRAME_POSITION:{match:[/(?:^|[\s,{}])/,/(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/],scope:{2:"selector-tag"}}}})(l),b=n("[a-zA-Z-]","[a-zA-Z0-9_-]"),_=[l.APOS_STRING_MODE,l.QUOTE_STRING_MODE];return{name:"CSS",case_insensitive:!0,illegal:/[=|''\$]/,keywords:{keyframePosition:"from to"},classNameAliases:{keyframePosition:"selector-tag"},contains:[h.BLOCK_COMMENT,d(l,h),{begin:/-(webkit|moz|ms|o)-(?=[a-z])/},h.CSS_NUMBER_MODE,{className:"selector-id",begin:"#"+n("[A-Za-z0-9_-]","[A-Za-z0-9_-]"),relevance:0},{className:"selector-class",begin:"\\."+b,relevance:0},h.ATTRIBUTE_SELECTOR_MODE,{className:"selector-pseudo",variants:[{begin:":("+c.join("|")+")"},{begin:":(:)?("+r.join("|")+")"}]},h.CSS_VARIABLE,{className:"attribute",begin:"\\b("+g.join("|")+")\\b"},{begin:/:/,end:/[;}{]/,contains:[h.BLOCK_COMMENT,h.HEXCOLOR,h.IMPORTANT,h.CSS_NUMBER_MODE,h.UNICODE_RANGE,..._,h.URL_FUNCTION,h.FUNCTION_DISPATCH,h.CSS_IDENTIFIER]},s(l,h),{begin:p.lookahead(/@/),end:"[{;]",illegal:/:/,contains:[{className:"keyword",begin:/@-?\w[\w]*(-\w+)*/},{begin:/(?=[\s(/])/,endsWithParent:!0,excludeEnd:!0,keywords:{$pattern:/[a-z-]+/,keyword:"and or not only",attribute:a.join(" ")},contains:[h.BLOCK_COMMENT,{match:/\bselector(?=\()/,scope:"built_in"},{begin:/[a-z-]+(?=:)/,className:"attribute"},..._,h.CSS_NUMBER_MODE]}]},{className:"selector-tag",begin:"\\b("+i.join("|")+")\\b"}]}}})(),We=gt;var ut=(()=>{"use strict";let e="[A-Za-z$_][0-9A-Za-z$_]*",n=["as","in","of","if","for","while","finally","var","new","function","do","return","void","else","break","catch","instanceof","with","throw","case","default","try","switch","continue","typeof","delete","let","yield","const","class","debugger","async","await","static","import","from","export","extends","using"],t=["true","false","null","undefined","NaN","Infinity"],i=["Object","Function","Boolean","Symbol","Math","Date","Number","BigInt","String","RegExp","Array","Float32Array","Float64Array","Int8Array","Uint8Array","Uint8ClampedArray","Int16Array","Int32Array","Uint16Array","Uint32Array","BigInt64Array","BigUint64Array","Set","Map","WeakSet","WeakMap","ArrayBuffer","SharedArrayBuffer","Atomics","DataView","JSON","Promise","Generator","GeneratorFunction","AsyncFunction","Reflect","Proxy","Intl","WebAssembly"],s=["Error","EvalError","InternalError","RangeError","ReferenceError","SyntaxError","TypeError","URIError"],a=["setInterval","setTimeout","clearInterval","clearTimeout","require","exports","eval","isFinite","isNaN","parseFloat","parseInt","decodeURI","decodeURIComponent","encodeURI","encodeURIComponent","escape","unescape"],c=["arguments","this","super","console","window","document","localStorage","sessionStorage","module","self","global"],r=[].concat(a,i,s);return g=>{let o=g.regex,d=e,m={begin:/<[A-Za-z0-9\\._:-]+/,end:/\/[A-Za-z0-9\\._:-]+>|\/>/,isTrulyOpeningTag:(U,B)=>{let O=U[0].length+U.index,X=U.input[O];if(X==="<"||X===","||X==="[")return void B.ignoreMatch();let $;X===">"&&(((H,{after:K})=>{let Q="</"+H[0].slice(1);return H.input.indexOf(Q,K)!==-1})(U,{after:O})||B.ignoreMatch());let T=U.input.substring(O);(($=T.match(/^\s*=/))||($=T.match(/^\s+extends\s+/))&&$.index===0)&&B.ignoreMatch()}},l={$pattern:e,keyword:n,literal:t,built_in:r,"variable.language":c},p="[0-9](_?[0-9])*",h=`\\.(${p})`,b="0|[1-9](_?[0-9])*|0[0-7]*[89][0-9]*",_={className:"number",variants:[{begin:`(\\b(${b})((${h})|\\.)?|(${h}))[eE][+-]?(${p})\\b`},{begin:`\\b(${b})\\b((${h})\\b|\\.)?|(${h})\\b`},{begin:"\\b(0|[1-9](_?[0-9])*)n\\b"},{begin:"\\b0[xX][0-9a-fA-F](_?[0-9a-fA-F])*n?\\b"},{begin:"\\b0[bB][0-1](_?[0-1])*n?\\b"},{begin:"\\b0[oO][0-7](_?[0-7])*n?\\b"},{begin:"\\b0[0-7]+n?\\b"}],relevance:0},v={className:"subst",begin:"\\$\\{",end:"\\}",keywords:l,contains:[]},w={begin:".?html`",end:"",starts:{end:"`",returnEnd:!1,contains:[g.BACKSLASH_ESCAPE,v],subLanguage:"xml"}},u={begin:".?css`",end:"",starts:{end:"`",returnEnd:!1,contains:[g.BACKSLASH_ESCAPE,v],subLanguage:"css"}},f={begin:".?gql`",end:"",starts:{end:"`",returnEnd:!1,contains:[g.BACKSLASH_ESCAPE,v],subLanguage:"graphql"}},N={className:"string",begin:"`",end:"`",contains:[g.BACKSLASH_ESCAPE,v]},k={className:"comment",variants:[g.COMMENT(/\/\*\*(?!\/)/,"\\*/",{relevance:0,contains:[{begin:"(?=@[A-Za-z]+)",relevance:0,contains:[{className:"doctag",begin:"@[A-Za-z]+"},{className:"type",begin:"\\{",end:"\\}",excludeEnd:!0,excludeBegin:!0,relevance:0},{className:"variable",begin:d+"(?=\\s*(-)|$)",endsParent:!0,relevance:0},{begin:/(?=[^\n])\s/,relevance:0}]}]}),g.C_BLOCK_COMMENT_MODE,g.C_LINE_COMMENT_MODE]},E="("+g.RE_STARTERS_RE+"|\\b(case|return|throw)\\b)\\s*",A=[g.APOS_STRING_MODE,g.QUOTE_STRING_MODE,w,u,f,N,{match:/\$\d+/},_];v.contains=A.concat({begin:/\{/,end:/\}/,keywords:l,contains:["self",k,{match:/\+\+|--/,skip:!0},{begin:o.concat(E,/(?=\/)/),end:/(?=\S)/,keywords:"return throw case",contains:[k,g.inherit(g.REGEXP_MODE,{endsParent:!0})]}].concat(A)});let C=[].concat(k,v.contains),D=C.concat([{begin:/(\s*)\(/,end:/\)/,keywords:l,contains:["self"].concat(C)}]),M={className:"params",begin:/(\s*)\(/,end:/\)/,excludeBegin:!0,excludeEnd:!0,keywords:l,contains:D},L={variants:[{match:[/class/,/\s+/,d,/\s+/,/extends/,/\s+/,o.concat(d,"(",o.concat(/\./,d),")*")],scope:{1:"keyword",3:"title.class",5:"keyword",7:"title.class.inherited"}},{match:[/class/,/\s+/,d],scope:{1:"keyword",3:"title.class"}}]},P={relevance:0,match:o.either(/\bJSON/,/\b[A-Z][a-z]+([A-Z][a-z]*|\d[a-z]+|\d)*/,/\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/,/\b[A-Z]{2,}[a-z]+([A-Z][a-z]+|\d)*([A-Z][a-z]*)*/),scope:"title.class",keywords:{_:[...i,...s]}},q={variants:[{match:[/function/,/\s+/,d,/(?=\s*\()/]},{match:[/function/,/\s*(?=\()/]}],className:{1:"keyword",3:"title.function"},label:"func.def",contains:[M],illegal:/%/},ae={match:o.concat(/\b/,(W=[...a,"super","import","await"].map(U=>U+"\\s*\\("),o.concat("(?!",W.join("|"),")")),d,o.lookahead(/\s*\(/)),className:"title.function",relevance:0};var W;let G={begin:o.concat(/\./,o.lookahead(o.concat(d,/(?![0-9A-Za-z$_(])/))),end:d,excludeBegin:!0,keywords:"prototype",className:"property",relevance:0},Y={match:[/get|set/,/\s+/,d,/(?=\()/],className:{1:"keyword",3:"title.function"},contains:[{begin:/\(\)/},M]},Z="(\\([^()]*(\\([^()]*(\\([^()]*\\)[^()]*)*\\)[^()]*)*\\)|"+g.UNDERSCORE_IDENT_RE+")\\s*=>",J={match:[/const|var|let/,/\s+/,d,/\s*/,/=\s*/,/(async\s*)?/,o.lookahead(Z)],keywords:"async",className:{1:"keyword",3:"title.function"},contains:[M]};return{name:"JavaScript",aliases:["js","jsx","mjs","cjs"],keywords:l,exports:{PARAMS_CONTAINS:D,CLASS_REFERENCE:P,TEMPLATE_STRING:N},illegal:/#(?![$_A-Za-z])/,contains:[g.SHEBANG({label:"shebang",binary:"node",relevance:5}),{label:"use_strict",scope:"meta",relevance:10,match:/^[^\S\r\n\u2028\u2029]*[''"]use (strict|asm)[''"]/},g.APOS_STRING_MODE,g.QUOTE_STRING_MODE,w,u,f,N,k,{match:/\$\d+/},_,P,{scope:"attr",match:d+o.lookahead(":"),relevance:0},J,{begin:E,keywords:"return throw case",relevance:0,contains:[k,g.REGEXP_MODE,{className:"function",begin:Z,returnBegin:!0,end:"\\s*=>",contains:[{className:"params",variants:[{begin:g.UNDERSCORE_IDENT_RE,relevance:0},{className:null,begin:/\(\s*\)/,skip:!0},{begin:/(\s*)\(/,end:/\)/,excludeBegin:!0,excludeEnd:!0,keywords:l,contains:D}]}]},{begin:/,/,relevance:0},{match:/\s+/,relevance:0},{variants:[{begin:"<>",end:"</>"},{match:/<[A-Za-z0-9\\._:-]+\s*\/>/},{begin:m.begin,"on:begin":m.isTrulyOpeningTag,end:m.end}],subLanguage:"xml",contains:[{begin:m.begin,end:m.end,skip:!0,contains:["self"]}]}]},q,{beginKeywords:"while if switch catch for"},{begin:"\\b(?!function)"+g.UNDERSCORE_IDENT_RE+"\\([^()]*(\\([^()]*(\\([^()]*\\)[^()]*)*\\)[^()]*)*\\)\\s*\\{",returnBegin:!0,label:"func.def",contains:[M,g.inherit(g.TITLE_MODE,{begin:d,className:"title.function"})]},{match:/\.\.\./,relevance:0},G,{match:"\\$"+d,relevance:0},{match:[/\bconstructor(?=\s*\()/],className:{1:"title.function"},contains:[M]},ae,{relevance:0,match:/\b[A-Z][A-Z_0-9]+\b/,className:"variable.constant"},L,Y,{match:/\$[(.]/}]}}})(),Xe=ut;var bt=(()=>{"use strict";let e="[A-Za-z$_][0-9A-Za-z$_]*",n=["as","in","of","if","for","while","finally","var","new","function","do","return","void","else","break","catch","instanceof","with","throw","case","default","try","switch","continue","typeof","delete","let","yield","const","class","debugger","async","await","static","import","from","export","extends","using"],t=["true","false","null","undefined","NaN","Infinity"],i=["Object","Function","Boolean","Symbol","Math","Date","Number","BigInt","String","RegExp","Array","Float32Array","Float64Array","Int8Array","Uint8Array","Uint8ClampedArray","Int16Array","Int32Array","Uint16Array","Uint32Array","BigInt64Array","BigUint64Array","Set","Map","WeakSet","WeakMap","ArrayBuffer","SharedArrayBuffer","Atomics","DataView","JSON","Promise","Generator","GeneratorFunction","AsyncFunction","Reflect","Proxy","Intl","WebAssembly"],s=["Error","EvalError","InternalError","RangeError","ReferenceError","SyntaxError","TypeError","URIError"],a=["setInterval","setTimeout","clearInterval","clearTimeout","require","exports","eval","isFinite","isNaN","parseFloat","parseInt","decodeURI","decodeURIComponent","encodeURI","encodeURIComponent","escape","unescape"],c=["arguments","this","super","console","window","document","localStorage","sessionStorage","module","self","global"],r=[].concat(a,i,s);function g(o){let d=o.regex,m=e,l={begin:/<[A-Za-z0-9\\._:-]+/,end:/\/[A-Za-z0-9\\._:-]+>|\/>/,isTrulyOpeningTag:(B,O)=>{let X=B[0].length+B.index,$=B.input[X];if($==="<"||$===","||$==="[")return void O.ignoreMatch();let T;$===">"&&(((K,{after:Q})=>{let ee="</"+K[0].slice(1);return K.input.indexOf(ee,Q)!==-1})(B,{after:X})||O.ignoreMatch());let H=B.input.substring(X);((T=H.match(/^\s*=/))||(T=H.match(/^\s+extends\s+/))&&T.index===0)&&O.ignoreMatch()}},p={$pattern:e,keyword:n,literal:t,built_in:r,"variable.language":c},h="[0-9](_?[0-9])*",b=`\\.(${h})`,_="0|[1-9](_?[0-9])*|0[0-7]*[89][0-9]*",v={className:"number",variants:[{begin:`(\\b(${_})((${b})|\\.)?|(${b}))[eE][+-]?(${h})\\b`},{begin:`\\b(${_})\\b((${b})\\b|\\.)?|(${b})\\b`},{begin:"\\b(0|[1-9](_?[0-9])*)n\\b"},{begin:"\\b0[xX][0-9a-fA-F](_?[0-9a-fA-F])*n?\\b"},{begin:"\\b0[bB][0-1](_?[0-1])*n?\\b"},{begin:"\\b0[oO][0-7](_?[0-7])*n?\\b"},{begin:"\\b0[0-7]+n?\\b"}],relevance:0},w={className:"subst",begin:"\\$\\{",end:"\\}",keywords:p,contains:[]},u={begin:".?html`",end:"",starts:{end:"`",returnEnd:!1,contains:[o.BACKSLASH_ESCAPE,w],subLanguage:"xml"}},f={begin:".?css`",end:"",starts:{end:"`",returnEnd:!1,contains:[o.BACKSLASH_ESCAPE,w],subLanguage:"css"}},N={begin:".?gql`",end:"",starts:{end:"`",returnEnd:!1,contains:[o.BACKSLASH_ESCAPE,w],subLanguage:"graphql"}},k={className:"string",begin:"`",end:"`",contains:[o.BACKSLASH_ESCAPE,w]},E={className:"comment",variants:[o.COMMENT(/\/\*\*(?!\/)/,"\\*/",{relevance:0,contains:[{begin:"(?=@[A-Za-z]+)",relevance:0,contains:[{className:"doctag",begin:"@[A-Za-z]+"},{className:"type",begin:"\\{",end:"\\}",excludeEnd:!0,excludeBegin:!0,relevance:0},{className:"variable",begin:m+"(?=\\s*(-)|$)",endsParent:!0,relevance:0},{begin:/(?=[^\n])\s/,relevance:0}]}]}),o.C_BLOCK_COMMENT_MODE,o.C_LINE_COMMENT_MODE]},A="("+o.RE_STARTERS_RE+"|\\b(case|return|throw)\\b)\\s*",C=[o.APOS_STRING_MODE,o.QUOTE_STRING_MODE,u,f,N,k,{match:/\$\d+/},v];w.contains=C.concat({begin:/\{/,end:/\}/,keywords:p,contains:["self",E,{match:/\+\+|--/,skip:!0},{begin:d.concat(A,/(?=\/)/),end:/(?=\S)/,keywords:"return throw case",contains:[E,o.inherit(o.REGEXP_MODE,{endsParent:!0})]}].concat(C)});let D=[].concat(E,w.contains),M=D.concat([{begin:/(\s*)\(/,end:/\)/,keywords:p,contains:["self"].concat(D)}]),L={className:"params",begin:/(\s*)\(/,end:/\)/,excludeBegin:!0,excludeEnd:!0,keywords:p,contains:M},P={variants:[{match:[/class/,/\s+/,m,/\s+/,/extends/,/\s+/,d.concat(m,"(",d.concat(/\./,m),")*")],scope:{1:"keyword",3:"title.class",5:"keyword",7:"title.class.inherited"}},{match:[/class/,/\s+/,m],scope:{1:"keyword",3:"title.class"}}]},q={relevance:0,match:d.either(/\bJSON/,/\b[A-Z][a-z]+([A-Z][a-z]*|\d[a-z]+|\d)*/,/\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/,/\b[A-Z]{2,}[a-z]+([A-Z][a-z]+|\d)*([A-Z][a-z]*)*/),scope:"title.class",keywords:{_:[...i,...s]}},ae={variants:[{match:[/function/,/\s+/,m,/(?=\s*\()/]},{match:[/function/,/\s*(?=\()/]}],className:{1:"keyword",3:"title.function"},label:"func.def",contains:[L],illegal:/%/},W={match:d.concat(/\b/,(G=[...a,"super","import","await"].map(B=>B+"\\s*\\("),d.concat("(?!",G.join("|"),")")),m,d.lookahead(/\s*\(/)),className:"title.function",relevance:0};var G;let Y={begin:d.concat(/\./,d.lookahead(d.concat(m,/(?![0-9A-Za-z$_(])/))),end:m,excludeBegin:!0,keywords:"prototype",className:"property",relevance:0},Z={match:[/get|set/,/\s+/,m,/(?=\()/],className:{1:"keyword",3:"title.function"},contains:[{begin:/\(\)/},L]},J="(\\([^()]*(\\([^()]*(\\([^()]*\\)[^()]*)*\\)[^()]*)*\\)|"+o.UNDERSCORE_IDENT_RE+")\\s*=>",U={match:[/const|var|let/,/\s+/,m,/\s*/,/=\s*/,/(async\s*)?/,d.lookahead(J)],keywords:"async",className:{1:"keyword",3:"title.function"},contains:[L]};return{name:"JavaScript",aliases:["js","jsx","mjs","cjs"],keywords:p,exports:{PARAMS_CONTAINS:M,CLASS_REFERENCE:q,TEMPLATE_STRING:k},illegal:/#(?![$_A-Za-z])/,contains:[o.SHEBANG({label:"shebang",binary:"node",relevance:5}),{label:"use_strict",scope:"meta",relevance:10,match:/^[^\S\r\n\u2028\u2029]*[''"]use (strict|asm)[''"]/},o.APOS_STRING_MODE,o.QUOTE_STRING_MODE,u,f,N,k,E,{match:/\$\d+/},v,q,{scope:"attr",match:m+d.lookahead(":"),relevance:0},U,{begin:A,keywords:"return throw case",relevance:0,contains:[E,o.REGEXP_MODE,{className:"function",begin:J,returnBegin:!0,end:"\\s*=>",contains:[{className:"params",variants:[{begin:o.UNDERSCORE_IDENT_RE,relevance:0},{className:null,begin:/\(\s*\)/,skip:!0},{begin:/(\s*)\(/,end:/\)/,excludeBegin:!0,excludeEnd:!0,keywords:p,contains:M}]}]},{begin:/,/,relevance:0},{match:/\s+/,relevance:0},{variants:[{begin:"<>",end:"</>"},{match:/<[A-Za-z0-9\\._:-]+\s*\/>/},{begin:l.begin,"on:begin":l.isTrulyOpeningTag,end:l.end}],subLanguage:"xml",contains:[{begin:l.begin,end:l.end,skip:!0,contains:["self"]}]}]},ae,{beginKeywords:"while if switch catch for"},{begin:"\\b(?!function)"+o.UNDERSCORE_IDENT_RE+"\\([^()]*(\\([^()]*(\\([^()]*\\)[^()]*)*\\)[^()]*)*\\)\\s*\\{",returnBegin:!0,label:"func.def",contains:[L,o.inherit(o.TITLE_MODE,{begin:m,className:"title.function"})]},{match:/\.\.\./,relevance:0},Y,{match:"\\$"+m,relevance:0},{match:[/\bconstructor(?=\s*\()/],className:{1:"title.function"},contains:[L]},W,{relevance:0,match:/\b[A-Z][A-Z_0-9]+\b/,className:"variable.constant"},P,Z,{match:/\$[(.]/}]}}return o=>{let d=o.regex,m=g(o),l=e,p=["any","void","number","boolean","string","object","never","symbol","bigint","unknown"],h={begin:[/namespace/,/\s+/,o.IDENT_RE],beginScope:{1:"keyword",3:"title.class"}},b={beginKeywords:"interface",end:/\{/,excludeEnd:!0,keywords:{keyword:"interface extends",built_in:p},contains:[m.exports.CLASS_REFERENCE]},_={$pattern:e,keyword:n.concat(["type","interface","public","private","protected","implements","declare","abstract","readonly","enum","override","satisfies"]),literal:t,built_in:r.concat(p),"variable.language":c},v={className:"meta",begin:"@"+l},w=(E,A,C)=>{let D=E.contains.findIndex(M=>M.label===A);if(D===-1)throw Error("can not find mode to replace");E.contains.splice(D,1,C)};Object.assign(m.keywords,_),m.exports.PARAMS_CONTAINS.push(v);let u=m.contains.find(E=>E.scope==="attr"),f=Object.assign({},u,{match:d.concat(l,d.lookahead(/\s*\?:/))});m.exports.PARAMS_CONTAINS.push([m.exports.CLASS_REFERENCE,u,f]),m.contains=m.contains.concat([v,h,b,f]),w(m,"shebang",o.SHEBANG()),w(m,"use_strict",{scope:"meta",relevance:10,match:/^[^\S\r\n\u2028\u2029]*[''"]use strict[''"]/});let N=m.contains.find(E=>E.label==="func.def");N.relevance=0;let k={begin:/</,end:/>/,keywords:_,contains:[{match:/=>/},o.APOS_STRING_MODE,o.QUOTE_STRING_MODE,m.exports.TEMPLATE_STRING,m.exports.CLASS_REFERENCE,"self"]};return N.variants.unshift({match:[/function/,/\s+/,l,/(?=\s*<)/]}),N.contains.unshift(k),Object.assign(m,{name:"TypeScript",aliases:["ts","tsx","mts","cts"]}),m}})(),Qe=bt;var mt=(()=>{"use strict";let e={scope:"number",match:"([-+]?)(\\b0[xX][a-fA-F0-9]+|(\\b\\d+(\\.\\d*)?|\\.\\d+)([eE][-+]?\\d+)?)|NaN|[-+]?Infinity",relevance:0};return n=>{let t=["true","false","null"],i={scope:"literal",beginKeywords:t.join(" ")};return{name:"JSON",aliases:["jsonc","json5"],keywords:{literal:t},contains:[{className:"attr",begin:/(("(\\.|[^\\"\r\n])*")|(''(\\.|[^\\''\r\n])*''))(?=\s*:)/,relevance:1.01},{match:/[{}[\],:]/,className:"punctuation",relevance:0},n.APOS_STRING_MODE,n.QUOTE_STRING_MODE,i,e,n.C_LINE_COMMENT_MODE,n.C_BLOCK_COMMENT_MODE],illegal:"\\S"}}})(),Ve=mt;var pt=(()=>{"use strict";return e=>{let n={begin:/<\/?[A-Za-z_]/,end:">",subLanguage:"xml",relevance:0},t=/(?:(?:data|javascript|mailto):|[A-Za-z][A-Za-z0-9+.-]*:\/\/)/y,i={};function s(l,p){return{data:i,begin:/\[/,relevance:p,"on:begin":(h,b)=>{let{index:_}=h,{data:v}=b;(v.input!==h.input||_<v.line.start||_>=v.line.end)&&(v.line=((u,f)=>{let N={reference:-1,absolute:-1,relative:-1,any:-1},k=Object.assign({},N),E=f;for(;E<u.length&&!/[\n\r\u2028\u2029]/.test(u[E]);E++)if(u[E]==="]"){if(N.reference=k.reference,u[E+1]==="["&&(k.reference=E),u[E+1]!=="(")continue;k.any=E,t.lastIndex=E+2,t.test(u)&&(k.absolute=E),/[./?&#]/.test(u[E+2])&&(k.relative=E)}else u[E]===")"&&(N.any=k.any,N.absolute=k.absolute,N.relative=k.relative);return{start:f,end:E,last:N}})(h.input,_),v.input=h.input);let{last:w}=v.line;w[l]<_+(l==="any"?1:2)&&b.ignoreMatch()}}}let a={match:/\[/,relevance:0},c={variants:[s("reference",0),s("absolute",2),s("relative",1),s("any",0)],returnBegin:!0,contains:[{match:/\[(?=\])/},{className:"string",relevance:0,begin:"\\[",end:"\\]",excludeBegin:!0,returnEnd:!0},{className:"link",relevance:0,begin:"\\]\\(",end:"\\)",excludeBegin:!0,excludeEnd:!0},{className:"symbol",relevance:0,begin:"\\]\\[",end:"\\]",excludeBegin:!0,excludeEnd:!0}]},r={className:"strong",contains:[],variants:[{begin:/_{2}(?!\s)/,end:/_{2}/},{begin:/\*{2}(?!\s)/,end:/\*{2}/}]},g={className:"emphasis",contains:[],variants:[{begin:/\*(?![*\s])/,end:/\*/},{begin:/_(?![_\s])/,end:/_/,relevance:0}]},o=e.inherit(r,{contains:[]}),d=e.inherit(g,{contains:[]});r.contains.push(d),g.contains.push(o);let m=[n,c,a];return[r,g,o,d].forEach(l=>{l.contains=l.contains.concat(m)}),m=m.concat(r,g),{name:"Markdown",aliases:["md","mkdown","mkd"],contains:[{className:"section",variants:[{begin:"^#{1,6}",end:"$",contains:m},{begin:"(?=^.+?\\n[=-]{2,}$)",contains:[{begin:"^[=-]*$"},{begin:"^",end:"\\n",contains:m}]}]},n,{className:"bullet",begin:"^[ 	]*([*+-]|(\\d+\\.))(?=\\s+)",end:"\\s+",excludeEnd:!0},{match:/^ {0,3}([-*_])[ \t]*(?:\1[ \t]*){2,}$/},r,g,{className:"quote",begin:"^>\\s+",contains:m,end:"$"},{className:"code",variants:[{begin:/(`{3,})(?=[^`])/,end:/(`{3,})[ ]*/,"on:begin":(l,p)=>{p.data._beginLen=l[1].length},"on:end":(l,p)=>{l[1].length<p.data._beginLen&&p.ignoreMatch()}},{begin:/(~{3,})(?=[^~])/,end:/(~{3,})[ ]*/,"on:begin":(l,p)=>{p.data._beginLen=l[1].length},"on:end":(l,p)=>{l[1].length<p.data._beginLen&&p.ignoreMatch()}},{begin:"```",end:"```+[ ]*$"},{begin:"~~~",end:"~~~+[ ]*$"},{begin:"`.+?`"},{begin:"(?=^( {4}|\\t))",contains:[{begin:"^( {4}|\\t)",end:"(\\n)$"}],relevance:0}]},c,{begin:/^\[[^\n]+\]:/,returnBegin:!0,contains:[{className:"symbol",begin:/\[/,end:/\]/,excludeBegin:!0,excludeEnd:!0},{className:"link",begin:/:\s*/,end:/$/,excludeBegin:!0}]},a,{scope:"literal",match:/&([a-zA-Z0-9]+|#[0-9]{1,7}|#[Xx][0-9a-fA-F]{1,6});/}]}}})(),Je=pt;var ht=(()=>{"use strict";return e=>{let n=e.regex,t=/(r#)?/,i=n.concat(t,e.UNDERSCORE_IDENT_RE),s=n.concat(t,e.IDENT_RE),a={scope:"title.function.invoke",relevance:0,begin:n.concat(/\b/,/(?!(?:let|for|while|if|else|match)\b)/,s,n.lookahead(/\s*\(/))},c=[e.C_LINE_COMMENT_MODE,e.COMMENT("/\\*","\\*/",{contains:["self"]})],r="([ui](8|16|32|64|128|size)|f(16|32|64|128))?",g=["drop ","Copy","Send","Sized","Sync","Drop","Fn","FnMut","FnOnce","ToOwned","Clone","Debug","PartialEq","PartialOrd","Eq","Ord","AsRef","AsMut","Into","From","Default","Iterator","Extend","IntoIterator","DoubleEndedIterator","ExactSizeIterator","SliceConcatExt","ToString","assert!","assert_eq!","bitflags!","bytes!","cfg!","col!","concat!","concat_idents!","debug_assert!","debug_assert_eq!","env!","eprintln!","panic!","file!","format!","format_args!","include_bytes!","include_str!","line!","local_data_key!","module_path!","option_env!","print!","println!","select!","stringify!","try!","unimplemented!","unreachable!","vec!","write!","writeln!","macro_rules!","assert_ne!","debug_assert_ne!"],o=e.inherit(e.QUOTE_STRING_MODE,{begin:/b?"/,illegal:null}),d=e.END_SAME_AS_BEGIN({scope:"string",begin:/b?r(#{0,255})"/,end:/"(#{0,255})/}),m={scope:"string",begin:/b?''/,end:/''/,contains:[{scope:"char.escape",match:/\\(''|"|\\|\w|x\w{2}|u\w{4}|U\w{8})/}]},l=["i8","i16","i32","i64","i128","isize","u8","u16","u32","u64","u128","usize","f16","f32","f64","f128","str","char","bool","Box","Option","Result","String","Vec"];return{name:"Rust",aliases:["rs"],keywords:{$pattern:e.IDENT_RE+"!?",type:l,keyword:["abstract","as","async","await","become","box","break","const","continue","crate","do","dyn","else","enum","extern","false","final","fn","for","if","impl","in","let","loop","macro","match","mod","move","mut","override","priv","pub","raw","ref","return","self","Self","static","struct","super","trait","true","try","type","typeof","union","unsafe","unsized","use","virtual","where","while","yield"],literal:["true","false","Some","None","Ok","Err"],built_in:g},illegal:"</",contains:[e.C_LINE_COMMENT_MODE,e.COMMENT("/\\*","\\*/",{contains:["self"]}),o,{scope:"symbol",begin:/''[a-zA-Z_][a-zA-Z0-9_]*(?!'')/},d,m,{scope:"number",variants:[{begin:"\\b0b([01_]+)"+r},{begin:"\\b0o([0-7_]+)"+r},{begin:"\\b0x([A-Fa-f0-9_]+)"+r},{begin:"\\b(\\d[\\d_]*(\\.[0-9_]+)?([eE][+-]?[0-9_]+)?)"+r}],relevance:0},{begin:[/\bsafe/,/\s+/,/extern/],scope:{1:"keyword",3:"keyword"}},{begin:[/fn/,/\s+/,i],scope:{1:"keyword",3:"title.function"}},{scope:"meta",begin:"#!?\\[",end:"\\]",contains:[...c,o,d,m,{variants:[{begin:/\(/,end:/\)/},{begin:/\[/,end:/\]/},{begin:/\{/,end:/\}/}],contains:["self",...c,o,d,m]}]},{begin:[/let/,/\s+/,/(?:mut\s+)?/,i],scope:{1:"keyword",3:"keyword",4:"variable"}},{begin:[/for/,/\s+/,i,/\s+/,/in/],scope:{1:"keyword",3:"variable",5:"keyword"}},{begin:[/type/,/\s+/,i],scope:{1:"keyword",3:"title.class"}},{begin:[/(?:trait|enum|struct|union|impl|for)/,/\s+/,i],scope:{1:"keyword",3:"title.class"}},{begin:e.IDENT_RE+"::",keywords:{keyword:"Self",built_in:g,type:l}},{scope:"punctuation",begin:"->"},a]}}})(),Ye=ht;var ft=(()=>{"use strict";return e=>{let n="[a-z][a-zA-Z0-9_]*",t={className:"string",begin:"\\$.{1}"},i={className:"symbol",begin:"#"+e.UNDERSCORE_IDENT_RE};return{name:"Smalltalk",aliases:["st"],keywords:["self","super","nil","true","false","thisContext"],contains:[e.COMMENT(''"'',''"''),e.APOS_STRING_MODE,{className:"type",begin:"\\b[A-Z][A-Za-z0-9_]*",relevance:0},{begin:n+":",relevance:0},e.C_NUMBER_MODE,i,t,{begin:"\\|[ ]*"+n+"([ ]+"+n+")*[ ]*\\|",returnBegin:!0,end:/\|/,illegal:/\S/,contains:[{begin:"(\\|[ ]*)?"+n}]},{begin:"#\\(",end:"\\)",contains:[e.APOS_STRING_MODE,t,e.C_NUMBER_MODE,i]}]}}})(),en=ft;var _t=(()=>{"use strict";return e=>{let n=e.regex,t=/[\p{XID_Start}_]\p{XID_Continue}*/u,i=n.concat(t,"(?:",/[ \t]*\.[ \t]*/,t,")*"),s=n.concat(/[ \t]*/,n.either(n.concat(/(?:\.[ \t]*)*/,i,/[ \t]+/),/(?:\.[ \t]*)+/),/import\b/),a=["and","as","assert","async","await","break","case","class","continue","def","del","elif","else","except","finally","for","from","global","if","import","in","is","lambda","lazy","match","nonlocal|10","not","or","pass","raise","return","try","while","with","yield"],c={$pattern:/[A-Za-z]\w+|__\w+__/,keyword:a,built_in:["__import__","abs","aiter","all","anext","any","ascii","bin","bool","breakpoint","bytearray","bytes","callable","chr","classmethod","compile","complex","delattr","dict","dir","divmod","enumerate","eval","exec","filter","float","format","frozendict","frozenset","getattr","globals","hasattr","hash","help","hex","id","input","int","isinstance","issubclass","iter","len","list","locals","map","max","memoryview","min","next","object","oct","open","ord","pow","print","property","range","repr","reversed","round","sentinel","set","setattr","slice","sorted","staticmethod","str","sum","super","tuple","type","vars","zip"],literal:["__debug__","Ellipsis","False","None","NotImplemented","True"],type:["Any","Callable","Coroutine","Dict","List","Literal","Generic","Optional","Sequence","Set","Tuple","Type","Union"]},r={variants:[{match:[/^[ \t]{0,40}/,/>>> /],scope:{2:"meta"}},{match:/^\.\.\. /,scope:"meta"}]},g={className:"subst",begin:/\{/,end:/\}/,keywords:c,illegal:/#/},o={begin:/:/,end:/(?=\})/,contains:[]},d={begin:/\{/,end:/\}/,keywords:c,contains:[]},m={begin:/\(/,end:/\)/,keywords:c,contains:[]},l={begin:/\[/,end:/\]/,keywords:c,contains:[]},p={begin:/\{\{/,relevance:0},h={begin:/\\[^{]/},b={begin:/\\N\{[^{}\n]*\}/},_={className:"string",contains:[e.BACKSLASH_ESCAPE],variants:[{begin:/([uU]|[bB]|[rR]|[bB][rR]|[rR][bB])?''''''/,end:/''''''/,contains:[e.BACKSLASH_ESCAPE,r],relevance:10},{begin:/([uU]|[bB]|[rR]|[bB][rR]|[rR][bB])?"""/,end:/"""/,contains:[e.BACKSLASH_ESCAPE,r],relevance:10},{begin:/[fFtT]''''''/,end:/''''''/,contains:[b,h,r,p,g]},{begin:/[fFtT]"""/,end:/"""/,contains:[b,h,r,p,g]},{begin:/([fFtT][rR]|[rR][fFtT])''''''/,end:/''''''/,contains:[h,r,p,g]},{begin:/([fFtT][rR]|[rR][fFtT])"""/,end:/"""/,contains:[h,r,p,g]},{begin:/([uU]|[rR])''/,end:/''/,relevance:10},{begin:/([uU]|[rR])"/,end:/"/,relevance:10},{begin:/([bB]|[bB][rR]|[rR][bB])''/,end:/''/},{begin:/([bB]|[bB][rR]|[rR][bB])"/,end:/"/},{begin:/[fFtT]''/,end:/''/,contains:[b,h,p,g]},{begin:/[fFtT]"/,end:/"/,contains:[b,h,p,g]},{begin:/([fFtT][rR]|[rR][fFtT])''/,end:/''/,contains:[h,p,g]},{begin:/([fFtT][rR]|[rR][fFtT])"/,end:/"/,contains:[h,p,g]},e.APOS_STRING_MODE,e.QUOTE_STRING_MODE]},v="[0-9](_?[0-9])*",w=`(\\b(${v}))?\\.(${v})|\\b(${v})\\.`,u="\\b|"+a.join("|"),f={className:"number",relevance:0,variants:[{begin:`(\\b(${v})|(${w}))[eE][+-]?(${v})[jJ]?(?=${u})`},{begin:`(${w})[jJ]?`},{begin:`\\b([1-9](_?[0-9])*|0+(_?0)*)[lLjJ]?(?=${u})`},{begin:`\\b0[bB](_?[01])+[lL]?(?=${u})`},{begin:`\\b0[oO](_?[0-7])+[lL]?(?=${u})`},{begin:`\\b0[xX](_?[0-9a-fA-F])+[lL]?(?=${u})`},{begin:`\\b(${v})[jJ](?=${u})`}]},N={className:"comment",begin:n.lookahead(/# type:/),end:/$/,keywords:c,contains:[{begin:/# type:/},{begin:/#/,end:/\b\B/,endsWithParent:!0}]},k={className:"params",variants:[{className:"",begin:/\(\s*\)/,skip:!0},{begin:/\(/,end:/\)/,excludeBegin:!0,excludeEnd:!0,keywords:c,contains:["self",r,f,_,e.HASH_COMMENT_MODE]}]};return o.contains=[g,f],m.contains=["self",l,d,_,f,r],l.contains=["self",m,d,_,f,r],d.contains=["self",m,l,_,f,r],g.contains=[o,m,l,d,_,f,r],{name:"Python",aliases:["py","gyp","ipython"],unicodeRegex:!0,keywords:c,illegal:/(<\/|\?)|=>/,contains:[r,f,{scope:"variable.language",match:/\bself\b/},{beginKeywords:"if",relevance:0},{match:/\bor\b/,scope:"keyword"},{begin:n.either(/\bimport\b/,n.concat(/\bfrom\b/,n.lookahead(s))),end:/$/,keywords:"from import as",contains:[e.HASH_COMMENT_MODE]},{match:[/\./,t,/(?=\s*\()/],scope:{2:"title.function.invoke"}},{match:[/\./,t,/(?!\s*[\(\[])/],scope:{2:"property"}},_,N,e.HASH_COMMENT_MODE,{match:[/\bdef/,/\s+/,t],scope:{1:"keyword",3:"title.function"},contains:[k]},{variants:[{match:[/\bclass/,/\s+/,t,/\s*/,/\(\s*/,t,/\s*\)/]},{match:[/\bclass/,/\s+/,t]}],scope:{1:"keyword",3:"title.class",6:"title.class.inherited"}},{className:"meta",begin:/^[\t ]*@/,end:/(?=#)|$/,contains:[f,k,_]}]}}})(),nn=_t;var Et=(()=>{"use strict";var e="[0-9](_*[0-9])*",n=`\\.(${e})`,t="[0-9a-fA-F](_*[0-9a-fA-F])*",i={className:"number",variants:[{begin:`(\\b(${e})((${n})|\\.)?|(${n}))[eE][+-]?(${e})[fFdD]?\\b`},{begin:`\\b(${e})((${n})[fFdD]?\\b|\\.([fFdD]\\b)?)`},{begin:`(${n})[fFdD]?\\b`},{begin:`\\b(${e})[fFdD]\\b`},{begin:`\\b0[xX]((${t})\\.?|(${t})?\\.(${t}))[pP][+-]?(${e})[fFdD]?\\b`},{begin:"\\b(0|[1-9](_*[0-9])*)[lL]?\\b"},{begin:`\\b0[xX](${t})[lL]?\\b`},{begin:"\\b0(_*[0-7])*[lL]?\\b"},{begin:"\\b0[bB][01](_*[01])*[lL]?\\b"}],relevance:0};function s(a,c,r){return r===-1?"":a.replace(c,g=>s(a,c,r-1))}return a=>{let c=a.regex,r="[\xC0-\u02B8a-zA-Z_$][\xC0-\u02B8a-zA-Z_$0-9]*",g="(?:(?:\\s*\\[\\s*])+)?",o=r+"(?:\\."+r+")*<@@@>"+g,d="(?:\\?(?:\\s+(?:extends|super)\\s+"+o+")?|"+o+")",m=s("(?:\\s*<\\s*"+d+"(?:\\s*,\\s*"+d+")*\\s*>)?",/<@@@>/g,2),l={keyword:["synchronized","abstract","private","var","static","if","const ","for","while","strictfp","finally","protected","import","native","final","void","enum","else","break","transient","catch","instanceof","volatile","case","assert","package","default","public","try","switch","continue","throws","protected","public","private","module","requires","exports","do","sealed","yield","permits","goto","when"],literal:["false","true","null"],type:["char","boolean","long","float","int","byte","short","double"],built_in:["super","this"]},p={className:"meta",begin:"@"+r,contains:[{begin:/\(/,end:/\)/,contains:["self"]}]},h={className:"params",begin:/\(/,end:/\)/,keywords:l,relevance:0,contains:[a.C_BLOCK_COMMENT_MODE],endsParent:!0};return{name:"Java",aliases:["jsp"],keywords:l,illegal:/<\/|#/,contains:[a.COMMENT("/\\*\\*","\\*/",{relevance:0,contains:[{begin:/\w+@/,relevance:0},{className:"doctag",begin:"@[A-Za-z]+"}]}),{begin:/import java\.[a-z]+\./,keywords:"import",relevance:2},a.C_LINE_COMMENT_MODE,a.C_BLOCK_COMMENT_MODE,{begin:/"""/,end:/"""/,className:"string",contains:[a.BACKSLASH_ESCAPE]},a.APOS_STRING_MODE,a.QUOTE_STRING_MODE,{match:[/\b(?:class|interface|enum|extends|implements|new)/,/\s+/,r],className:{1:"keyword",3:"title.class"}},{match:/non-sealed/,scope:"keyword"},{beginKeywords:"new throw return else yield assert",relevance:0},{begin:[r,c.concat(m,g,/\s+/),r,g,/\s*/,/=(?!=)/],className:{1:"type",3:"variable",6:"operator"}},{begin:[/record/,/\s+/,r],className:{1:"keyword",3:"title.class"},contains:[h,a.C_LINE_COMMENT_MODE,a.C_BLOCK_COMMENT_MODE]},{begin:[r,c.concat(m,g,/\s+/),r,/\s*(?=\()/],className:{1:"type",3:"title.function"},keywords:l,contains:[{className:"params",begin:/\(/,end:/\)/,keywords:l,relevance:0,contains:[p,a.APOS_STRING_MODE,a.QUOTE_STRING_MODE,i,a.C_BLOCK_COMMENT_MODE]},a.C_LINE_COMMENT_MODE,a.C_BLOCK_COMMENT_MODE]},i,p]}}})(),tn=Et;var vt=(()=>{"use strict";return e=>{let n=e.regex,t={keyword:["break","case","chan","const","continue","default","defer","else","fallthrough","for","func","go","goto","if","import","interface","map","package","range","return","select","struct","switch","type","var"],type:["any","bool","byte","comparable","complex64","complex128","error","float32","float64","int8","int16","int32","int64","string","uint8","uint16","uint32","uint64","int","uint","uintptr","rune"],literal:["true","false","iota","nil"],built_in:["append","cap","clear","close","complex","copy","imag","len","make","max","min","new","panic","print","println","real","recover","delete"]},i={scope:"params",begin:/\(/,end:/\)/,endsParent:!0,keywords:t,illegal:/["'']/},s=e.inherit(i,{begin:n.concat(/\(/,n.lookahead(/[^)]+\)\s*(?!func\b)[a-zA-Z_]\w*\s*\(/)),endsParent:!1});return{name:"Go",aliases:["golang"],keywords:t,illegal:"</",contains:[e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE,{className:"string",variants:[e.QUOTE_STRING_MODE,e.APOS_STRING_MODE,{begin:"`",end:"`"}]},{className:"number",variants:[{match:/-?\b0[xX]\.[a-fA-F0-9](_?[a-fA-F0-9])*[pP][+-]?\d(_?\d)*i?/,relevance:0},{match:/-?\b0[xX](_?[a-fA-F0-9])+((\.([a-fA-F0-9](_?[a-fA-F0-9])*)?)?[pP][+-]?\d(_?\d)*)?i?/,relevance:0},{match:/-?\b0[oO](_?[0-7])*i?/,relevance:0},{match:/-?\b0[bB](_?[01])*i?/,relevance:0},{match:/-?\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?i?/,relevance:0},{match:/-?\b\d(_?\d)*(\.(\d(_?\d)*)?)?([eE][+-]?\d(_?\d)*)?i?/,relevance:0}]},{begin:/:=/},{className:"function",beginKeywords:"func",end:"\\s*(\\{|$)",excludeEnd:!0,contains:[s,e.TITLE_MODE,i]}]}}})(),an=vt;var yt=(()=>{"use strict";return e=>{let n=e.regex,t=e.COMMENT("//","$",{contains:[{begin:/\\\n/}]}),i="decltype\\(auto\\)",s="[a-zA-Z_]\\w*::",a="("+i+"|"+n.optional(s)+"[a-zA-Z_]\\w*"+n.optional("<[^<>]+>")+")",c={className:"type",variants:[{begin:"\\b[a-z\\d_]*_t\\b"},{match:n.concat(/\batomic_/,n.either("bool","char","schar","uchar","short","ushort","int","uint","long","ulong","llong","ullong","char16_t","char32_t","wchar_t","int_least8_t","uint_least8_t","int_least16_t","uint_least16_t","int_least32_t","uint_least32_t","int_least64_t","uint_least64_t","int_fast8_t","uint_fast8_t","int_fast16_t","uint_fast16_t","int_fast32_t","uint_fast32_t","int_fast64_t","uint_fast64_t","intptr_t","uintptr_t","size_t","ptrdiff_t","intmax_t","uintmax_t"),/\b/)}]},r={className:"string",variants:[{begin:''(u8?|U|L)?"'',end:''"'',illegal:"\\n",contains:[e.BACKSLASH_ESCAPE]},{begin:"(u8?|U|L)?''(\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4,8}|[0-7]{3}|\\S)|.)",end:"''",illegal:"."},e.END_SAME_AS_BEGIN({begin:/(?:u8?|U|L)?R"([^()\\\s"]{0,16})\(/,end:/\)([^()\\\s"]{0,16})"/})]},g={className:"number",variants:[{match:/\b(0b[01'']+)/},{match:/(-?)\b([\d'']+(\.[\d'']*)?|\.[\d'']+)((ll|LL|l|L)(u|U)?|(u|U)(ll|LL|l|L)?|f|F|b|B)/},{match:/(-?)\b(0[xX][a-fA-F0-9]+(?:''[a-fA-F0-9]+)*(?:\.[a-fA-F0-9]*(?:''[a-fA-F0-9]*)*)?(?:[pP][-+]?[0-9]+)?(l|L)?(u|U)?)/},{match:/(-?)\b\d+(?:''\d+)*(?:\.\d*(?:''\d*)*)?(?:[eE][-+]?\d+)?/}],relevance:0},o=[{begin:/\\\n/,relevance:0},e.inherit(r,{className:"string"}),t,e.C_BLOCK_COMMENT_MODE],d={scope:"meta",begin:/#\s*include\b/,end:/$/,keywords:{keyword:"include"},contains:[{begin:/\\\n/},r,{scope:"string",begin:/<.*?>/},t,e.C_BLOCK_COMMENT_MODE]},m={className:"meta",end:/$/,keywords:{keyword:"if else elif endif define undef warning error line pragma _Pragma ifdef ifndef elifdef elifndef include"},variants:[{begin:/#\s*define\b/,contains:[{scope:"number",begin:/[+-]?\b[0-9](?:''?[0-9])*(?:''\\\n[0-9](?:''?[0-9])*)+/},g,...o]},{begin:/#\s*[a-z]+\b/,contains:[{begin:/[+-]?\b[0-9](?:''?[0-9])*(?:''\\\n[0-9](?:''?[0-9])*)*/},...o]}]},l=[d,m],p={className:"title",begin:n.optional(s)+e.IDENT_RE,relevance:0},h=n.optional(s)+e.IDENT_RE+"\\s*\\(",b={keyword:["asm","auto","break","case","continue","default","do","else","enum","extern","for","fortran","goto","if","inline","register","restrict","return","sizeof","typeof","typeof_unqual","struct","switch","typedef","union","volatile","while","_Alignas","_Alignof","_Atomic","_Generic","_Noreturn","_Static_assert","_Thread_local","alignas","alignof","noreturn","static_assert","thread_local","_Pragma"],type:["float","double","signed","unsigned","int","short","long","char","void","_Bool","_BitInt","_Complex","_Imaginary","_Decimal32","_Decimal64","_Decimal96","_Decimal128","_Decimal64x","_Decimal128x","_Float16","_Float32","_Float64","_Float128","_Float32x","_Float64x","_Float128x","const","static","constexpr","complex","bool","imaginary"],literal:["true","false","NULL"],built_in:["stdin","stdout","stderr","abort","abs","acos","asin","atan2","atan","calloc","ceil","cosh","cos","exit","exp","fabs","floor","fmod","fprintf","fputs","free","frexp","fscanf","isalnum","isalpha","iscntrl","isdigit","isgraph","islower","isprint","ispunct","isspace","isupper","isxdigit","tolower","toupper","labs","ldexp","log10","log","malloc","realloc","memchr","memcmp","memcpy","memset","modf","pow","printf","putchar","puts","scanf","sinh","sin","snprintf","sprintf","sqrt","sscanf","strcat","strchr","strcmp","strcpy","strcspn","strlen","strncat","strncmp","strncpy","strpbrk","strrchr","strspn","strstr","tanh","tan","vfprintf","vprintf","vsprintf"]},_=[...l,c,t,e.C_BLOCK_COMMENT_MODE,g,r],v={variants:[{begin:/=/,end:/;/},{begin:/\(/,end:/\)/},{beginKeywords:"new throw return else",end:/;/}],keywords:b,contains:_.concat([{begin:/\(/,end:/\)/,keywords:b,contains:_.concat(["self"]),relevance:0}]),relevance:0},w={begin:"("+a+"[\\*&\\s]+){1,12}"+h,returnBegin:!0,end:/[{;=]/,excludeEnd:!0,keywords:b,illegal:/[^\w\s\*&:<>.]/,contains:[{begin:i,keywords:b,relevance:0},{begin:h,returnBegin:!0,contains:[e.inherit(p,{className:"title.function"})],relevance:0},{relevance:0,match:/,/},{className:"params",begin:/\(/,end:/\)/,keywords:b,relevance:0,contains:[t,e.C_BLOCK_COMMENT_MODE,r,g,c,{begin:/\(/,end:/\)/,keywords:b,relevance:0,contains:["self",t,e.C_BLOCK_COMMENT_MODE,r,g,c]}]},c,t,e.C_BLOCK_COMMENT_MODE,...l]};return{name:"C",aliases:["h"],keywords:b,disableAutodetect:!0,illegal:"</",contains:[].concat(v,w,_,[...l,{begin:e.IDENT_RE+"::",keywords:b},{className:"class",beginKeywords:"enum class struct union",end:/[{;:<>=]/,contains:[{beginKeywords:"final class struct"},e.TITLE_MODE]}]),exports:{preprocessor:m,strings:r,keywords:b}}}})(),rn=yt;var wt=(()=>{"use strict";return e=>{let n=e.regex,t=e.COMMENT("//","$",{contains:[{begin:/\\\n/}]}),i="decltype\\(auto\\)",s="[a-zA-Z_]\\w*::",a="(?!struct)("+i+"|"+n.optional(s)+"[a-zA-Z_]\\w*"+n.optional("<[^<>]+>")+")",c={className:"type",begin:"\\b[a-z\\d_]*_t\\b"},r={className:"string",variants:[{begin:''(u8?|U|L)?"'',end:''"'',illegal:"\\n",contains:[e.BACKSLASH_ESCAPE]},{begin:"(u8?|U|L)?''(\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4,8}|[0-7]{3}|\\S)|.)",end:"''",illegal:"."},e.END_SAME_AS_BEGIN({begin:/(?:u8?|U|L)?R"([^()\\\s"]{0,16})\(/,end:/\)([^()\\\s"]{0,16})"/})]},g={className:"number",variants:[{begin:"[+-]?(?:(?:\\b[0-9](?:''?[0-9])*\\.(?:[0-9](?:''?[0-9])*)?|\\.[0-9](?:''?[0-9])*)(?:[Ee][+-]?[0-9](?:''?[0-9])*)?|\\b[0-9](?:''?[0-9])*[Ee][+-]?[0-9](?:''?[0-9])*|\\b0[Xx](?:[0-9A-Fa-f](?:''?[0-9A-Fa-f])*(?:\\.(?:[0-9A-Fa-f](?:''?[0-9A-Fa-f])*)?)?|\\.[0-9A-Fa-f](?:''?[0-9A-Fa-f])*)[Pp][+-]?[0-9](?:''?[0-9])*)(?:[Ff](?:16|32|64|128)?|(BF|bf)16|[Ll]|)"},{begin:"[+-]?\\b(?:0[Bb][01](?:''?[01])*|0[Xx][0-9A-Fa-f](?:''?[0-9A-Fa-f])*|0(?:''?[0-7])*|[1-9](?:''?[0-9])*)(?:[Uu](?:LL?|ll?)|[Uu][Zz]?|(?:LL?|ll?)[Uu]?|[Zz][Uu]|)"}],relevance:0},o={scope:"meta",begin:/#\s*include\b/,end:/$/,keywords:["include"],contains:[{begin:/\\\n/},r,{scope:"string",begin:/<.*?>/},t,e.C_BLOCK_COMMENT_MODE]},d=[{begin:/\\\n/,relevance:0},e.inherit(r,{className:"string"}),t,e.C_BLOCK_COMMENT_MODE],m=[o,{className:"meta",end:/$/,keywords:["if","else","elif","embed","endif","define","undef","warning","error","line","pragma","_Pragma","ifdef","ifndef","elifdef","elifndef","include"],variants:[{begin:/#\s*define\b/,contains:[{scope:"number",begin:/[+-]?\b[0-9](?:''?[0-9])*(?:''\\\n[0-9](?:''?[0-9])*)+/},g,...d]},{begin:/#\s*[a-z]+\b/,contains:[{begin:/[+-]?\b[0-9](?:''?[0-9])*(?:''\\\n[0-9](?:''?[0-9])*)*/},...d]}]}],l={className:"title",begin:n.optional(s)+e.IDENT_RE,relevance:0},p=["alignas","alignof","and","and_eq","asm","atomic_cancel","atomic_commit","atomic_noexcept","auto","bitand","bitor","break","case","catch","class","co_await","co_return","co_yield","compl","concept","const_cast|10","consteval","constexpr","constinit","continue","contract_assert","decltype","default","delete","do","dynamic_cast|10","else","enum","explicit","export","extern","false","final","for","friend","goto","if","import","inline","module","mutable","namespace","new","noexcept","not","not_eq","nullptr","operator","or","or_eq","override","pre","private","protected","post","public","reflexpr","register","reinterpret_cast|10","requires","return","sizeof","static_assert","static_cast|10","struct","switch","synchronized","template","this","thread_local","throw","transaction_safe","transaction_safe_dynamic","true","try","typedef","typeid","typename","union","using","virtual","volatile","while","xor","xor_eq","_Atomic","_BitInt"],h=n.optional(s)+`\\b(?!(?:${p.map(N=>N.replace(/\|\d+/,"")).join("|")})\\b)`+e.IDENT_RE+"\\s*\\(",b={type:["bool","char","char16_t","char32_t","char8_t","double","float","int","long","short","void","wchar_t","unsigned","signed","const","static"],keyword:p,literal:["NULL","false","nullopt","nullptr","true"],built_in:["_Pragma"],_type_hints:["any","auto_ptr","barrier","binary_semaphore","bitset","complex","condition_variable","condition_variable_any","counting_semaphore","deque","false_type","flat_map","flat_set","future","imaginary","initializer_list","istringstream","jthread","latch","lock_guard","multimap","multiset","mutex","optional","ostringstream","packaged_task","pair","promise","priority_queue","queue","recursive_mutex","recursive_timed_mutex","scoped_lock","set","shared_future","shared_lock","shared_mutex","shared_timed_mutex","shared_ptr","stack","string_view","stringstream","timed_mutex","thread","true_type","tuple","unique_lock","unique_ptr","unordered_map","unordered_multimap","unordered_multiset","unordered_set","variant","vector","weak_ptr","wstring","wstring_view"]},_=n.either(...p.map(N=>N.replace(/\|\d+$/,""))),v={scope:"function.dispatch",keywords:{_hint:["abort","abs","acos","apply","as_const","asin","atan","atan2","calloc","ceil","cerr","cin","clog","cos","cosh","cout","declval","endl","exchange","exit","exp","fabs","floor","fmod","forward","fprintf","fputs","free","frexp","fscanf","future","invoke","isalnum","isalpha","iscntrl","isdigit","isgraph","islower","isprint","ispunct","isspace","isupper","isxdigit","labs","launder","ldexp","log","log10","make_pair","make_shared","make_shared_for_overwrite","make_tuple","make_unique","malloc","memchr","memcmp","memcpy","memset","modf","move","pow","printf","putchar","puts","realloc","scanf","sin","sinh","snprintf","sprintf","sqrt","sscanf","std","stderr","stdin","stdout","strcat","strchr","strcmp","strcpy","strcspn","strlen","strncat","strncmp","strncpy","strpbrk","strrchr","strspn","strstr","swap","tan","tanh","terminate","to_underlying","tolower","toupper","vfprintf","visit","vprintf","vsprintf"]},begin:n.concat(/\b/,`(?!${_}\\b)`,e.IDENT_RE,n.lookahead(/(<[^<>]+>|)\s*\(/))},w=[v,...m,c,t,e.C_BLOCK_COMMENT_MODE,g,r],u={variants:[{begin:/=/,end:/;/},{begin:/\(/,end:/\)/},{beginKeywords:"new throw return else",end:/;/}],keywords:b,contains:w.concat([{begin:/\(/,end:/\)/,keywords:b,contains:w.concat(["self"]),relevance:0}]),relevance:0},f={className:"function",begin:"("+a+"[\\*&\\s]+){1,12}"+h,returnBegin:!0,end:/[{;=]/,excludeEnd:!0,keywords:b,illegal:/[^\w\s\*&:<>.]/,contains:[{begin:i,keywords:b,relevance:0},{begin:h,returnBegin:!0,contains:[l],relevance:0},{begin:/::/,relevance:0},{begin:/:/,endsWithParent:!0,contains:[r,g]},{relevance:0,match:/,/},{className:"params",begin:/\(/,end:/\)/,keywords:b,relevance:0,contains:[t,e.C_BLOCK_COMMENT_MODE,r,g,c,{begin:/\(/,end:/\)/,keywords:b,relevance:0,contains:["self",t,e.C_BLOCK_COMMENT_MODE,r,g,c]}]},c,t,e.C_BLOCK_COMMENT_MODE,...m]};return{name:"C++",aliases:["cc","c++","h++","hpp","hh","hxx","cxx"],keywords:b,illegal:"</",classNameAliases:{"function.dispatch":"built_in"},contains:[].concat(u,f,v,w,[...m,{begin:"\\b(deque|list|queue|priority_queue|pair|stack|vector|map|set|bitset|multiset|multimap|unordered_map|unordered_set|unordered_multiset|unordered_multimap|array|tuple|optional|variant|function|flat_map|flat_set)\\s*<(?!<)",end:">",keywords:b,contains:["self",c]},{begin:e.IDENT_RE+"::",keywords:b},{match:[/\b(?:enum(?:\s+(?:class|struct))?|class|struct|union)/,/\s+/,/\w+/],className:{1:"keyword",3:"title.class"}}])}}})(),sn=wt;var Nt=(()=>{"use strict";return e=>{let n={keyword:["abstract","as","base","break","case","catch","class","const","continue","do","else","event","explicit","extern","finally","fixed","for","foreach","goto","if","implicit","in","interface","internal","is","lock","namespace","new","operator","out","override","params","private","protected","public","readonly","record","ref","return","scoped","sealed","sizeof","stackalloc","static","struct","switch","this","throw","try","typeof","unchecked","unsafe","using","virtual","void","volatile","while"].concat(["add","alias","and","ascending","args","async","await","by","descending","dynamic","equals","file","from","get","global","group","init","into","join","let","nameof","not","notnull","on","or","orderby","partial","record","remove","required","scoped","select","set","unmanaged","value|0","var","when","where","with","yield"]),built_in:["bool","byte","char","decimal","delegate","double","dynamic","enum","float","int","long","nint","nuint","object","sbyte","short","string","ulong","uint","ushort"],literal:["default","false","null","true"]},t=e.inherit(e.TITLE_MODE,{begin:"[a-zA-Z](\\.?\\w)*"}),i="\\d(_*\\d)*",s="([uU][lL]?|[lL][uU]?)?",a={className:"number",variants:[{begin:"\\b0[bB]_*[01](_*[01])*"+s},{begin:"(-?)\\b0[xX]_*[a-fA-F0-9](_*[a-fA-F0-9])*"+s},{begin:"(-?)(\\b"+i+"(\\.("+i+")?)?|\\."+i+")([eE][-+]?"+i+")?([fFdDmM]|[uU][lL]?|[lL][uU]?)?"}],relevance:0},c={className:"string",begin:''@"'',end:''"'',contains:[{begin:''""''}]},r=e.inherit(c,{illegal:/\n/}),g={className:"subst",begin:/\{/,end:/\}/,keywords:n},o=e.inherit(g,{illegal:/\n/}),d={className:"string",begin:/\$"/,end:''"'',illegal:/\n/,contains:[{begin:/\{\{/},{begin:/\}\}/},e.BACKSLASH_ESCAPE,o]},m={className:"string",begin:/\$@"/,end:''"'',contains:[{begin:/\{\{/},{begin:/\}\}/},{begin:''""''},g]},l=e.inherit(m,{illegal:/\n/,contains:[{begin:/\{\{/},{begin:/\}\}/},{begin:''""''},o]});g.contains=[m,d,c,e.APOS_STRING_MODE,e.QUOTE_STRING_MODE,a,e.C_BLOCK_COMMENT_MODE],o.contains=[l,d,r,e.APOS_STRING_MODE,e.QUOTE_STRING_MODE,a,e.inherit(e.C_BLOCK_COMMENT_MODE,{illegal:/\n/})];let p={variants:[{scope:"string",begin:/"""("*)(?!")(?:(?!"""\1(?!"))[^])*?"""\1(?!")/},m,d,c,e.APOS_STRING_MODE,e.QUOTE_STRING_MODE]},h={begin:"<",end:">",contains:[{beginKeywords:"in out"},t]},b=e.IDENT_RE+"(<"+e.IDENT_RE+"(\\s*,\\s*"+e.IDENT_RE+")*>)?(\\[\\])?",_={begin:"@"+e.IDENT_RE,relevance:0};return{name:"C#",aliases:["cs","c#"],keywords:n,illegal:/::/,contains:[e.COMMENT("///","$",{returnBegin:!0,contains:[{className:"doctag",variants:[{begin:"///",relevance:0},{begin:"<!--|-->"},{begin:"</?",end:">"}]}]}),e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE,{className:"meta",begin:"#",end:"$",keywords:{keyword:"if else elif endif define undef warning error line region endregion pragma checksum"}},p,a,{beginKeywords:"class interface",relevance:0,end:/[{;=]/,illegal:/[^\s:,]/,contains:[{beginKeywords:"where class"},t,h,e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE]},{beginKeywords:"namespace",relevance:0,end:/[{;=]/,illegal:/[^\s:]/,contains:[t,e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE]},{beginKeywords:"record",relevance:0,end:/[{;=]/,illegal:/[^\s:]/,contains:[t,h,e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE]},{scope:"meta",begin:/^[^\S\r\n\u2028\u2029]*\[(?=\w)/,excludeBegin:!0,end:/\]/,excludeEnd:!0,contains:[{className:"string",begin:/"/,end:/"/}]},{beginKeywords:"new return throw await else",relevance:0},{scope:"function",begin:"\\b("+b+"\\s+){1,10}"+e.IDENT_RE+"\\s*(<[^<>=]+>\\s*)?\\(",returnBegin:!0,end:/\s*[{;=]/,excludeEnd:!0,keywords:n,contains:[{beginKeywords:"public private protected static internal protected abstract async extern override unsafe virtual new sealed partial",relevance:0},{begin:e.IDENT_RE+"\\s*(<[^<>=]+>\\s*)?\\(",returnBegin:!0,contains:[e.TITLE_MODE,h],relevance:0},{match:/\(\)/},{className:"params",begin:/\(/,end:/\)/,excludeBegin:!0,excludeEnd:!0,keywords:n,relevance:0,contains:[p,a,e.C_BLOCK_COMMENT_MODE]},e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE]},_]}}})(),on=Nt;var xt=(()=>{"use strict";return e=>{let n=e.regex,t={},i={begin:/\$\{/,end:/\}/,contains:["self",{begin:/:-/,contains:[t]}]};Object.assign(t,{className:"variable",variants:[{begin:n.concat(/\$[\w\d#@][\w\d_]*/,"(?![\\w\\d])(?![$])")},i]});let s={className:"subst",begin:/\$\(/,end:/\)/,contains:[e.BACKSLASH_ESCAPE]},a=e.inherit(e.COMMENT(/#/,/$/),{"on:begin":(m,l)=>{if(m.index===0)return;let p=m.input[m.index-1];/\s/.test(p)||l.ignoreMatch()}}),c={begin:/<<-?\s*(?=\w+)/,starts:{contains:[e.END_SAME_AS_BEGIN({begin:/(\w+)/,end:/(\w+)/,className:"string"})]}},r={className:"string",begin:/"/,end:/"/,contains:[e.BACKSLASH_ESCAPE,t,s]};s.contains.push(r);let g={begin:/\$?\(\(/,end:/\)\)/,contains:[{begin:/\d+#[0-9a-f]+/,className:"number"},e.NUMBER_MODE,t]},o=e.SHEBANG({binary:"(fish|bash|zsh|sh|csh|ksh|tcsh|dash|scsh)",relevance:10}),d={scope:"function",begin:/\b\w+\s*\(\s*\)\s*\{/,returnBegin:!0,contains:[e.inherit(e.TITLE_MODE,{begin:/\w+/})],relevance:0};return{name:"Bash",aliases:["sh","zsh"],keywords:{$pattern:/\b[a-z][a-z0-9._-]+\b/,keyword:["if","then","else","elif","fi","time","for","while","until","in","do","done","case","esac","coproc","function","select"],literal:["true","false"],built_in:["break","cd","continue","eval","exec","exit","export","getopts","hash","pwd","readonly","return","shift","test","times","trap","umask","unset","alias","bind","builtin","caller","command","declare","echo","enable","help","let","local","logout","mapfile","printf","read","readarray","source","sudo","type","typeset","ulimit","unalias","set","shopt","autoload","bg","bindkey","bye","cap","chdir","clone","comparguments","compcall","compctl","compdescribe","compfiles","compgroups","compquote","comptags","comptry","compvalues","dirs","disable","disown","echotc","echoti","emulate","fc","fg","float","functions","getcap","getln","history","integer","jobs","kill","limit","log","noglob","popd","print","pushd","pushln","rehash","sched","setcap","setopt","stat","suspend","ttyctl","unfunction","unhash","unlimit","unsetopt","vared","wait","whence","where","which","zcompile","zformat","zftp","zle","zmodload","zparseopts","zprof","zpty","zregexparse","zsocket","zstyle","ztcp","chcon","chgrp","chown","chmod","cp","dd","df","dir","dircolors","ln","ls","mkdir","mkfifo","mknod","mktemp","mv","realpath","rm","rmdir","shred","sync","touch","truncate","vdir","b2sum","base32","base64","cat","cksum","comm","csplit","cut","expand","fmt","fold","head","join","md5sum","nl","numfmt","od","paste","ptx","pr","sha1sum","sha224sum","sha256sum","sha384sum","sha512sum","shuf","sort","split","sum","tac","tail","tr","tsort","unexpand","uniq","wc","arch","basename","chroot","date","dirname","du","echo","env","expr","factor","groups","hostid","id","link","logname","nice","nohup","nproc","pathchk","pinky","printenv","printf","pwd","readlink","runcon","seq","sleep","stat","stdbuf","stty","tee","test","timeout","tty","uname","unlink","uptime","users","who","whoami","yes"]},contains:[o,e.SHEBANG(),d,g,a,{match:[/\s/,/-{1,2}[\w-]+/],scope:{2:"attr"}},c,{match:/(\/[a-z._-]+)+/},r,{match:/\\"/},{className:"string",begin:/''/,end:/''/},{match:/\\''/},t]}}})(),cn=xt;var kt=(()=>{"use strict";return e=>{let n={$pattern:/-?[A-z\.\-]+\b/,keyword:"if else foreach return do while until elseif begin for trap data dynamicparam end break throw param continue finally in switch exit filter try process catch hidden static parameter",built_in:"ac asnp cat cd CFS chdir clc clear clhy cli clp cls clv cnsn compare copy cp cpi cpp curl cvpa dbp del diff dir dnsn ebp echo|0 epal epcsv epsn erase etsn exsn fc fhx fl ft fw gal gbp gc gcb gci gcm gcs gdr gerr ghy gi gin gjb gl gm gmo gp gps gpv group gsn gsnp gsv gtz gu gv gwmi h history icm iex ihy ii ipal ipcsv ipmo ipsn irm ise iwmi iwr kill lp ls man md measure mi mount move mp mv nal ndr ni nmo npssc nsn nv ogv oh popd ps pushd pwd r rbp rcjb rcsn rd rdr ren ri rjb rm rmdir rmo rni rnp rp rsn rsnp rujb rv rvpa rwmi sajb sal saps sasv sbp sc scb select set shcm si sl sleep sls sort sp spjb spps spsv start stz sujb sv swmi tee trcm type wget where wjb write"},t={begin:"`[\\s\\S]",relevance:0},i={className:"variable",variants:[{begin:/\$\B/},{className:"keyword",begin:/\$this/},{begin:/\$[\w\d][\w\d_:]*/}]},s={className:"string",variants:[{begin:/"/,end:/"/},{begin:/@"/,end:/^"@/}],contains:[t,i,{className:"variable",begin:/\$[A-z]/,end:/[^A-z]/}]},a={className:"string",variants:[{begin:/''/,end:/''/},{begin:/@''/,end:/^''@/}]},c=e.inherit(e.COMMENT(null,null),{variants:[{begin:/#/,end:/$/},{begin:/<#/,end:/#>/}],contains:[{className:"doctag",variants:[{begin:/\.(synopsis|description|example|inputs|outputs|notes|link|component|role|functionality)/},{begin:/\.(parameter|forwardhelptargetname|forwardhelpcategory|remotehelprunspace|externalhelp)\s+\S+/}]}]}),r={className:"class",beginKeywords:"class enum",end:/\s*[{]/,excludeEnd:!0,relevance:0,contains:[e.TITLE_MODE]},g={className:"function",begin:/function\s+/,end:/\s*\{|$/,excludeEnd:!0,returnBegin:!0,relevance:0,contains:[{begin:"function",relevance:0,className:"keyword"},{className:"title",begin:/\w[\w\d]*((-)[\w\d]+)*/,relevance:0},{begin:/\(/,end:/\)/,className:"params",relevance:0,contains:[i]}]},o={begin:/using\s/,end:/$/,returnBegin:!0,contains:[s,a,{className:"keyword",begin:/(using|assembly|command|module|namespace|type)/}]},d=/[\w., \t+]/,m=e.regex.concat(/\[/,e.regex.anyNumberOfTimes(d),/\]/),l=e.regex.concat(/\[/,e.regex.anyNumberOfTimes(e.regex.either(d,m)),/\]/),p=e.regex.concat(/\[/,e.regex.anyNumberOfTimes(e.regex.either(d,l)),/\]/),h={scope:"function",begin:e.regex.concat(p,/\s*\w+ ?\(/),end:/$/,returnBegin:!0,contains:[{className:"keyword",begin:"(".concat(n.keyword.toString().replace(/\s/g,"|"),")\\b"),endsParent:!0,relevance:0},e.inherit(e.TITLE_MODE,{endsParent:!0})]},b=[h,c,t,e.NUMBER_MODE,s,a,{className:"built_in",variants:[{begin:"(Add|Clear|Close|Copy|Enter|Exit|Find|Format|Get|Hide|Join|Lock|Move|New|Open|Optimize|Pop|Push|Redo|Remove|Rename|Reset|Resize|Search|Select|Set|Show|Skip|Split|Step|Switch|Undo|Unlock|Watch|Backup|Checkpoint|Compare|Compress|Convert|ConvertFrom|ConvertTo|Dismount|Edit|Expand|Export|Group|Import|Initialize|Limit|Merge|Mount|Out|Publish|Restore|Save|Sync|Unpublish|Update|Approve|Assert|Build|Complete|Confirm|Deny|Deploy|Disable|Enable|Install|Invoke|Register|Request|Restart|Resume|Start|Stop|Submit|Suspend|Uninstall|Unregister|Wait|Debug|Measure|Ping|Repair|Resolve|Test|Trace|Connect|Disconnect|Read|Receive|Send|Write|Block|Grant|Protect|Revoke|Unblock|Unprotect|Use|ForEach|Sort|Tee|Where)+(-)[\\w\\d]+"}]},i,{className:"literal",begin:/\$(null|true|false)\b/},{className:"selector-tag",begin:/@\B/,relevance:0}],_={begin:/\[/,end:/\]/,excludeBegin:!0,excludeEnd:!0,relevance:0,contains:[].concat("self",b,{begin:"(string|char|byte|int|long|bool|decimal|single|double|DateTime|xml|array|hashtable|void)",className:"built_in",relevance:0},{className:"type",begin:/[\.\w\d]+/,relevance:0})};return h.contains.unshift(_),{name:"PowerShell",aliases:["pwsh","ps","ps1"],case_insensitive:!0,keywords:n,contains:b.concat(r,g,o,{variants:[{className:"operator",begin:"(-and|-as|-band|-bnot|-bor|-bxor|-casesensitive|-ccontains|-ceq|-cge|-cgt|-cle|-clike|-clt|-cmatch|-cne|-cnotcontains|-cnotlike|-cnotmatch|-contains|-creplace|-csplit|-eq|-exact|-f|-file|-ge|-gt|-icontains|-ieq|-ige|-igt|-ile|-ilike|-ilt|-imatch|-in|-ine|-inotcontains|-inotlike|-inotmatch|-ireplace|-is|-isnot|-isplit|-join|-le|-like|-lt|-match|-ne|-not|-notcontains|-notin|-notlike|-notmatch|-or|-regex|-replace|-shl|-shr|-split|-wildcard|-xor)\\b"},{className:"literal",begin:/(-){1,2}[\w\d-]+/,relevance:0}]},_)}}})(),ln=kt;var Ot=(()=>{"use strict";return e=>{let n=e.regex,t=e.COMMENT("--","$"),i=["abs","acos","array_agg","asin","atan","avg","cast","ceil","ceiling","coalesce","corr","cos","cosh","count","covar_pop","covar_samp","cume_dist","dense_rank","deref","element","exp","extract","first_value","floor","json_array","json_arrayagg","json_exists","json_object","json_objectagg","json_query","json_table","json_table_primitive","json_value","lag","last_value","lead","listagg","ln","log","log10","lower","max","min","mod","nth_value","ntile","nullif","percent_rank","percentile_cont","percentile_disc","position","position_regex","power","rank","regr_avgx","regr_avgy","regr_count","regr_intercept","regr_r2","regr_slope","regr_sxx","regr_sxy","regr_syy","row_number","sin","sinh","sqrt","stddev_pop","stddev_samp","substring","substring_regex","sum","tan","tanh","translate","translate_regex","treat","trim","trim_array","unnest","upper","value_of","var_pop","var_samp","width_bucket"],s=i,a=["abs","acos","all","allocate","alter","and","any","are","array","array_agg","array_max_cardinality","as","asensitive","asin","asymmetric","at","atan","atomic","authorization","avg","begin","begin_frame","begin_partition","between","bigint","binary","blob","boolean","both","by","call","called","cardinality","cascaded","case","cast","ceil","ceiling","char","char_length","character","character_length","check","classifier","clob","close","coalesce","collate","collect","column","commit","condition","connect","constraint","contains","convert","copy","corr","corresponding","cos","cosh","count","covar_pop","covar_samp","create","cross","cube","cume_dist","current","current_catalog","current_date","current_default_transform_group","current_path","current_role","current_row","current_schema","current_time","current_timestamp","current_path","current_role","current_transform_group_for_type","current_user","cursor","cycle","date","day","deallocate","dec","decimal","decfloat","declare","default","define","delete","dense_rank","deref","describe","deterministic","disconnect","distinct","double","drop","dynamic","each","element","else","empty","end","end_frame","end_partition","end-exec","equals","escape","every","except","exec","execute","exists","exp","external","extract","false","fetch","filter","first_value","float","floor","for","foreign","frame_row","free","from","full","function","fusion","get","global","grant","group","grouping","groups","having","hold","hour","identity","in","indicator","initial","inner","inout","insensitive","insert","int","integer","intersect","intersection","interval","into","is","join","json_array","json_arrayagg","json_exists","json_object","json_objectagg","json_query","json_table","json_table_primitive","json_value","lag","language","large","last_value","lateral","lead","leading","left","like","like_regex","listagg","ln","local","localtime","localtimestamp","log","log10","lower","match","match_number","match_recognize","matches","max","member","merge","method","min","minute","mod","modifies","module","month","multiset","national","natural","nchar","nclob","new","no","none","normalize","not","nth_value","ntile","null","nullif","numeric","octet_length","occurrences_regex","of","offset","old","omit","on","one","only","open","or","order","out","outer","over","overlaps","overlay","parameter","partition","pattern","per","percent","percent_rank","percentile_cont","percentile_disc","period","portion","position","position_regex","power","precedes","precision","prepare","primary","procedure","ptf","range","rank","reads","real","recursive","ref","references","referencing","regr_avgx","regr_avgy","regr_count","regr_intercept","regr_r2","regr_slope","regr_sxx","regr_sxy","regr_syy","release","result","return","returns","revoke","right","rollback","rollup","row","row_number","rows","running","savepoint","scope","scroll","search","second","seek","select","sensitive","session_user","set","show","similar","sin","sinh","skip","smallint","some","specific","specifictype","sql","sqlexception","sqlstate","sqlwarning","sqrt","start","static","stddev_pop","stddev_samp","submultiset","subset","substring","substring_regex","succeeds","sum","symmetric","system","system_time","system_user","table","tablesample","tan","tanh","then","time","timestamp","timezone_hour","timezone_minute","to","trailing","translate","translate_regex","translation","treat","trigger","trim","trim_array","true","truncate","uescape","union","unique","unknown","unnest","update","upper","user","using","value","values","value_of","var_pop","var_samp","varbinary","varchar","varying","versioning","when","whenever","where","width_bucket","window","with","within","without","year","add","asc","collation","desc","final","first","last","view"].filter(o=>!i.includes(o)),c={match:n.concat(/\b/,n.either(...s),/\s*\(/),relevance:0,keywords:{built_in:s}};function r(o){return n.concat(/\b/,n.either(...o.map(d=>d.replace(/\s+/,"\\s+"))),/\b/)}let g={scope:"keyword",match:r(["create table","insert into","primary key","foreign key","not null","alter table","add constraint","grouping sets","on overflow","character set","respect nulls","ignore nulls","nulls first","nulls last","depth first","breadth first"]),relevance:0};return{name:"SQL",case_insensitive:!0,illegal:/[{}]|<\//,keywords:{$pattern:/\b[\w\.]+/,keyword:((o,{exceptions:d,when:m}={})=>{let l=m;return d=d||[],o.map(p=>p.match(/\|\d+$/)||d.includes(p)?p:l(p)?p+"|0":p)})(a,{when:o=>o.length<3}),literal:["true","false","unknown"],type:["bigint","binary","blob","boolean","char","character","clob","date","dec","decfloat","decimal","float","int","integer","interval","nchar","nclob","national","numeric","real","row","smallint","time","timestamp","varchar","varying","varbinary"],built_in:["current_catalog","current_date","current_default_transform_group","current_path","current_role","current_schema","current_transform_group_for_type","current_user","session_user","system_time","system_user","current_time","localtime","current_timestamp","localtimestamp"]},contains:[{scope:"type",match:r(["double precision","large object","with timezone","without timezone"])},g,c,{scope:"variable",match:/@[a-z0-9][a-z0-9_]*/},{scope:"string",variants:[{begin:/''/,end:/''/,contains:[{match:/''''/}]}]},{begin:/"/,end:/"/,contains:[{match:/""/}]},e.C_NUMBER_MODE,e.C_BLOCK_COMMENT_MODE,t,{scope:"operator",match:/[-+*/=%^~]|&&?|\|\|?|!=?|<(?:=>?|<|>)?|>[>=]?/,relevance:0}]}}})(),dn=Ot;var Mt=(()=>{"use strict";return e=>{let n=e.regex,t="true false yes no null",i="[\\w#;/?:@&=+$,.~*''()[\\]]+",s=/\w[^\s,[\]{}]*/,a=/(?:^[ \t]*|[-?:][ \t]+|[[{,][ \t]*|(?:^|\s)!\S*[ \t]+)$/,c=(_,v)=>{let w=_.input.slice(Math.max(0,_.index-128),_.index),u=w.lastIndexOf(`
+`)+1,f=w.slice(u);a.test(f)||v.ignoreMatch()},r=new Map,g={scope:"attr",variants:[{begin:/[\w*@][\w*@ :()\./-]{0,1023}:(?=[ \t]|$)/,"on:begin":(_,v)=>{let w=1025-(_[0].length-1);if(_.index<w)return;let u=r.get(w);u||(u=RegExp("^[\\w*@ :()\\./-]{"+w+"}$"),r.set(w,u)),u.test(_.input.slice(_.index-w,_.index))&&v.ignoreMatch()}},{begin:/"[\w*@][\w*@ :()\./-]*":(?=[ \t]|$)/},{begin:/''[\w*@][\w*@ :()\./-]*'':(?=[ \t]|$)/}]},o={className:"string",relevance:0,variants:[{begin:/"/,end:/"/},{begin:/\S+/}],contains:[e.BACKSLASH_ESCAPE,{className:"template-variable",variants:[{begin:/\{\{/,end:/\}\}/},{begin:/%\{/,end:/\}/}]}]},d=e.inherit(o,{variants:[{begin:/''/,end:/''/,contains:[{begin:/''''/,relevance:0}]},{begin:/"/,end:/"/},{begin:/[^\s,{}[\]]+/}]}),m={end:",",endsWithParent:!0,excludeEnd:!0,keywords:t,relevance:0},l={begin:/\{/,end:/\}/,contains:[m],illegal:"\\n",relevance:0},p={begin:"\\[",end:"\\]",contains:[m],illegal:"\\n",relevance:0},h=[g,{className:"meta",begin:"^---\\s*$",relevance:10},{scope:"string",begin:n.concat(/[\|>]/,/([1-9]?[+-])?/,/(?:[ ]*\n)+/,/( +)/,/[^ ][^\n]*\n/,n.anyNumberOfTimes(n.concat(n.anyNumberOfTimes(/[ ]*\n/),/\2[^\n]+\n?/)))},{begin:"<%[%=-]?",end:"[%-]?%>",subLanguage:"ruby",excludeBegin:!0,excludeEnd:!0,relevance:0},{className:"type",begin:"!\\w+!"+i},{className:"type",begin:"!<"+i+">"},{className:"type",begin:"!"+i},{className:"type",begin:"!!"+i},{scope:"meta",match:n.concat("&",s),"on:begin":c},{scope:"meta",match:n.concat(/\*/,s),"on:begin":c},{className:"bullet",begin:"-(?=[ ]|$)",relevance:0},e.HASH_COMMENT_MODE,{beginKeywords:t,keywords:{literal:t}},{className:"number",begin:"\\b[0-9]{4}(-[0-9][0-9]){0,2}([Tt \\t][0-9][0-9]?(:[0-9][0-9]){2})?(\\.[0-9]*)?([ \\t])*(Z|[-+][0-9][0-9]?(:[0-9][0-9])?)?\\b"},{className:"number",begin:e.C_NUMBER_RE+"\\b",relevance:0},l,p,{className:"string",relevance:0,begin:/''/,end:/''/,contains:[{match:/''''/,scope:"char.escape",relevance:0}]},o],b=[...h];return b.pop(),b.push(d),m.contains=b,{name:"YAML",case_insensitive:!0,aliases:["yml"],contains:h}}})(),gn=Mt;var At=(()=>{"use strict";return e=>{let n=e.regex;function t(d,m){if(d.index>0){let p=d.input[d.index-1];if(/[\w.]/.test(p))return void m.ignoreMatch()}let l=d.input.slice(d.index+d[0].length,d.index+d[0].length+2);/^\.\d$/.test(l)&&m.ignoreMatch()}let i={scope:"number",relevance:0,variants:[{begin:/([+-]+)?[\d]+_[\d_]+/,"on:begin":t},{begin:e.NUMBER_RE,"on:begin":t}]},s=e.COMMENT();s.variants=[{begin:/;/,end:/$/},{begin:/#/,end:/$/}];let a={className:"variable",variants:[{begin:/\$[\w\d"][\w\d_]*/},{begin:/\$\{(.*?)\}/}]},c={className:"literal",begin:/\bon|off|true|false|yes|no\b/},r={className:"string",contains:[e.BACKSLASH_ESCAPE],variants:[{begin:"''''''",end:"''''''",relevance:10},{begin:''"""'',end:''"""'',relevance:10},{begin:''"'',end:''"''},{begin:"''",end:"''"}]},g={begin:/\[/,end:/\]/,contains:[s,c,a,r,i,"self"],relevance:0},o=n.either(/[A-Za-z0-9_-]+/,/"(\\"|[^"])*"/,/''[^'']*''/);return{name:"TOML, also INI",aliases:["toml"],case_insensitive:!0,illegal:/\S/,contains:[s,{className:"section",begin:/\[+/,end:/\]+/},{begin:n.concat(o,"(\\s*\\.\\s*",o,")*",n.lookahead(/\s*=\s*[^#\s]/)),className:"attr",starts:{end:/$/,contains:[s,g,c,a,r,i]}}]}}})(),un=At;var St=(()=>{"use strict";return e=>{let n=e.regex,t="([a-zA-Z_]\\w*[!?=]?|[-+~]@|<<|>>|=~|===?|<=>|[<>]=?|\\*\\*|[-/+%^&*~`|]|\\[\\]=?)",i=n.either(/\b([A-Z]+[a-z0-9]+)+/,/\b([A-Z]+[a-z0-9]+)+[A-Z]+/),s=n.concat(i,/(::\w+)*/),a={"variable.constant":["__FILE__","__LINE__","__ENCODING__"],"variable.language":["self","super"],keyword:["alias","and","begin","BEGIN","break","case","class","defined","do","else","elsif","end","END","ensure","for","if","in","module","next","not","or","redo","require","rescue","retry","return","then","undef","unless","until","when","while","yield","include","extend","prepend","public","private","protected","raise","throw"],built_in:["proc","lambda","attr_accessor","attr_reader","attr_writer","define_method","private_constant","module_function"],literal:["true","false","nil"]},c={className:"doctag",begin:"@[A-Za-z]+"},r={begin:"#<",end:">"},g=[e.COMMENT("#","$",{contains:[c]}),e.COMMENT("^=begin","^=end",{contains:[c],relevance:10}),e.COMMENT("^__END__",e.MATCH_NOTHING_RE)],o={className:"subst",begin:/#\{/,end:/\}/,keywords:a},d={className:"string",contains:[e.BACKSLASH_ESCAPE,o],variants:[{begin:/''/,end:/''/},{begin:/"/,end:/"/},{begin:/`/,end:/`/},{begin:/%[qQwWx]?\(/,end:/\)/},{begin:/%[qQwWx]?\[/,end:/\]/},{begin:/%[qQwWx]?\{/,end:/\}/},{begin:/%[qQwWx]?</,end:/>/},{begin:/%[qQwWx]?\//,end:/\//},{begin:/%[qQwWx]?%/,end:/%/},{begin:/%[qQwWx]?-/,end:/-/},{begin:/%[qQwWx]?\|/,end:/\|/},{begin:/\B\?(\\\d{1,3})/},{begin:/\B\?(\\x[A-Fa-f0-9]{1,2})/},{begin:/\B\?(\\u\{?[A-Fa-f0-9]{1,6}\}?)/},{begin:/\B\?(\\M-\\C-|\\M-\\c|\\c\\M-|\\M-|\\C-\\M-)[\x20-\x7e]/},{begin:/\B\?\\(c|C-)[\x20-\x7e]/},{begin:/\B\?\\?\S/},{begin:n.concat(/<<[-~]?''?/,n.lookahead(/(\w+)(?=\W)[^\n]*\n(?:[^\n]*\n)*?\s*\1\b/)),contains:[e.END_SAME_AS_BEGIN({begin:/(\w+)/,end:/(\w+)/,contains:[e.BACKSLASH_ESCAPE,o]})]}]},m="[0-9](_?[0-9])*",l={className:"number",relevance:0,variants:[{begin:`\\b([1-9](_?[0-9])*|0)(\\.(${m}))?([eE][+-]?(${m})|r)?i?\\b`},{begin:"\\b0[dD][0-9](_?[0-9])*r?i?\\b"},{begin:"\\b0[bB][0-1](_?[0-1])*r?i?\\b"},{begin:"\\b0[oO][0-7](_?[0-7])*r?i?\\b"},{begin:"\\b0[xX][0-9a-fA-F](_?[0-9a-fA-F])*r?i?\\b"},{begin:"\\b0(_?[0-7])+r?i?\\b"}]},p=[e.BACKSLASH_ESCAPE,o,{begin:/\[/,end:/\]/,contains:[e.BACKSLASH_ESCAPE]},{begin:/\{/,end:/\}/,contains:["self",e.BACKSLASH_ESCAPE,o]}],h={variants:[{match:/\(\)/},{className:"params",begin:/\(/,end:/(?=\))/,excludeBegin:!0,endsParent:!0,keywords:a}]},b=[d,{variants:[{match:[/class\s+/,s,/\s+<\s+/,s]},{match:[/\b(class|module)\s+/,s]}],scope:{2:"title.class",4:"title.class.inherited"},keywords:a},{match:[/(include|extend)\s+/,s],scope:{2:"title.class"},keywords:a},{relevance:0,match:[s,/\.new[. (]/],scope:{1:"title.class"}},{relevance:0,match:/\b[A-Z][A-Z_0-9]+\b/,className:"variable.constant"},{relevance:0,match:i,scope:"title.class"},{match:[/def/,/\s+/,t],scope:{1:"keyword",3:"title.function"},contains:[h]},{scope:"regexp",contains:p,illegal:/\n/,variants:[{begin:/%r\{/,end:/\}[a-z]*/},{begin:/%r\(/,end:/\)[a-z]*/},{begin:/%r!/,end:/![a-z]*/},{begin:/%r\[/,end:/\][a-z]*/}]},{begin:"::"},{scope:"symbol",begin:n.concat(e.UNDERSCORE_IDENT_RE,/(!|\?)?:(?!:)/),relevance:0},{className:"symbol",begin:":(?!\\s)",contains:[d,{begin:t}],relevance:0},l,{className:"variable",begin:"(\\$\\W)|((\\$|@@?)(\\w+))(?=[^@$?])(?![A-Za-z])(?![@$?''])"},{className:"params",begin:/\|(?!=)/,end:/\|/,excludeBegin:!0,excludeEnd:!0,relevance:0,keywords:a},{begin:"("+e.RE_STARTERS_RE+"|unless)\\s*",keywords:"unless",contains:[{scope:"regexp",contains:p,illegal:/\n/,variants:[{begin:"/",end:"/[a-z]*"}]}].concat(r,g),relevance:0}].concat(r,g);o.contains=b,h.contains=b;let _=[{begin:/^[^\S\r\n\u2028\u2029]*=>/,starts:{end:"$",keywords:{literal:a.literal},contains:b}},{className:"meta.prompt",begin:"^([>?]>|[\\w#]+\\(\\w+\\):\\d+:\\d+[>*]|(\\w+-)?\\d+\\.\\d+\\.\\d+(p\\d+)?[^\\d][^>]+>)(?=[ ])",starts:{end:"$",keywords:a,contains:b}}];return g.unshift(r),{name:"Ruby",aliases:["rb","gemspec","podspec","thor","irb"],keywords:a,illegal:/\/\*/,contains:[e.SHEBANG({binary:"ruby"})].concat(_).concat(g).concat(b)}}})(),bn=St;var Ct=(()=>{"use strict";return e=>{let n=e.regex,t=/(?![A-Za-z0-9])(?![$])/,i=n.concat(/[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*/,t),s=n.concat(/(\\?[A-Z][a-z0-9_\x7f-\xff]+|\\?[A-Z]+(?=[A-Z][a-z0-9_\x7f-\xff])){1,}/,t),a=n.concat(/[A-Z]+/,t),c={scope:"variable",match:"\\$+"+i},r=/$|(?=\?>)/,g=e.COMMENT("//",r),o=e.COMMENT("#",r),d={scope:"subst",variants:[{begin:/\$\w+/},{begin:/\{\$/,end:/\}/}]},m=e.inherit(e.APOS_STRING_MODE,{illegal:null}),l=`[ \t
+]`,p={scope:"string",variants:[e.inherit(e.QUOTE_STRING_MODE,{illegal:null,contains:e.QUOTE_STRING_MODE.contains.concat(d)}),m,{begin:/<<<[ \t]*(?:(\w+)|"(\w+)")\n/,end:/[ \t]*(\w+)\b/,contains:e.QUOTE_STRING_MODE.contains.concat(d),"on:begin":(L,P)=>{P.data._beginMatch=L[1]||L[2]},"on:end":(L,P)=>{P.data._beginMatch!==L[1]&&P.ignoreMatch()}},e.END_SAME_AS_BEGIN({begin:/<<<[ \t]*''(\w+)''\n/,end:/[ \t]*(\w+)\b/})]},h={scope:"number",variants:[{begin:"\\b0[bB][01]+(?:_[01]+)*\\b"},{begin:"\\b0[oO][0-7]+(?:_[0-7]+)*\\b"},{begin:"\\b0[xX][\\da-fA-F]+(?:_[\\da-fA-F]+)*\\b"},{begin:"(?:\\b\\d+(?:_\\d+)*(\\.(?:\\d+(?:_\\d+)*))?|\\B\\.\\d+)(?:[eE][+-]?\\d+)?"}],relevance:0},b=["false","null","true"],_=["__CLASS__","__DIR__","__FILE__","__FUNCTION__","__COMPILER_HALT_OFFSET__","__LINE__","__METHOD__","__NAMESPACE__","__TRAIT__","die","echo","exit","include","include_once","print","require","require_once","array","abstract","and","as","binary","bool","boolean","break","callable","case","catch","class","clone","const","continue","declare","default","do","double","else","elseif","empty","enddeclare","endfor","endforeach","endif","endswitch","endwhile","enum","eval","extends","final","finally","float","for","foreach","from","global","goto","if","implements","instanceof","insteadof","int","integer","interface","isset","iterable","list","match|0","mixed","new","never","object","or","private","protected","public","readonly","real","return","string","switch","throw","trait","try","unset","use","var","void","while","xor","yield"],v=["Error|0","AppendIterator","ArgumentCountError","ArithmeticError","ArrayIterator","ArrayObject","AssertionError","BadFunctionCallException","BadMethodCallException","CachingIterator","CallbackFilterIterator","CompileError","Countable","DirectoryIterator","DivisionByZeroError","DomainException","EmptyIterator","ErrorException","Exception","FilesystemIterator","FilterIterator","GlobIterator","InfiniteIterator","InvalidArgumentException","IteratorIterator","LengthException","LimitIterator","LogicException","MultipleIterator","NoRewindIterator","OutOfBoundsException","OutOfRangeException","OuterIterator","OverflowException","ParentIterator","ParseError","RangeException","RecursiveArrayIterator","RecursiveCachingIterator","RecursiveCallbackFilterIterator","RecursiveDirectoryIterator","RecursiveFilterIterator","RecursiveIterator","RecursiveIteratorIterator","RecursiveRegexIterator","RecursiveTreeIterator","RegexIterator","RuntimeException","SeekableIterator","SplDoublyLinkedList","SplFileInfo","SplFileObject","SplFixedArray","SplHeap","SplMaxHeap","SplMinHeap","SplObjectStorage","SplObserver","SplPriorityQueue","SplQueue","SplStack","SplSubject","SplTempFileObject","TypeError","UnderflowException","UnexpectedValueException","UnhandledMatchError","ArrayAccess","BackedEnum","Closure","Fiber","Generator","Iterator","IteratorAggregate","Serializable","Stringable","Throwable","Traversable","UnitEnum","WeakReference","WeakMap","Directory","__PHP_Incomplete_Class","parent","php_user_filter","self","static","stdClass"],w={keyword:_,literal:(L=>{let P=[];return L.forEach(q=>{P.push(q),q.toLowerCase()===q?P.push(q.toUpperCase()):P.push(q.toLowerCase())}),P})(b),built_in:v},u=L=>L.map(P=>P.replace(/\|\d+$/,"")),f={variants:[{match:[/new/,n.concat(l,"+"),n.concat("(?!",u(v).join("\\b|"),"\\b)"),s],scope:{1:"keyword",4:"title.class"}}]},N=n.concat(i,"\\b(?!\\()"),k={variants:[{match:[n.concat(/::/,n.lookahead(/(?!class\b)/)),N],scope:{2:"variable.constant"}},{match:[/::/,/class/],scope:{2:"variable.language"}},{match:[s,n.concat(/::/,n.lookahead(/(?!class\b)/)),N],scope:{1:"title.class",3:"variable.constant"}},{match:[s,n.concat("::",n.lookahead(/(?!class\b)/))],scope:{1:"title.class"}},{match:[s,/::/,/class/],scope:{1:"title.class",3:"variable.language"}}]},E={scope:"attr",match:n.concat(i,n.lookahead(":"),n.lookahead(/(?!::)/))},A={relevance:0,begin:/\(/,end:/\)/,keywords:w,contains:[E,c,k,e.C_BLOCK_COMMENT_MODE,g,o,p,h,f]},C={relevance:0,match:[/\b/,n.concat("(?!fn\\b|function\\b|",u(_).join("\\b|"),"|",u(v).join("\\b|"),"\\b)"),i,n.concat(l,"*"),n.lookahead(/(?=\()/)],scope:{3:"title.function.invoke"},contains:[A]};A.contains.push(C);let D=[E,k,e.C_BLOCK_COMMENT_MODE,g,o,p,h,f],M={begin:n.concat(/#\[\s*\\?/,n.either(s,a)),beginScope:"meta",end:/]/,endScope:"meta",keywords:{literal:b,keyword:["new","array"]},contains:[{begin:/\[/,end:/]/,keywords:{literal:b,keyword:["new","array"]},contains:["self",...D]},...D,{scope:"meta",variants:[{match:s},{match:a}]}]};return{case_insensitive:!1,keywords:w,contains:[M,o,g,e.COMMENT("/\\*","\\*/",{contains:[{scope:"doctag",match:"@[A-Za-z]+"}]}),{match:/__halt_compiler\(\);/,keywords:"__halt_compiler",starts:{scope:"comment",end:e.MATCH_NOTHING_RE,contains:[{match:/\?>/,scope:"meta",endsParent:!0}]}},{scope:"meta",variants:[{begin:/<\?php/,relevance:10},{begin:/<\?=/},{begin:/<\?/,relevance:.1},{begin:/\?>/}]},{scope:"variable.language",match:/\$this\b/},c,C,k,{match:[/const/,/\s/,i],scope:{1:"keyword",3:"variable.constant"}},f,{scope:"function",relevance:0,beginKeywords:"fn function",end:/[;{]/,excludeEnd:!0,illegal:"[$%\\[]",contains:[{beginKeywords:"use"},e.UNDERSCORE_TITLE_MODE,{begin:"=>",endsParent:!0},{scope:"params",begin:"\\(",end:"\\)",excludeBegin:!0,excludeEnd:!0,keywords:w,contains:["self",M,c,k,e.C_BLOCK_COMMENT_MODE,g,o,p,h]}]},{scope:"class",variants:[{beginKeywords:"enum",illegal:/[($"]/},{beginKeywords:"class interface trait",illegal:/[:($"]/}],relevance:0,end:/\{/,excludeEnd:!0,contains:[{beginKeywords:"extends implements"},e.UNDERSCORE_TITLE_MODE]},{beginKeywords:"namespace",relevance:0,end:";",illegal:/[.'']/,contains:[e.inherit(e.UNDERSCORE_TITLE_MODE,{scope:"title.class"})]},{beginKeywords:"use",relevance:0,end:";",contains:[{match:/\b(as|const|function)\b/,scope:"keyword"},e.UNDERSCORE_TITLE_MODE]},p,h]}}})(),mn=Ct;var Tt=(()=>{"use strict";function e(E){return E?typeof E=="string"?E:E.source:null}function n(E){return i("(?=",E,")")}function t(E){return i("(?!",E,")")}function i(...E){return E.map(A=>e(A)).join("")}function s(...E){return"("+((C=>{let D=C[C.length-1];return typeof D=="object"&&D.constructor===Object?(C.splice(C.length-1,1),D):{}})(E).capture?"":"?:")+E.map(C=>e(C)).join("|")+")"}RegExp(s(/\[(?:[^\\\]]|\\.)*\]/,/\(\?<(?![=!])[^>]+>/,/\(\?''[^'']+''/,/\(\??/,/\\([1-9][0-9]*)/,/\\./));let a=E=>i(/\b/,E,/\w$/.test(E)?/\b/:/\B/),c=["Protocol","Type"].map(a),r=["init","self"].map(a),g=["Any","Self"],o=["actor","any","associatedtype","async","await",/as\?/,/as!/,"as","borrowing","break","case","catch","class","consume","consuming","continue","convenience","copy","default","defer","deinit","didSet","distributed","do","dynamic","each","else","enum","extension","fallthrough",/fileprivate\(set\)/,"fileprivate","final","for","func","get","guard","if","import","indirect","infix",/init\?/,/init!/,"inout",/internal\(set\)/,"internal","in","is","isolated","nonisolated","lazy","let","macro","mutating","nonmutating",/open\(set\)/,"open","operator","optional","override","package","postfix","precedencegroup","prefix",/private\(set\)/,"private","protocol",/public\(set\)/,"public","repeat","required","rethrows","return","set","some","static","struct","subscript","super","switch","throws","throw",/try\?/,/try!/,"try","typealias",/unowned\(safe\)/,/unowned\(unsafe\)/,"unowned","var","weak","where","while","willSet"],d=["false","nil","true"],m=["assignment","associativity","higherThan","left","lowerThan","none","right"],l=["#colorLiteral","#column","#dsohandle","#else","#elseif","#endif","#error","#file","#fileID","#fileLiteral","#filePath","#function","#if","#imageLiteral","#keyPath","#line","#selector","#sourceLocation","#warning"],p=["abs","all","any","assert","assertionFailure","debugPrint","dump","fatalError","getVaList","isKnownUniquelyReferenced","max","min","numericCast","pointwiseMax","pointwiseMin","precondition","preconditionFailure","print","readLine","repeatElement","sequence","stride","swap","swift_unboxFromSwiftValueWithType","transcode","type","unsafeBitCast","unsafeDowncast","withExtendedLifetime","withUnsafeMutablePointer","withUnsafePointer","withVaList","withoutActuallyEscaping","zip"],h=s(/[/=\-+!*%<>&|^~?]/,/[\u00A1-\u00A7]/,/[\u00A9\u00AB]/,/[\u00AC\u00AE]/,/[\u00B0\u00B1]/,/[\u00B6\u00BB\u00BF\u00D7\u00F7]/,/[\u2016-\u2017]/,/[\u2020-\u2027]/,/[\u2030-\u203E]/,/[\u2041-\u2053]/,/[\u2055-\u205E]/,/[\u2190-\u23FF]/,/[\u2500-\u2775]/,/[\u2794-\u2BFF]/,/[\u2E00-\u2E7F]/,/[\u3001-\u3003]/,/[\u3008-\u3020]/,/[\u3030]/),b=s(h,/[\u0300-\u036F]/,/[\u1DC0-\u1DFF]/,/[\u20D0-\u20FF]/,/[\uFE00-\uFE0F]/,/[\uFE20-\uFE2F]/),_=i(h,b,"*"),v=s(/[a-zA-Z_]/,/[\u00A8\u00AA\u00AD\u00AF\u00B2-\u00B5\u00B7-\u00BA]/,/[\u00BC-\u00BE\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF]/,/[\u0100-\u02FF\u0370-\u167F\u1681-\u180D\u180F-\u1DBF]/,/[\u1E00-\u1FFF]/,/[\u200B-\u200D\u202A-\u202E\u203F-\u2040\u2054\u2060-\u206F]/,/[\u2070-\u20CF\u2100-\u218F\u2460-\u24FF\u2776-\u2793]/,/[\u2C00-\u2DFF\u2E80-\u2FFF]/,/[\u3004-\u3007\u3021-\u302F\u3031-\u303F\u3040-\uD7FF]/,/[\uF900-\uFD3D\uFD40-\uFDCF\uFDF0-\uFE1F\uFE30-\uFE44]/,/[\uFE47-\uFEFE\uFF00-\uFFFD]/),w=s(v,/\d/,/[\u0300-\u036F\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/),u=i(v,w,"*"),f=i(/[A-Z]/,w,"*"),N=["attached","autoclosure",i(/convention\(/,s("swift","block","c"),/\)/),"discardableResult","dynamicCallable","dynamicMemberLookup","escaping","freestanding","frozen","GKInspectable","IBAction","IBDesignable","IBInspectable","IBOutlet","IBSegueAction","inlinable","main","nonobjc","NSApplicationMain","NSCopying","NSManaged",i(/objc\(/,u,/\)/),"objc","objcMembers","propertyWrapper","requires_stored_property_inits","resultBuilder","Sendable","testable","UIApplicationMain","unchecked","unknown","usableFromInline","warn_unqualified_access"],k=["iOS","iOSApplicationExtension","macOS","macOSApplicationExtension","macCatalyst","macCatalystApplicationExtension","watchOS","watchOSApplicationExtension","tvOS","tvOSApplicationExtension","swift"];return E=>{let A=/[^\S\r\n]*\(/,C={match:/\s+/,relevance:0},D=E.COMMENT("/\\*","\\*/",{contains:["self"]}),M=[E.C_LINE_COMMENT_MODE,D],L={match:[/\./,s(...c,...r)],className:{2:"keyword"}},P={match:[/\./,s(...o.map(a)),t(A)],scope:{2:"property"}},q=o.filter(F=>typeof F=="string").concat(["_|0"]),ae={variants:[{className:"keyword",match:s(...o.filter(F=>typeof F!="string").concat(g).map(a),...r)}]},W={$pattern:s(/\b\w+/,/#\w+/),keyword:q.concat(l),literal:d},G=[L,P,ae],Y={scope:"built_in",match:i(/\b/,s(...p),n(A))},Z={match:/->/,relevance:0},J=[Z,{className:"operator",relevance:0,variants:[{match:_},{match:`\\.(\\.|${b})+`}]}],U="([0-9]_*)+",B="([0-9a-fA-F]_*)+",O={className:"number",relevance:0,variants:[{match:`\\b(${U})(\\.(${U}))?([eE][+-]?(${U}))?\\b`},{match:`\\b0x(${B})(\\.(${B}))?([pP][+-]?(${U}))?\\b`},{match:/\b0o([0-7]_*)+\b/},{match:/\b0b([01]_*)+\b/}]},X=(F="")=>({className:"subst",variants:[{match:i(/\\/,F,/[0\\tnr"'']/)},{match:i(/\\/,F,/u\{[0-9a-fA-F]{1,8}\}/)}]}),$=(F="")=>({className:"subst",match:i(/\\/,F,/[\t ]*(?:[\r\n]|\r\n)/)}),T=(F="")=>({className:"subst",label:"interpol",begin:i(/\\/,F,/\(/),end:/\)/}),H=(F="")=>({begin:i(F,/"""/),end:i(/"""/,F),contains:[X(F),$(F),T(F)]}),K=(F="")=>({begin:i(F,/"/),end:i(/"/,F),contains:[X(F),T(F)]}),Q={className:"string",variants:[H(),H("#"),H("##"),H("###"),K(),K("#"),K("##"),K("###")]},ee=[E.BACKSLASH_ESCAPE,{begin:/\[/,end:/\]/,relevance:0,contains:[E.BACKSLASH_ESCAPE]}],y={begin:/\/[^\s](?=[^/\n]*\/)/,end:/\//,contains:ee},x=F=>{let ue=i(F,/\//),ce=i(/\//,F);return{begin:ue,end:ce,contains:[...ee,{scope:"comment",begin:`#(?!.*${ce})`,end:/$/}]}},z={scope:"regexp",variants:[x("###"),x("##"),x("#"),y]},R={match:i(/`/,u,/`/)},j=[R,{className:"variable",match:/\$\d+/},{className:"variable",match:`\\$${w}+`}],I=[{match:/(@|#(un)?)available/,scope:"keyword",starts:{contains:[{begin:/\(/,end:/\)/,keywords:k,contains:[...J,O,Q]}]}},{scope:"keyword",match:i(/@/,s(...N),n(s(/\(/,/\s+/)))},{scope:"meta",match:i(/@/,u)}],V={match:n(/\b[A-Z]/),relevance:0,contains:[{className:"type",match:i(/(AV|CA|CF|CG|CI|CL|CM|CN|CT|MK|MP|MTK|MTL|NS|SCN|SK|UI|WK|XC)/,w,"+")},{className:"type",match:f,relevance:0},{match:/[?!]+/,relevance:0},{match:/\.\.\./,relevance:0},{match:i(/\s+&\s+/,n(f)),relevance:0}]},ne={begin:/</,end:/>/,keywords:W,contains:[...M,...G,...I,Z,V]};V.contains.push(ne);let oe={begin:/\(/,end:/\)/,relevance:0,keywords:W,contains:["self",{match:i(u,/\s*:/),keywords:"_|0",relevance:0},...M,z,...G,Y,...J,O,Q,...j,...I,V]},_e={begin:/</,end:/>/,keywords:"repeat each",contains:[...M,V]},Me={begin:/\(/,end:/\)/,keywords:W,contains:[{begin:s(n(i(u,/\s*:/)),n(i(u,/\s+/,u,/\s*:/))),end:/:/,relevance:0,contains:[{className:"keyword",match:/\b_\b/},{className:"params",match:u}]},...M,...G,...J,O,Q,...I,V,oe],endsParent:!0,illegal:/["'']/},ge=s(R.match,u,_),Tn={match:[/(func|macro)/,/\s+/,ge],className:{1:"keyword",3:"title.function"},contains:[_e,Me,C],illegal:[/\[/,/%/]},Rn={match:[/\b(?:subscript|init[?!]?)/,/\s*(?=[<(])/],className:{1:"keyword"},contains:[_e,Me,C],illegal:/\[|%/},Dn={match:[/operator/,/\s+/,_],className:{1:"keyword",3:"title"}},In={begin:[/precedencegroup/,/\s+/,f],className:{1:"keyword",3:"title"},contains:[V],keywords:[...m,...d],end:/}/},Ln={begin:[/\b(struct|protocol|class|extension|enum|actor)/,/\s+/,u,/\s*/],beginScope:{1:"keyword",3:"title.class"},keywords:W,contains:[_e,...G,{begin:/:/,end:/\{/,keywords:W,contains:[{scope:"title.class.inherited",match:f},...G],relevance:0}]},Bn=[...o,...p],zn={variants:[{match:[/\./,ge,n(A)],scope:{2:"title.function.invoke"}},{match:[/\./,ge,t(A)],scope:{2:"property"}},{scope:"title.function.invoke",match:i(s(/\b/,/#/),(Ae=Bn.map(F=>i(F,A)),t(s(...Ae))),ge,n(A))},{scope:"title.function.invoke",match:i(R.match,n(A))}]};var Ae;for(let F of Q.variants){let ue=F.contains.find($n=>$n.label==="interpol");ue.keywords=W;let ce=[...G,Y,...J,O,Q,...j];ue.contains=[...ce,{begin:/\(/,end:/\)/,contains:["self",...ce]}]}return{name:"Swift",keywords:W,contains:[...M,Tn,Rn,{match:[/\bclass\b/,/\s+/,/func\b/,/\s+/,/\b[A-Za-z_][A-Za-z0-9_]*\b/],scope:{1:"keyword",3:"keyword",5:"title.function"}},{match:[/\bclass\b/,/\s+/,/var\b/],scope:{1:"keyword",3:"keyword"}},Ln,Dn,In,{beginKeywords:"import",end:/$/,contains:[...M],relevance:0},z,...G,Y,...J,O,Q,...I,V,oe,zn,...j]}}})(),pn=Tt;var Rt=(()=>{"use strict";return e=>{let n={keyword:"abstract as val var vararg get set class object open private protected public noinline crossinline dynamic final enum if else do while for when throw try catch finally import package is in fun override companion reified inline lateinit init interface annotation data sealed internal infix operator out by constructor super tailrec where const inner suspend typealias external expect actual",built_in:"Byte Short Char Int Long Boolean Float Double Void Unit Nothing",literal:"true false null"},t={className:"symbol",begin:e.UNDERSCORE_IDENT_RE+"@"},i={className:"subst",begin:/\$\{/,end:/\}/,contains:[e.C_NUMBER_MODE]},s={className:"variable",begin:"\\$"+e.UNDERSCORE_IDENT_RE},a={className:"string",variants:[{begin:''"""'',end:''"""(?=[^"])'',contains:[s,i]},{begin:"''",end:"''",illegal:/\n/,contains:[e.BACKSLASH_ESCAPE]},{begin:''"'',end:''"'',illegal:/\n/,contains:[e.BACKSLASH_ESCAPE,s,i]}]};i.contains.push(a);let c={className:"meta",begin:"@(?:file|property|field|get|set|receiver|param|setparam|delegate)\\s*:(?:\\s*"+e.UNDERSCORE_IDENT_RE+")?"},r={className:"meta",begin:"@"+e.UNDERSCORE_IDENT_RE,contains:[{begin:/\(/,end:/\)/,contains:[e.inherit(a,{className:"string"}),"self"]}]},g="[0-9](_*[0-9])*",o=`\\.(${g})`,d={scope:"number",variants:[{match:`(\\b(${g})((${o})|\\.)?|(${o}))[eE][+-]?(${g})[fF]?\\b`},{match:`\\b(${g})((${o})[fF]?\\b|\\.([fF]\\b)?)`},{match:`(${o})[fF]?\\b`},{match:`\\b(${g})[fF]\\b`},{match:/\b(0|[1-9](_*[0-9])*)[uU]?L?\b/},{match:/\b0[xX]([0-9a-fA-F](_*[0-9a-fA-F])*)[uU]?L?\b/},{match:/\b0[bB][01](_*[01])*[uU]?L?\b/}]},m=e.COMMENT("/\\*","\\*/",{contains:[e.C_BLOCK_COMMENT_MODE]}),l={variants:[{className:"type",begin:e.UNDERSCORE_IDENT_RE},{begin:/\(/,end:/\)/,contains:[]}]},p=l;return p.variants[1].contains=[l],l.variants[1].contains=[p],{name:"Kotlin",aliases:["kt","kts","ktm","ktx"],keywords:n,contains:[e.COMMENT("/\\*\\*","\\*/",{relevance:0,contains:[{className:"doctag",begin:"@[A-Za-z]+"}]}),e.C_LINE_COMMENT_MODE,m,{className:"keyword",begin:/\b(break|continue|return|this)\b/,starts:{contains:[{className:"symbol",begin:/@\w+/}]}},t,c,r,{className:"function",beginKeywords:"fun",end:"[(]|$",returnBegin:!0,excludeEnd:!0,keywords:n,relevance:5,contains:[{begin:e.UNDERSCORE_IDENT_RE+"\\s*\\(",returnBegin:!0,relevance:0,contains:[e.UNDERSCORE_TITLE_MODE]},{className:"type",begin:/</,end:/>/,keywords:"reified",relevance:0},{className:"params",begin:/\(/,end:/\)/,endsParent:!0,keywords:n,relevance:0,contains:[{begin:/:/,end:/[=,\/]/,endsWithParent:!0,contains:[l,e.C_LINE_COMMENT_MODE,m],relevance:0},e.C_LINE_COMMENT_MODE,m,c,r,a,e.C_NUMBER_MODE]},m]},{begin:[/class|interface|trait/,/\s+/,e.UNDERSCORE_IDENT_RE],beginScope:{3:"title.class"},keywords:"class interface trait",end:/[:\{(]|$/,excludeEnd:!0,illegal:"extends implements",contains:[{beginKeywords:"public protected internal private constructor"},e.UNDERSCORE_TITLE_MODE,{className:"type",begin:/</,end:/>/,excludeBegin:!0,excludeEnd:!0,relevance:0},{className:"type",begin:/[,:]\s*/,end:/[<\(,){\s]|$/,excludeBegin:!0,returnEnd:!0},c,r]},a,{className:"meta",begin:"^#!/usr/bin/env",end:"$",illegal:`
+`},d]}}})(),hn=Rt;var Dt=(()=>{"use strict";return e=>{let n="\\[=*\\[",t="\\]=*\\]",i={begin:n,end:t,contains:["self"]},s=[e.COMMENT("--(?!"+n+")","$"),e.COMMENT("--"+n,t,{contains:[i],relevance:10})];return{name:"Lua",aliases:["pluto"],keywords:{$pattern:e.UNDERSCORE_IDENT_RE,literal:"true false nil",keyword:"and break do else elseif end for goto if in local global not or repeat return then until while",built_in:"_G _ENV _VERSION __index __newindex __mode __call __metatable __tostring __len __gc __add __sub __mul __div __mod __pow __concat __unm __eq __lt __le assert collectgarbage dofile error getfenv getmetatable ipairs load loadfile loadstring module next pairs pcall print rawequal rawget rawset require select setfenv setmetatable tonumber tostring type unpack xpcall arg self coroutine resume yield status wrap create running debug getupvalue debug sethook getmetatable gethook setmetatable setlocal traceback setfenv getinfo setupvalue getlocal getregistry getfenv io lines write close flush open output type read stderr stdin input stdout popen tmpfile math log max acos huge ldexp pi cos tanh pow deg tan cosh sinh random randomseed frexp ceil floor rad abs sqrt modf asin min mod fmod log10 atan2 exp sin atan os exit setlocale date getenv difftime remove time clock tmpname rename execute package preload loadlib loaded loaders cpath config path seeall string sub upper len gfind rep find match char dump gmatch reverse byte format gsub lower table setn insert getn foreachi maxn foreach concat sort remove"},contains:s.concat([{className:"function",beginKeywords:"function",end:"\\)",contains:[e.inherit(e.TITLE_MODE,{begin:"([_a-zA-Z]\\w*\\.)*([_a-zA-Z]\\w*:)?[_a-zA-Z]\\w*"}),{className:"params",begin:"\\(",endsWithParent:!0,contains:s}].concat(s)},e.C_NUMBER_MODE,e.APOS_STRING_MODE,e.QUOTE_STRING_MODE,{className:"string",begin:n,end:t,contains:[i],relevance:5}])}}})(),fn=Dt;var It=(()=>{"use strict";return e=>({name:"Dockerfile",aliases:["docker"],case_insensitive:!0,keywords:["from","maintainer","expose","env","arg","user","onbuild","stopsignal"],contains:[e.HASH_COMMENT_MODE,e.APOS_STRING_MODE,e.QUOTE_STRING_MODE,e.NUMBER_MODE,{beginKeywords:"run cmd entrypoint volume add copy workdir label healthcheck shell",starts:{end:/[^\\]$/,subLanguage:"bash"}}],illegal:"</"})})(),_n=It;var Lt=(()=>{"use strict";return e=>{let n={className:"variable",variants:[{begin:"\\$\\("+e.UNDERSCORE_IDENT_RE+"\\)",contains:[e.BACKSLASH_ESCAPE]},{begin:/\$[@%<?\^\+\*]/}]},t={className:"string",begin:/"/,end:/"/,contains:[e.BACKSLASH_ESCAPE,n]},i={className:"variable",begin:/\$\([\w-]+\s/,end:/\)/,keywords:{built_in:"subst patsubst strip findstring filter filter-out sort word wordlist firstword lastword dir notdir suffix basename addsuffix addprefix join wildcard realpath abspath error warning shell origin flavor foreach if or and call eval file value"},contains:[n,t]},s={begin:"^"+e.UNDERSCORE_IDENT_RE+"\\s*(?=[:+?]?=)"},a={className:"section",begin:/^[^\s]+:/,end:/$/,contains:[n]};return{name:"Makefile",aliases:["mk","mak","make"],keywords:{$pattern:/[\w-]+/,keyword:"define endef undefine ifdef ifndef ifeq ifneq else endif include -include sinclude override export unexport private vpath"},contains:[e.HASH_COMMENT_MODE,n,t,i,s,{className:"meta",begin:/^\.PHONY:/,end:/$/,keywords:{$pattern:/[\.\w]+/,keyword:".PHONY"}},a]}}})(),En=Lt;var Bt=(()=>{"use strict";return e=>{let n=e.regex;return{name:"Diff",aliases:["patch"],contains:[{className:"meta",relevance:10,match:n.either(/^@@ +-\d+,\d+ +\+\d+,\d+ +@@/,/^@@ +-\d+ +\+\d+,\d+ +@@/,/^@@ +-\d+,\d+ +\+\d+ +@@/,/^@@ +-\d+ +\+\d+ +@@/,/^\*\*\* +\d+,\d+ +\*\*\*\*$/,/^--- +\d+,\d+ +----$/)},{className:"comment",variants:[{begin:n.either(/Index: /,/^index/,/={3,}/,/^-{3}/,/^\*{3} /,/^\+{3}/,/^diff --git/),end:/$/},{match:/^\*{15}$/}]},{className:"addition",begin:/^\+/,end:/$/},{className:"deletion",begin:/^-/,end:/$/},{className:"addition",begin:/^!/,end:/$/}]}}})(),vn=Bt;var zt=(()=>{"use strict";return e=>{let n=e.regex;return{name:"GraphQL",aliases:["gql"],case_insensitive:!0,disableAutodetect:!1,keywords:{keyword:["query","mutation","subscription","type","input","schema","directive","interface","union","scalar","fragment","enum","on"],literal:["true","false","null"]},contains:[e.HASH_COMMENT_MODE,e.QUOTE_STRING_MODE,e.NUMBER_MODE,{scope:"punctuation",match:/[.]{3}/,relevance:0},{scope:"punctuation",begin:/[\!\(\)\:\=\[\]\{\|\}]{1}/,relevance:0},{scope:"variable",begin:/\$/,end:/\W/,excludeEnd:!0,relevance:0},{scope:"meta",match:/@\w+/,excludeEnd:!0},{scope:"symbol",begin:n.concat(/[_A-Za-z][_0-9A-Za-z]*/,n.lookahead(/\s*:/)),relevance:0}],illegal:[/[;<'']/,/BEGIN/]}}})(),yn=zt;var $t=(()=>{"use strict";let e="\\\\(?:[\\da-fA-F]{6}(?=[\\da-fA-F])|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?|[^\\da-fA-F\\r\\n])",n=(l,p)=>"(?:"+l+"|"+e+")(?:"+p+"|"+e+")*",t=["svmin","svmax","lvmin","lvmax","dvmin","dvmax","cqmin","cqmax","vmin","vmax","dpcm","dppx","grad","turn","svw","svh","svi","svb","lvw","lvh","lvi","lvb","dvw","dvh","dvi","dvb","cqw","cqh","cqi","cqb","rem","dpi","kHz","deg","rad","em","ex","ch","vw","vh","vi","vb","cm","mm","in","pt","pc","px","Hz","ms","%","s"],i=["a","abbr","address","article","aside","audio","b","blockquote","body","button","canvas","caption","cite","code","dd","del","details","dfn","div","dl","dt","em","fieldset","figcaption","figure","footer","form","h1","h2","h3","h4","h5","h6","header","hgroup","html","i","iframe","img","input","ins","kbd","label","legend","li","main","mark","menu","nav","object","ol","optgroup","option","p","picture","q","quote","samp","section","select","source","span","strong","summary","sup","table","tbody","td","textarea","tfoot","th","thead","time","tr","ul","var","video","defs","g","marker","mask","pattern","svg","switch","symbol","feBlend","feColorMatrix","feComponentTransfer","feComposite","feConvolveMatrix","feDiffuseLighting","feDisplacementMap","feFlood","feGaussianBlur","feImage","feMerge","feMorphology","feOffset","feSpecularLighting","feTile","feTurbulence","linearGradient","radialGradient","stop","circle","ellipse","image","line","path","polygon","polyline","rect","text","use","textPath","tspan","foreignObject","clipPath"],s=(l,p,{lineComments:h=!1,selectorInterpolation:b}={})=>{let _=l.regex,v=h?[l.C_BLOCK_COMMENT_MODE,l.C_LINE_COMMENT_MODE]:[l.C_BLOCK_COMMENT_MODE],w=n("[a-zA-Z_-]","[a-zA-Z0-9_-]"),u=n("[a-zA-Z0-9_-]","[a-zA-Z0-9_-]"),f={begin:/\(/,end:/\)/,contains:[...v,p.ATTRIBUTE_SELECTOR_MODE,...b?[b]:[],{match:_.concat(/\./,w),scope:"selector-class"},{match:_.concat(/#/,u),scope:"selector-id"},{match:_.concat(/::?/,"(?:"+m.join("|")+")",/(?![\w-])/),scope:"selector-pseudo"},"self"]};return{begin:/@scope(?!\s*(?::|\[|\(\s*\)))(?=[\s({]|\/\*|$)/,beginScope:"keyword",end:/(?=[{};])/,keywords:{$pattern:/[a-z-]+/,keyword:"to"},contains:[...v,f]}},a=["any-hover","any-pointer","aspect-ratio","color","color-gamut","color-index","device-aspect-ratio","device-height","device-width","display-mode","dynamic-range","forced-colors","grid","height","hover","inverted-colors","monochrome","orientation","overflow-block","overflow-inline","pointer","prefers-color-scheme","prefers-contrast","prefers-reduced-data","prefers-reduced-motion","prefers-reduced-transparency","resolution","scan","scripting","update","video-dynamic-range","width","min-width","max-width","min-height","max-height"].sort().reverse(),c=["active","any-link","blank","checked","current","default","defined","dir","disabled","drop","empty","enabled","first","first-child","first-of-type","fullscreen","future","focus","focus-visible","focus-within","has","host","host-context","hover","indeterminate","in-range","invalid","is","lang","last-child","last-of-type","left","link","local-link","not","nth-child","nth-col","nth-last-child","nth-last-col","nth-last-of-type","nth-of-type","only-child","only-of-type","optional","out-of-range","past","placeholder-shown","read-only","read-write","required","right","root","scope","target","target-within","user-invalid","valid","visited","where"].sort().reverse(),r=["checkmark","details-content","file-selector-button","picker","picker-icon","after","backdrop","before","cue","cue-region","first-letter","first-line","grammar-error","highlight","marker","part","placeholder","search-text","selection","slotted","spelling-error","target-text","view-transition","view-transition-group","view-transition-group-children","view-transition-image-pair","view-transition-old","view-transition-new"].sort().reverse(),g=["accent-color","align-content","align-items","align-self","alignment-baseline","all","anchor-name","anchor-scope","animation","animation-composition","animation-delay","animation-direction","animation-duration","animation-fill-mode","animation-iteration-count","animation-name","animation-play-state","animation-range","animation-range-end","animation-range-start","animation-timeline","animation-timing-function","appearance","aspect-ratio","backdrop-filter","backface-visibility","background","background-attachment","background-blend-mode","background-clip","background-color","background-image","background-origin","background-position","background-position-x","background-position-y","background-repeat","background-size","baseline-shift","block-size","border","border-block","border-block-color","border-block-end","border-block-end-color","border-block-end-style","border-block-end-width","border-block-start","border-block-start-color","border-block-start-style","border-block-start-width","border-block-style","border-block-width","border-bottom","border-bottom-color","border-bottom-left-radius","border-bottom-right-radius","border-bottom-style","border-bottom-width","border-collapse","border-color","border-end-end-radius","border-end-start-radius","border-image","border-image-outset","border-image-repeat","border-image-slice","border-image-source","border-image-width","border-inline","border-inline-color","border-inline-end","border-inline-end-color","border-inline-end-style","border-inline-end-width","border-inline-start","border-inline-start-color","border-inline-start-style","border-inline-start-width","border-inline-style","border-inline-width","border-left","border-left-color","border-left-style","border-left-width","border-radius","border-right","border-right-color","border-right-style","border-right-width","border-spacing","border-start-end-radius","border-start-start-radius","border-style","border-top","border-top-color","border-top-left-radius","border-top-right-radius","border-top-style","border-top-width","border-width","bottom","box-align","box-decoration-break","box-direction","box-flex","box-flex-group","box-lines","box-ordinal-group","box-orient","box-pack","box-shadow","box-sizing","break-after","break-before","break-inside","caption-side","caret-color","clear","clip","clip-path","clip-rule","color","color-interpolation","color-interpolation-filters","color-profile","color-rendering","color-scheme","column-count","column-fill","column-gap","column-rule","column-rule-color","column-rule-style","column-rule-width","column-span","column-width","columns","contain","contain-intrinsic-block-size","contain-intrinsic-height","contain-intrinsic-inline-size","contain-intrinsic-size","contain-intrinsic-width","container","container-name","container-type","content","content-visibility","corner-bottom-left-shape","corner-bottom-right-shape","corner-shape","corner-top-left-shape","corner-top-right-shape","counter-increment","counter-reset","counter-set","cue","cue-after","cue-before","cursor","cx","cy","direction","display","dominant-baseline","empty-cells","enable-background","field-sizing","fill","fill-opacity","fill-rule","filter","flex","flex-basis","flex-direction","flex-flow","flex-grow","flex-shrink","flex-wrap","float","flood-color","flood-opacity","flow","font","font-display","font-family","font-feature-settings","font-kerning","font-language-override","font-optical-sizing","font-palette","font-size","font-size-adjust","font-smooth","font-smoothing","font-stretch","font-style","font-synthesis","font-synthesis-position","font-synthesis-small-caps","font-synthesis-style","font-synthesis-weight","font-variant","font-variant-alternates","font-variant-caps","font-variant-east-asian","font-variant-emoji","font-variant-ligatures","font-variant-numeric","font-variant-position","font-variation-settings","font-weight","forced-color-adjust","gap","glyph-orientation-horizontal","glyph-orientation-vertical","grid","grid-area","grid-auto-columns","grid-auto-flow","grid-auto-rows","grid-column","grid-column-end","grid-column-start","grid-gap","grid-row","grid-row-end","grid-row-start","grid-template","grid-template-areas","grid-template-columns","grid-template-rows","hanging-punctuation","height","hyphenate-character","hyphenate-limit-chars","hyphens","icon","image-orientation","image-rendering","image-resolution","ime-mode","initial-letter","initial-letter-align","inline-size","inset","inset-area","inset-block","inset-block-end","inset-block-start","inset-inline","inset-inline-end","inset-inline-start","isolation","justify-content","justify-items","justify-self","kerning","left","letter-spacing","lighting-color","line-break","line-height","line-height-step","list-style","list-style-image","list-style-position","list-style-type","margin","margin-block","margin-block-end","margin-block-start","margin-bottom","margin-inline","margin-inline-end","margin-inline-start","margin-left","margin-right","margin-top","margin-trim","marker","marker-end","marker-mid","marker-start","marks","mask","mask-border","mask-border-mode","mask-border-outset","mask-border-repeat","mask-border-slice","mask-border-source","mask-border-width","mask-clip","mask-composite","mask-image","mask-mode","mask-origin","mask-position","mask-repeat","mask-size","mask-type","masonry-auto-flow","math-depth","math-shift","math-style","max-block-size","max-height","max-inline-size","max-width","min-block-size","min-height","min-inline-size","min-width","mix-blend-mode","nav-down","nav-index","nav-left","nav-right","nav-up","none","normal","object-fit","object-position","offset","offset-anchor","offset-distance","offset-path","offset-position","offset-rotate","opacity","order","orphans","outline","outline-color","outline-offset","outline-style","outline-width","overflow","overflow-anchor","overflow-block","overflow-clip-margin","overflow-inline","overflow-wrap","overflow-x","overflow-y","overlay","overscroll-behavior","overscroll-behavior-block","overscroll-behavior-inline","overscroll-behavior-x","overscroll-behavior-y","padding","padding-block","padding-block-end","padding-block-start","padding-bottom","padding-inline","padding-inline-end","padding-inline-start","padding-left","padding-right","padding-top","page","page-break-after","page-break-before","page-break-inside","paint-order","pause","pause-after","pause-before","perspective","perspective-origin","place-content","place-items","place-self","pointer-events","position","position-anchor","position-area","position-try","position-try-fallbacks","position-try-order","position-visibility","print-color-adjust","quotes","r","resize","rest","rest-after","rest-before","right","rotate","row-gap","ruby-align","ruby-position","scale","scroll-behavior","scroll-margin","scroll-margin-block","scroll-margin-block-end","scroll-margin-block-start","scroll-margin-bottom","scroll-margin-inline","scroll-margin-inline-end","scroll-margin-inline-start","scroll-margin-left","scroll-margin-right","scroll-margin-top","scroll-padding","scroll-padding-block","scroll-padding-block-end","scroll-padding-block-start","scroll-padding-bottom","scroll-padding-inline","scroll-padding-inline-end","scroll-padding-inline-start","scroll-padding-left","scroll-padding-right","scroll-padding-top","scroll-snap-align","scroll-snap-stop","scroll-snap-type","scroll-timeline","scroll-timeline-axis","scroll-timeline-name","scrollbar-color","scrollbar-gutter","scrollbar-width","shape-image-threshold","shape-margin","shape-outside","shape-rendering","speak","speak-as","src","stop-color","stop-opacity","stroke","stroke-dasharray","stroke-dashoffset","stroke-linecap","stroke-linejoin","stroke-miterlimit","stroke-opacity","stroke-width","tab-size","table-layout","text-align","text-align-all","text-align-last","text-anchor","text-combine-upright","text-decoration","text-decoration-color","text-decoration-line","text-decoration-skip","text-decoration-skip-ink","text-decoration-style","text-decoration-thickness","text-emphasis","text-emphasis-color","text-emphasis-position","text-emphasis-style","text-indent","text-justify","text-orientation","text-overflow","text-rendering","text-shadow","text-size-adjust","text-transform","text-underline-offset","text-underline-position","text-wrap","text-wrap-mode","text-wrap-style","timeline-scope","top","touch-action","transform","transform-box","transform-origin","transform-style","transition","transition-behavior","transition-delay","transition-duration","transition-property","transition-timing-function","translate","unicode-bidi","unicode-range","user-modify","user-select","vector-effect","vertical-align","view-timeline","view-timeline-axis","view-timeline-inset","view-timeline-name","view-transition-class","view-transition-group","view-transition-name","view-transition-scope","visibility","voice-balance","voice-duration","voice-family","voice-pitch","voice-range","voice-rate","voice-stress","voice-volume","white-space","white-space-collapse","widows","width","will-change","word-break","word-spacing","word-wrap","writing-mode","x","y","z-index","zoom"].sort().reverse(),o=["additive-symbols","fallback","negative","pad","prefix","range","speak-as","suffix","symbols","system"],d=(l,p,{lineComments:h=!1}={})=>{let b=l.regex,_=h?[l.C_BLOCK_COMMENT_MODE,l.C_LINE_COMMENT_MODE]:[l.C_BLOCK_COMMENT_MODE],v=/(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/,w=n("[a-zA-Z_\\u0080-\\uffff-]","[a-zA-Z0-9_\\u0080-\\uffff-]"),u=[..._,l.QUOTE_STRING_MODE,l.APOS_STRING_MODE,p.CSS_NUMBER_MODE,p.FUNCTION_DISPATCH],f={begin:/\(/,end:/\)/,contains:[...u,"self"]};return{begin:b.concat(/@counter-style/,b.lookahead(b.concat(v,"+",w,v,"*",/\{/))),beginScope:"keyword",end:/\}/,contains:[..._,{begin:[/(?:^|[\s;{])/,b.either(...o),b.lookahead(b.concat(v,"*",/:/))],beginScope:{2:"attribute"},end:/(?=[;}])/,contains:[...u,f]}]}},m=c.concat(r).sort().reverse();return l=>{let p=(w=>{let u=w.regex;return{IMPORTANT:{scope:"meta",begin:"!important"},BLOCK_COMMENT:w.C_BLOCK_COMMENT_MODE,HEXCOLOR:{scope:"number",begin:/#(([0-9a-fA-F]{3,4})|(([0-9a-fA-F]{2}){3,4}))\b/},UNICODE_RANGE:{scope:"number",begin:/\b[Uu]\+[0-9A-Fa-f][0-9A-Fa-f?]{0,5}(-[0-9A-Fa-f][0-9A-Fa-f]{0,5})?/},FUNCTION_DISPATCH:{className:"built_in",begin:/[\w-]+(?=\()/},URL_FUNCTION:{begin:[/\b(?:url|data-uri)\b/,/\(/],beginScope:{1:"built_in"},end:/\)|\n/,endsWithParent:!0,contains:[w.APOS_STRING_MODE,w.QUOTE_STRING_MODE,{scope:"string",begin:/[^)\s,''"{}]/,end:/(?=[)\s''"{}])/}]},ATTRIBUTE_SELECTOR_MODE:{scope:"selector-attr",begin:/\[/,end:/\]/,illegal:"$",contains:[w.APOS_STRING_MODE,w.QUOTE_STRING_MODE]},CSS_NUMBER_MODE:{scope:"number",begin:u.concat(w.NUMBER_RE,u.optional(u.either(...t)))},CSS_IDENTIFIER:{match:/[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,relevance:0},CSS_VARIABLE:{scope:"attr",match:/--[A-Za-z0-9_-]+/},KEYFRAME_POSITION:{match:[/(?:^|[\s,{}])/,/(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/],scope:{2:"selector-tag"}}}})(l),h=r,b=c,_="@[a-z-]+",v={className:"variable",begin:"(\\$[a-zA-Z-][a-zA-Z0-9_-]*)\\b",relevance:0};return{name:"SCSS",case_insensitive:!0,illegal:"[=/|'']",contains:[l.C_LINE_COMMENT_MODE,l.C_BLOCK_COMMENT_MODE,d(l,p,{lineComments:!0}),p.CSS_NUMBER_MODE,{className:"selector-id",begin:"#"+n("[A-Za-z0-9_-]","[A-Za-z0-9_-]"),relevance:0},{className:"selector-class",begin:"\\."+n("[A-Za-z0-9_-]","[A-Za-z0-9_-]"),relevance:0},p.ATTRIBUTE_SELECTOR_MODE,{className:"selector-tag",begin:"\\b("+i.join("|")+")\\b",relevance:0},p.KEYFRAME_POSITION,{className:"selector-pseudo",begin:":("+b.join("|")+")"},{className:"selector-pseudo",begin:":(:)?("+h.join("|")+")"},v,{begin:/\(/,end:/\)/,contains:[p.CSS_NUMBER_MODE]},p.CSS_VARIABLE,{className:"attribute",begin:"\\b("+g.join("|")+")\\b"},{begin:"\\b(whitespace|wait|w-resize|visible|vertical-text|vertical-ideographic|uppercase|upper-roman|upper-alpha|underline|transparent|top|thin|thick|text|text-top|text-bottom|tb-rl|table-header-group|table-footer-group|sw-resize|super|strict|static|square|solid|small-caps|separate|se-resize|scroll|s-resize|rtl|row-resize|ridge|right|repeat|repeat-y|repeat-x|relative|progress|pointer|overline|outside|outset|oblique|nowrap|not-allowed|normal|none|nw-resize|no-repeat|no-drop|newspaper|ne-resize|n-resize|move|middle|medium|ltr|lr-tb|lowercase|lower-roman|lower-alpha|loose|list-item|line|line-through|line-edge|lighter|left|keep-all|justify|italic|inter-word|inter-ideograph|inside|inset|inline|inline-block|inherit|inactive|ideograph-space|ideograph-parenthesis|ideograph-numeric|ideograph-alpha|horizontal|hidden|help|hand|groove|fixed|ellipsis|e-resize|double|dotted|distribute|distribute-space|distribute-letter|distribute-all-lines|disc|disabled|default|decimal|dashed|crosshair|collapse|col-resize|circle|char|center|capitalize|break-word|break-all|bottom|both|bolder|bold|block|bidi-override|below|baseline|auto|always|all-scroll|absolute|table|table-cell)\\b"},{begin:/:/,end:/[;}{]/,relevance:0,contains:[p.BLOCK_COMMENT,v,p.HEXCOLOR,p.CSS_NUMBER_MODE,p.UNICODE_RANGE,l.QUOTE_STRING_MODE,l.APOS_STRING_MODE,p.IMPORTANT,p.URL_FUNCTION,p.FUNCTION_DISPATCH,p.CSS_IDENTIFIER]},{begin:"@(page|font-face)",keywords:{$pattern:_,keyword:"@page @font-face"}},s(l,p,{lineComments:!0}),{begin:"@",end:"[{;]",returnBegin:!0,keywords:{$pattern:/[a-z-]+/,keyword:"and or not only",attribute:a.join(" ")},contains:[l.C_LINE_COMMENT_MODE,l.C_BLOCK_COMMENT_MODE,{begin:_,className:"keyword"},{match:/\bselector(?=\()/,scope:"built_in"},{begin:/[a-z-]+(?=:)/,className:"attribute"},v,l.QUOTE_STRING_MODE,l.APOS_STRING_MODE,p.HEXCOLOR,p.CSS_NUMBER_MODE]},p.FUNCTION_DISPATCH]}}})(),wn=$t;var Ft=(()=>{"use strict";return e=>{let n=/[a-zA-Z@][a-zA-Z0-9_]*/,t={$pattern:n,keyword:["@interface","@class","@protocol","@implementation"]};return{name:"Objective-C",aliases:["mm","objc","obj-c","obj-c++","objective-c++"],keywords:{"variable.language":["this","super"],$pattern:n,keyword:["while","export","sizeof","typedef","const","struct","for","union","volatile","static","mutable","if","do","return","goto","enum","else","break","extern","asm","case","default","register","explicit","typename","switch","continue","inline","readonly","assign","readwrite","self","@synchronized","id","typeof","nonatomic","IBOutlet","IBAction","strong","weak","copy","in","out","inout","bycopy","byref","oneway","__strong","__weak","__block","__autoreleasing","@private","@protected","@public","@try","@property","@end","@throw","@catch","@finally","@autoreleasepool","@synthesize","@dynamic","@selector","@optional","@required","@encode","@package","@import","@defs","@compatibility_alias","__bridge","__bridge_transfer","__bridge_retained","__bridge_retain","__covariant","__contravariant","__kindof","_Nonnull","_Nullable","_Null_unspecified","__FUNCTION__","__PRETTY_FUNCTION__","__attribute__","getter","setter","retain","unsafe_unretained","nonnull","nullable","null_unspecified","null_resettable","class","instancetype","NS_DESIGNATED_INITIALIZER","NS_UNAVAILABLE","NS_REQUIRES_SUPER","NS_RETURNS_INNER_POINTER","NS_INLINE","NS_AVAILABLE","NS_DEPRECATED","NS_ENUM","NS_OPTIONS","NS_SWIFT_UNAVAILABLE","NS_ASSUME_NONNULL_BEGIN","NS_ASSUME_NONNULL_END","NS_REFINED_FOR_SWIFT","NS_SWIFT_NAME","NS_SWIFT_NOTHROW","NS_DURING","NS_HANDLER","NS_ENDHANDLER","NS_VALUERETURN","NS_VOIDRETURN"],literal:["false","true","FALSE","TRUE","nil","YES","NO","NULL"],built_in:["dispatch_once_t","dispatch_queue_t","dispatch_sync","dispatch_async","dispatch_once"],type:["int","float","char","unsigned","signed","short","long","double","wchar_t","unichar","void","bool","BOOL","id|0","_Bool"]},illegal:"</",contains:[{className:"built_in",begin:"\\b(AV|CA|CF|CG|CI|CL|CM|CN|CT|MK|MP|MTK|MTL|NS|SCN|SK|UI|WK|XC)\\w+"},e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE,e.C_NUMBER_MODE,e.QUOTE_STRING_MODE,e.APOS_STRING_MODE,{className:"string",variants:[{begin:''@"'',end:''"'',illegal:"\\n",contains:[e.BACKSLASH_ESCAPE]}]},{className:"meta",begin:/#\s*[a-z]+\b/,end:/$/,keywords:{keyword:"if else elif endif define undef warning error line pragma ifdef ifndef include"},contains:[{begin:/\\\n/,relevance:0},e.inherit(e.QUOTE_STRING_MODE,{className:"string"}),{className:"string",begin:/<.*?>/,end:/$/,illegal:"\\n"},e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE]},{className:"class",begin:"("+t.keyword.join("|")+")\\b",end:/(\{|$)/,excludeEnd:!0,keywords:t,contains:[e.UNDERSCORE_TITLE_MODE]},{begin:"\\."+e.UNDERSCORE_IDENT_RE,relevance:0}]}}})(),Nn=Ft;var jt=(()=>{"use strict";return e=>{let n=e.regex,t=/[A-Za-z_$][A-Za-z0-9_$]*/,i={className:"subst",variants:[{begin:"\\$[A-Za-z0-9_]+"}]},s={className:"subst",variants:[{begin:/\$\{/,end:/\}/}],keywords:"true false null this is new super"},a={className:"number",relevance:0,variants:[{match:/\b[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9][0-9_]*)?\b/},{match:/\b0[xX][0-9A-Fa-f][0-9A-Fa-f_]*\b/}]},c={className:"string",variants:[{begin:"r''''''",end:"''''''"},{begin:''r"""'',end:''"""''},{begin:"r''",end:"''",illegal:"\\n"},{begin:''r"'',end:''"'',illegal:"\\n"},{begin:"''''''",end:"''''''",contains:[e.BACKSLASH_ESCAPE,i,s]},{begin:''"""'',end:''"""'',contains:[e.BACKSLASH_ESCAPE,i,s]},{begin:"''",end:"''",illegal:"\\n",contains:[e.BACKSLASH_ESCAPE,i,s]},{begin:''"'',end:''"'',illegal:"\\n",contains:[e.BACKSLASH_ESCAPE,i,s]}]};s.contains=[a,c];let r=["Comparable","DateTime","Duration","Function","Iterable","Iterator","List","Map","Match","Object","Pattern","RegExp","Set","Stopwatch","String","StringBuffer","StringSink","Symbol","Type","Uri","bool","double","int","num","Element","ElementList"],g=r.map(m=>m+"?"),o={keyword:["abstract","as","assert","async","await","base","break","case","catch","class","const","continue","covariant","default","deferred","do","dynamic","else","enum","export","extends","extension","external","factory","false","final","finally","for","Function","get","hide","if","implements","import","in","interface","is","late","library","mixin","new","null","on","operator","part","required","rethrow","return","sealed","set","show","static","super","switch","sync","this","throw","true","try","typedef","var","void","when","while","with","yield"],built_in:r.concat(g).concat(["Never","Null","dynamic","print","document","querySelector","querySelectorAll","window"]),$pattern:/[A-Za-z][A-Za-z0-9_]*\??/},d={match:n.concat(/\b_?/,/(?:[A-Z]+[a-z0-9]+)+/,n.optional(/[A-Z]+/),/(?![A-Za-z0-9_])/),scope:"title.class"};return{name:"Dart",keywords:o,contains:[c,e.COMMENT(/\/\*\*(?!\/)/,/\*\//,{subLanguage:"markdown",relevance:0}),e.COMMENT(/\/{3,} ?/,/$/,{contains:[{subLanguage:"markdown",begin:".",end:"$",relevance:0}]}),e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE,{className:"class",beginKeywords:"class interface",end:/\{/,excludeEnd:!0,contains:[{beginKeywords:"extends implements"},e.UNDERSCORE_TITLE_MODE]},d,{match:/\b(?!(?:assert|catch|for|if|switch|while)\b)[a-z_][A-Za-z0-9_]*(?=\()/,scope:"title.function"},a,{scope:"meta",match:n.concat(/@/,t,n.concat("(?:\\.",t,"){0,2}"))}]}}})(),xn=jt;var Pt=(()=>{"use strict";return e=>{let n=e.regex,t={className:"subst",variants:[{begin:"\\$[A-Za-z0-9_]+"},{begin:/\$\{/,end:/\}/}]},i={className:"string",variants:[{begin:''"""'',end:''"""''},{begin:''"'',end:''"'',illegal:"\\n",contains:[e.BACKSLASH_ESCAPE]},{begin:''[a-z]+"'',end:''"'',illegal:"\\n",contains:[e.BACKSLASH_ESCAPE,t]},{className:"string",begin:''[a-z]+"""'',end:''"""'',contains:[t],relevance:10}]},s={className:"type",begin:"\\b[A-Z][A-Za-z0-9_]*",relevance:0},a={className:"title",begin:/[^0-9\n\t "''(),.`{}\[\]:;][^\n\t "''(),.`{}\[\]:;]+|[^0-9\n\t "''(),.`{}\[\]:;=]/,relevance:0},c={className:"class",beginKeywords:"class object trait type",end:/[:={\[\n;]/,excludeEnd:!0,contains:[e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE,{beginKeywords:"extends with",relevance:10},{begin:/\[/,end:/\]/,excludeBegin:!0,excludeEnd:!0,relevance:0,contains:[s,e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE]},{className:"params",begin:/\(/,end:/\)/,excludeBegin:!0,excludeEnd:!0,relevance:0,contains:[s,e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE]},a]},r={className:"function",beginKeywords:"def",end:n.lookahead(/[:={\[(\n;]/),contains:[a]};return{name:"Scala",keywords:{literal:"true false null",keyword:"type yield lazy override def with val var sealed abstract private trait object if then forSome for while do throw finally protected extends import final return else break new catch super class case package default try this match continue throws implicit export enum given transparent"},contains:[{begin:["//>",/\s+/,/using/,/\s+/,/\S+/],beginScope:{1:"comment",3:"keyword",5:"type"},end:/$/,contains:[{className:"string",begin:/\S+/}]},e.C_LINE_COMMENT_MODE,e.C_BLOCK_COMMENT_MODE,i,s,r,c,e.C_NUMBER_MODE,{begin:[/^\s*/,"extension",/\s+(?=[[(])/],beginScope:{2:"keyword"}},{begin:[/^\s*/,/end/,/\s+/,/(extension\b)?/],beginScope:{2:"keyword",4:"keyword"}},{match:/\.inline\b/},{begin:/\binline(?=\s)/,keywords:"inline"},{begin:[/\(\s*/,/using/,/\s+(?!\))/],beginScope:{2:"keyword"}},{className:"meta",begin:"@[A-Za-z]+"}]}}})(),kn=Pt;var Ut=(()=>{"use strict";var e="[0-9](_*[0-9])*",n=`\\.(${e})`,t="[0-9a-fA-F](_*[0-9a-fA-F])*",i={className:"number",variants:[{begin:`(\\b(${e})((${n})|\\.)?|(${n}))[eE][+-]?(${e})[fFdD]?\\b`},{begin:`\\b(${e})((${n})[fFdD]?\\b|\\.([fFdD]\\b)?)`},{begin:`(${n})[fFdD]?\\b`},{begin:`\\b(${e})[fFdD]\\b`},{begin:`\\b0[xX]((${t})\\.?|(${t})?\\.(${t}))[pP][+-]?(${e})[fFdD]?\\b`},{begin:"\\b(0|[1-9](_*[0-9])*)[lL]?\\b"},{begin:`\\b0[xX](${t})[lL]?\\b`},{begin:"\\b0(_*[0-7])*[lL]?\\b"},{begin:"\\b0[bB][01](_*[01])*[lL]?\\b"}],relevance:0};function s(a,c={}){return c.variants=a,c}return a=>{let c=a.regex,r="[A-Za-z0-9_$]+",g=s([a.C_LINE_COMMENT_MODE,a.C_BLOCK_COMMENT_MODE,a.COMMENT("/\\*\\*","\\*/",{relevance:0,contains:[{begin:/\w+@/,relevance:0},{className:"doctag",begin:"@[A-Za-z]+"}]})]),o={className:"regexp",begin:/~?\/[^\/\n]+\//,contains:[a.BACKSLASH_ESCAPE]},d=i,m=s([{begin:/"""/,end:/"""/},{begin:/''''''/,end:/''''''/},{begin:"\\$/",end:"/\\$",relevance:10},a.APOS_STRING_MODE,a.QUOTE_STRING_MODE],{className:"string"}),l={match:[/(class|interface|trait|enum|record|extends|implements)/,/\s+/,a.UNDERSCORE_IDENT_RE],scope:{1:"keyword",3:"title.class"}};return{name:"Groovy",keywords:{"variable.language":"this super",literal:"true false null",type:["byte","short","char","int","long","boolean","float","double","void"],keyword:["def","as","in","assert","trait","abstract","static","volatile","transient","public","private","protected","synchronized","final","class","interface","enum","if","else","for","while","switch","case","break","default","continue","throw","throws","try","catch","finally","implements","extends","new","import","package","return","instanceof","var"]},contains:[a.SHEBANG({binary:"groovy",relevance:10}),g,m,o,d,l,{className:"meta",begin:"@[A-Za-z]+",relevance:0},{className:"attr",begin:r+"[ 	]*:",relevance:0},{begin:/\?/,end:/:/,relevance:0,contains:[g,m,o,d,"self"]},{className:"symbol",begin:"^[ 	]*"+c.lookahead(r+":"),excludeBegin:!0,end:r+":",relevance:0}],illegal:/#|<\//}}})(),On=Ut;var Gt=(()=>{"use strict";return e=>{let n=e.regex,t=/(?:(?:[a-zA-Z]|\.[._a-zA-Z])[._a-zA-Z0-9]*)|\.(?!\d)/,i=n.either(/0[xX][0-9a-fA-F]+\.[0-9a-fA-F]*[pP][+-]?\d+i?/,/0[xX][0-9a-fA-F]+(?:[pP][+-]?\d+)?[Li]?/,/(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[Li]?/),s=/[=!<>:]=|\|\||&&|:::?|<-|<<-|->>|->|\|>|[-+*\/?!$&|:<=>@^~]|\*\*/,a=n.either(/[()]/,/[{}]/,/\[\[/,/[[\]]/,/\\/,/,/);return{name:"R",keywords:{$pattern:t,keyword:"function if in break next repeat else for while",literal:"NULL NA TRUE FALSE Inf NaN NA_integer_|10 NA_real_|10 NA_character_|10 NA_complex_|10",built_in:"LETTERS letters month.abb month.name pi T F abs acos acosh all any anyNA Arg as.call as.character as.complex as.double as.environment as.integer as.logical as.null.default as.numeric as.raw asin asinh atan atanh attr attributes baseenv browser c call ceiling class Conj cos cosh cospi cummax cummin cumprod cumsum digamma dim dimnames emptyenv exp expression floor forceAndCall gamma gc.time globalenv Im interactive invisible is.array is.atomic is.call is.character is.complex is.double is.environment is.expression is.finite is.function is.infinite is.integer is.language is.list is.logical is.matrix is.na is.name is.nan is.null is.numeric is.object is.pairlist is.raw is.recursive is.single is.symbol lazyLoadDBfetch length lgamma list log max min missing Mod names nargs nzchar oldClass on.exit pos.to.env proc.time prod quote range Re rep retracemem return round seq_along seq_len seq.int sign signif sin sinh sinpi sqrt standardGeneric substitute sum switch tan tanh tanpi tracemem trigamma trunc unclass untracemem UseMethod xtfrm"},contains:[e.COMMENT(/#''/,/$/,{contains:[{scope:"doctag",match:/@examples/,starts:{end:n.lookahead(n.either(/\n^#''\s*(?=@[a-zA-Z]+)/,/\n^(?!#'')/)),endsParent:!0}},{scope:"doctag",begin:"@param",end:/$/,contains:[{scope:"variable",variants:[{match:t},{match:/`(?:\\.|[^`\\]){1,1024}`/}],endsParent:!0}]},{scope:"doctag",match:/@[a-zA-Z]+/},{scope:"keyword",match:/\\[a-zA-Z]+/}]}),e.HASH_COMMENT_MODE,{scope:"string",contains:[e.BACKSLASH_ESCAPE],variants:[e.END_SAME_AS_BEGIN({begin:/[rR]"(-*)\(/,end:/\)(-*)"/}),e.END_SAME_AS_BEGIN({begin:/[rR]"(-*)\{/,end:/\}(-*)"/}),e.END_SAME_AS_BEGIN({begin:/[rR]"(-*)\[/,end:/\](-*)"/}),e.END_SAME_AS_BEGIN({begin:/[rR]''(-*)\(/,end:/\)(-*)''/}),e.END_SAME_AS_BEGIN({begin:/[rR]''(-*)\{/,end:/\}(-*)''/}),e.END_SAME_AS_BEGIN({begin:/[rR]''(-*)\[/,end:/\](-*)''/}),{begin:''"'',end:''"'',relevance:0},{begin:"''",end:"''",relevance:0}]},{relevance:0,variants:[{scope:{1:"operator",2:"number"},match:[s,i]},{scope:{1:"operator",2:"number"},match:[/%[^%]*%/,i]},{scope:{1:"punctuation",2:"number"},match:[a,i]},{scope:{2:"number"},match:[/[^a-zA-Z0-9._]|^/,i]}]},{scope:{3:"operator"},match:[t,/\s+/,/<-/,/\s+/]},{scope:"operator",relevance:0,variants:[{match:s},{match:/%[^%]*%/}]},{scope:"punctuation",relevance:0,match:a},{begin:"`",end:"`",contains:[{begin:/\\./}]}]}}})(),Mn=Gt;var Zt=(()=>{"use strict";return e=>{let n=e.regex,t=/[dualxmsipngr]{0,12}/,i={$pattern:/[\w.]+/,keyword:"abs accept alarm and atan2 bind binmode bless break caller chdir chmod chomp chop chown chr chroot class close closedir connect continue cos crypt dbmclose dbmopen defined delete die do dump each else elsif endgrent endhostent endnetent endprotoent endpwent endservent eof eval exec exists exit exp fcntl field fileno flock for foreach fork format formline getc getgrent getgrgid getgrnam gethostbyaddr gethostbyname gethostent getlogin getnetbyaddr getnetbyname getnetent getpeername getpgrp getpriority getprotobyname getprotobynumber getprotoent getpwent getpwnam getpwuid getservbyname getservbyport getservent getsockname getsockopt given glob gmtime goto grep gt hex if index int ioctl join keys kill last lc lcfirst length link listen local localtime log lstat lt ma map method mkdir msgctl msgget msgrcv msgsnd my ne next no not oct open opendir or ord our pack package pipe pop pos print printf prototype push q|0 qq quotemeta qw qx rand read readdir readline readlink readpipe recv redo ref rename require reset return reverse rewinddir rindex rmdir say scalar seek seekdir select semctl semget semop send setgrent sethostent setnetent setpgrp setpriority setprotoent setpwent setservent setsockopt shift shmctl shmget shmread shmwrite shutdown sin sleep socket socketpair sort splice split sprintf sqrt srand stat state study sub substr symlink syscall sysopen sysread sysseek system syswrite tell telldir tie tied time times tr truncate uc ucfirst umask undef unless unlink unpack unshift untie until use utime values vec wait waitpid wantarray warn when while write x|0 xor y|0"},s={className:"subst",begin:"[$@]\\{",end:"\\}",keywords:i},a={begin:/->\{/,end:/\}/},c={scope:"attr",match:/\s:\s*\w+(\s*\(.*?\))?/},r={scope:"variable",variants:[{begin:/\$\d/},{begin:n.concat(/[$%@](?!")(\^\w\b|#\w+(::\w+)*|\{\w+\}|\w+(::\w*)*)/,"(?![A-Za-z])(?![@$%])")},{begin:/[$%@](?!")[^\s\w{=]|\$=/,relevance:0}],contains:[c]},g={className:"number",variants:[{match:/0?\.[0-9][0-9_]+\b/},{match:/\bv?(0|[1-9][0-9_]*(\.[0-9_]+)?|[1-9][0-9_]*)\b/},{match:/\b0[0-7][0-7_]*\b/},{match:/\b0x[0-9a-fA-F][0-9a-fA-F_]*\b/},{match:/\b0b[0-1][0-1_]*\b/}],relevance:0},o=[e.BACKSLASH_ESCAPE,s,r],d=[/!/,/\//,/\|/,/\?/,/''/,/"/,/#/],m=(h,b,_="\\1")=>{let v=_==="\\1"?_:n.concat(_,b);return n.concat(n.concat("(?:",h,")"),b,/(?:\\.|[^\\\/])*?/,v,/(?:\\.|[^\\\/])*?/,_,t)},l=(h,b,_)=>n.concat(n.concat("(?:",h,")"),b,/(?:\\.|[^\\\/])*?/,_,t),p=[r,e.HASH_COMMENT_MODE,e.COMMENT(/^=\w/,/=cut/,{endsWithParent:!0}),a,{className:"string",contains:o,variants:[{begin:"q[qwxr]?\\s*\\(",end:"\\)",relevance:5},{begin:"q[qwxr]?\\s*\\[",end:"\\]",relevance:5},{begin:"q[qwxr]?\\s*\\{",end:"\\}",relevance:5},{begin:"q[qwxr]?\\s*\\|",end:"\\|",relevance:5},{begin:"q[qwxr]?\\s*<",end:">",relevance:5},{begin:"qw\\s+q",end:"q",relevance:5},{begin:"''",end:"''",contains:[e.BACKSLASH_ESCAPE]},{begin:''"'',end:''"''},{begin:"`",end:"`",contains:[e.BACKSLASH_ESCAPE]},{begin:/\{\w+\}/,relevance:0},{begin:"-?\\b\\w+\\s*=>",relevance:0}]},g,{begin:"(\\/\\/|"+e.RE_STARTERS_RE+"|\\b(split|return|print|reverse|grep)\\b)\\s*",keywords:"split return print reverse grep",relevance:0,contains:[e.HASH_COMMENT_MODE,{className:"regexp",variants:[{begin:m("s|tr|y",n.either(...d,{capture:!0}))},{begin:m("s|tr|y","\\(","\\)")},{begin:m("s|tr|y","\\[","\\]")},{begin:m("s|tr|y","\\{","\\}")}],relevance:2},{className:"regexp",variants:[{begin:/(m|qr)\/\//,relevance:0},{begin:l("(?:m|qr)?",/\//,/\//)},{begin:l("m|qr",n.either(...d,{capture:!0}),/\1/)},{begin:l("m|qr",/\(/,/\)/)},{begin:l("m|qr",/\[/,/\]/)},{begin:l("m|qr",/\{/,/\}/)}]}]},{scope:"function",beginKeywords:"sub method",end:/(?:\([^()\n]*\))?[;{]/,excludeEnd:!0,relevance:5,contains:[e.TITLE_MODE,c]},{className:"class",beginKeywords:"class",end:"[;{]",excludeEnd:!0,relevance:5,contains:[e.TITLE_MODE,c,g]},{begin:"-\\w\\b",relevance:0},{begin:"^__DATA__$",end:"^__END__$",subLanguage:"mojolicious",contains:[{begin:"^@@.*",end:"$",className:"comment"}]}];return s.contains=p,a.contains=p,{name:"Perl",aliases:["pl","pm"],keywords:i,contains:p}}})(),An=Zt;var Kt=(()=>{"use strict";return e=>{let n=[{begin:/\^{6}[0-9a-f]{6}/},{begin:/\^{5}[0-9a-f]{5}/},{begin:/\^{4}[0-9a-f]{4}/},{begin:/\^{3}[0-9a-f]{3}/},{begin:/\^{2}[0-9a-f]{2}/},{begin:/\^{2}[\u0000-\u007f]/}],t=[{className:"keyword",begin:/\\/,relevance:0,contains:[{endsParent:!0,begin:e.regex.either(...["(?:NeedsTeXFormat|RequirePackage|GetIdInfo)","Provides(?:Expl)?(?:Package|Class|File)","(?:DeclareOption|ProcessOptions)","(?:documentclass|usepackage|input|include)","makeat(?:letter|other)","ExplSyntax(?:On|Off)","(?:new|renew|provide)?command","(?:re)newenvironment","(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand","(?:New|Renew|Provide|Declare)DocumentEnvironment","(?:(?:e|g|x)?def|let)","(?:begin|end)","(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)","caption","(?:label|(?:eq|page|name)?ref|(?:paren|foot|super)?cite)","(?:alpha|beta|[Gg]amma|[Dd]elta|(?:var)?epsilon|zeta|eta|[Tt]heta|vartheta)","(?:iota|(?:var)?kappa|[Ll]ambda|mu|nu|[Xx]i|[Pp]i|varpi|(?:var)rho)","(?:[Ss]igma|varsigma|tau|[Uu]psilon|[Pp]hi|varphi|chi|[Pp]si|[Oo]mega)","(?:frac|sum|prod|lim|infty|times|sqrt|leq|geq|left|right|middle|[bB]igg?)","(?:[lr]angle|q?quad|[lcvdi]?dots|d?dot|hat|tilde|bar)"].map(b=>b+"(?![a-zA-Z@:_])"))},{endsParent:!0,begin:RegExp(["(?:__)?[a-zA-Z]{2,}_[a-zA-Z](?:_?[a-zA-Z])+:[a-zA-Z]*","[lgc]__?[a-zA-Z](?:_?[a-zA-Z])*_[a-zA-Z]{2,}","[qs]__?[a-zA-Z](?:_?[a-zA-Z])+","use(?:_i)?:[a-zA-Z]*","(?:else|fi|or):","(?:if|cs|exp):w","(?:hbox|vbox):n","::[a-zA-Z]_unbraced","::[a-zA-Z:]"].map(b=>b+"(?![a-zA-Z:_])").join("|"))},{endsParent:!0,variants:n},{endsParent:!0,relevance:0,variants:[{begin:/[a-zA-Z@]+/},{begin:/[^a-zA-Z@]?/}]}]},{className:"params",relevance:0,begin:/#+\d?/},{variants:n},{className:"built_in",relevance:0,begin:/[$&^_]/},{className:"meta",begin:/% ?!(T[eE]X|tex|BIB|bib)/,end:"$",relevance:10},e.COMMENT("%","$",{relevance:0})],i={begin:/\{/,end:/\}/,relevance:0,contains:["self",...t]},s=e.inherit(i,{relevance:0,endsParent:!0,contains:[i,...t]}),a={begin:/\[/,end:/\]/,endsParent:!0,relevance:0,contains:[i,...t]},c={begin:/\s+/,relevance:0},r=[s],g=[a],o=(b,_)=>({contains:[c],starts:{relevance:0,contains:b,starts:_}}),d=(b,_)=>({begin:"\\\\"+b+"(?![a-zA-Z@:_])",keywords:{$pattern:/\\[a-zA-Z]+/,keyword:"\\"+b},relevance:0,contains:[c],starts:_}),m=(b,_)=>e.inherit({begin:"\\\\begin(?=[ 	]*(\\r?\\n[ 	]*)?\\{"+b+"\\})",keywords:{$pattern:/\\[a-zA-Z]+/,keyword:"\\begin"},relevance:0},o(r,_)),l=(b="string")=>e.END_SAME_AS_BEGIN({className:b,begin:/(.|\r?\n)/,end:/(.|\r?\n)/,excludeBegin:!0,excludeEnd:!0,endsParent:!0}),p=b=>({className:"string",end:"(?=\\\\end\\{"+b+"\\})"}),h=(b="string")=>({relevance:0,begin:/\{/,starts:{endsParent:!0,contains:[{className:b,end:/(?=\})/,endsParent:!0,contains:[{begin:/\{/,end:/\}/,relevance:0,contains:["self"]}]}]}});return{name:"LaTeX",aliases:["tex"],contains:[...["verb","lstinline"].map(b=>d(b,{contains:[l()]})),d("mint",o(r,{contains:[l()]})),d("mintinline",o(r,{contains:[h(),l()]})),d("url",{contains:[h("link"),h("link")]}),d("hyperref",{contains:[h("link")]}),d("href",o(g,{contains:[h("link")]})),...[].concat(...["","\\*"].map(b=>[m("verbatim"+b,p("verbatim"+b)),m("filecontents"+b,o(r,p("filecontents"+b))),...["","B","L"].map(_=>m(_+"Verbatim"+b,o(g,p(_+"Verbatim"+b))))])),m("minted",o(g,o(r,p("minted")))),...t]}}})(),Sn=Kt;var qt=(()=>{"use strict";return e=>({name:"Plain text",aliases:["text","txt"],disableAutodetect:!0})})(),Cn=qt;S.registerLanguage("xml",He);S.registerLanguage("css",We);S.registerLanguage("javascript",Xe);S.registerLanguage("typescript",Qe);S.registerLanguage("json",Ve);S.registerLanguage("markdown",Je);S.registerLanguage("rust",Ye);S.registerLanguage("smalltalk",en);S.registerLanguage("python",nn);S.registerLanguage("java",tn);S.registerLanguage("go",an);S.registerLanguage("c",rn);S.registerLanguage("cpp",sn);S.registerLanguage("csharp",on);S.registerLanguage("bash",cn);S.registerLanguage("powershell",ln);S.registerLanguage("sql",dn);S.registerLanguage("yaml",gn);S.registerLanguage("ini",un);S.registerLanguage("ruby",bn);S.registerLanguage("php",mn);S.registerLanguage("swift",pn);S.registerLanguage("kotlin",hn);S.registerLanguage("lua",fn);S.registerLanguage("dockerfile",_n);S.registerLanguage("makefile",En);S.registerLanguage("diff",vn);S.registerLanguage("graphql",yn);S.registerLanguage("scss",wn);S.registerLanguage("objectivec",Nn);S.registerLanguage("dart",xn);S.registerLanguage("scala",kn);S.registerLanguage("groovy",On);S.registerLanguage("r",Mn);S.registerLanguage("perl",An);S.registerLanguage("latex",Sn);S.registerLanguage("plaintext",Cn);var Ht=S;return Zn(Wt);})();
+
+    projectHighlighter=ProjectSyntax.default;
+  }
+  return projectHighlighter;
+}
+function fileLanguage(name){
+  const lower=name.toLowerCase();
+  if(/^dockerfile(?:\.|$)/.test(lower))return "dockerfile";
+  if(lower==="makefile")return "makefile";
+  if(!lower.includes("."))return "";
+  const ext=lower.split(".").pop();
+  const aliases=new Map([
+    ["st","smalltalk"],["md","markdown"],["mdown","markdown"],["mdx","markdown"],
+    ["js","javascript"],["mjs","javascript"],["cjs","javascript"],["jsx","javascript"],
+    ["ts","typescript"],["mts","typescript"],["cts","typescript"],["tsx","typescript"],
+    ["rs","rust"],["py","python"],["pyw","python"],["rb","ruby"],["cs","csharp"],
+    ["h","c"],["cc","cpp"],["hpp","cpp"],["sh","bash"],["zsh","bash"],["ps1","powershell"],
+    ["html","xml"],["htm","xml"],["svg","xml"],["vue","xml"],["svelte","xml"],
+    ["yml","yaml"],["toml","ini"],["kt","kotlin"],["kts","kotlin"],["jsonc","json"],
+    ["patch","diff"],["m","objectivec"],["pl","perl"],["tex","latex"]
+  ]);
+  return aliases.get(ext)||ext;
+}
+function colorSource(code,source,language){
+  code.textContent=source;
+  if(!language||source.length>131072||!source)return;
+  try{
+    const engine=syntaxEngine();
+    if(!engine.getLanguage(language))return;
+    const value=engine.highlight(source,{language,ignoreIllegals:true}).value;
+    // Accept only the library''s token classes, never a URL, event handler
+    // or arbitrary tag. On any mismatch preserve the exact source.
+    if(value.replace(/<span class="[\w -]+">|<\/span>/g,"").includes("<"))return;
+    const template=document.createElement("template");
+    template.innerHTML=value;
+    if(template.content.textContent!==source)return;
+    code.replaceChildren(template.content);
+  }catch{/* Keep the plain source if the lexer fails. */}
+}
+function createFileViewer(request){
+  const dialog=el("file-viewer"),body=el("file-body"),title=el("file-name");
+  const folder=el("file-location"),refresh=el("file-refresh");
+  const modes=dialog.querySelector(".file-modes"),raw=el("file-raw"),rendered=el("file-rendered");
+  const chat=room.querySelector(".conversation");
+  if(!handset)chat.append(dialog);
+  let file=null;
+  const buttons=()=>picker.querySelectorAll("button[data-preview]");
+  function mark(){
+    for(const b of buttons()){
+      if(b.dataset.preview===file?.key)b.setAttribute("aria-current","page");
+      else b.removeAttribute("aria-current");
+    }
+  }
+  function cover(active){
+    room.classList.toggle("viewing-file",active);
+    if(!handset)for(const node of chat.children)if(node!==dialog)node.inert=active;
+    mark();
+  }
+  function valid(item){
+    const group=find(item.owner)?.group;
+    return canWrite&&group?.projectBinding===item.binding&&group?.projects?.some(p=>p.id===item.project);
+  }
+  function close(focus=false){
+    if(!file)return;
+    const {key,controller}=file;
+    file=null;controller?.abort();
+    dialog.close();cover(false);
+    body.replaceChildren();title.textContent=title.title=folder.textContent=folder.title="";
+    if(focus){
+      if(!handset&&singleColumn())toggle(true);
+      const origin=[...buttons()].find(b=>b.dataset.preview===key);
+      origin?.focus({preventScroll:true});
+    }
+  }
+  function message(text,retry=false){
+    const note=label("div","","file-message");
+    note.setAttribute("role","status");
+    if(!retry&&refresh.disabled)note.append(actionIcon("spinner","spinner"));
+    note.append(label("p",text));
+    if(retry){
+      const button=label("button","重试");
+      button.type="button";button.addEventListener("click",read);note.append(button);
+    }
+    body.replaceChildren(note);
+  }
+  function showSource(source){
+    if(!file||typeof file.text!=="string")return;
+    const {text,lines,language}=file;
+    raw.setAttribute("aria-pressed",String(source));
+    rendered.setAttribute("aria-pressed",String(!source));
+    if(!text){message("空文件");return}
+    if(!source&&language==="markdown"){
+      const article=replyBody(text,[]);
+      article.classList.add("file-markdown");
+      let budget=131072;
+      for(const code of article.querySelectorAll("pre code[data-language]")){
+        const value=code.textContent;
+        budget-=value.length;
+        if(budget<0)break;
+        colorSource(code,value,code.dataset.language);
+      }
+      body.replaceChildren(article);
+    }else{
+      const pre=label("pre","","file-source"),code=label("code","");
+      const gutter=label("span",Array.from({length:lines},(_,i)=>i+1).join("\n"),"file-lines");
+      gutter.setAttribute("aria-hidden","true");
+      colorSource(code,text,language);
+      pre.append(gutter,code);body.replaceChildren(pre);
+    }
+    body.scrollTo(0,0);
+  }
+  async function read(){
+    if(!file||!valid(file)){close();return}
+    const item=file;
+    item.controller?.abort();
+    const task=item.controller=new AbortController();
+    modes.hidden=true;refresh.disabled=true;
+    delete item.text;
+    message("正在读取…");
+    try{
+      if(!find(item.owner).group.projectRead)throw Error("请将项目所在主机的代理升级到 v0.36.0 或更高版本后重试。");
+      const {page}=await request(item,{op:"project-read",project:item.project,parts:item.parts},task);
+      if(file!==item||task!==item.controller||!valid(item))return;
+      if(typeof page?.data!=="string"||page.data.length>524288)throw Error("文件预览数据无效。");
+      const name=item.parts.at(-1);
+      if(page.kind==="png"&&page.data.startsWith("iVBORw0KGgo")){
+        const image=new Image();
+        image.alt=name;image.src="data:image/png;base64,"+page.data;
+        image.addEventListener("error",()=>{
+          if(file===item&&task===item.controller)message("图片无法显示。",true);
+        });
+        const frame=label("div","","file-image");frame.append(image);
+        body.replaceChildren(frame);
+      }else if(page.kind==="text"){
+        const bytes=Uint8Array.from(atob(page.data),c=>c.charCodeAt(0));
+        if(bytes.length>262144)throw Error("文本超过 256 KiB。");
+        item.text=new TextDecoder("utf-8",{fatal:true}).decode(bytes).replace(/\r\n?/g,"\n");
+        item.lines=item.text.split("\n").length;
+        item.language=fileLanguage(name);
+        modes.hidden=item.language!=="markdown"||!item.text;
+        showSource(modes.hidden||item.source);
+      }else throw Error("暂不支持预览此文件。");
+    }catch(error){
+      if(file===item&&task===item.controller){
+        message(error.message||"文件读取失败。",true);
+      }
+    }finally{
+      if(file===item&&task===item.controller)refresh.disabled=false;
+    }
+  }
+  function open(group,project,parts,key){
+    if(!canWrite||!group.projectBinding)return;
+    const name=parts.at(-1);
+    file?.controller?.abort();
+    if(!handset){
+      if(direct?.active())direct.leave();
+      hostPage.close();closePanel();
+      if(singleColumn())toggle(false);
+      media.leave();
+    }
+    file={owner:hostId(group),binding:group.projectBinding,project:project.id,parts,key,source:false};
+    folder.textContent=folder.title=[project.name,...parts.slice(0,-1)].join(" / ");
+    title.textContent=name;
+    title.title=folder.textContent+" / "+name;
+    el("file-icon").replaceChildren(fileTypeIcon(name,"session-symbol"));
+    cover(true);
+    if(!dialog.open)handset?dialog.showModal():dialog.show();
+    title.focus({preventScroll:true});
+    read();
+  }
+  function reconcile(){if(file&&!valid(file))close()}
+  for(const mode of [raw,rendered])mode.addEventListener("click",()=>{
+    if(file){file.source=mode===raw;showSource(file.source)}
+  });
+  refresh.addEventListener("click",read);
+  el("file-close").addEventListener("click",()=>close(true));
+  el("file-back").addEventListener("click",()=>close(true));
+  dialog.addEventListener("cancel",e=>{e.preventDefault();close(true)});
+  dialog.addEventListener("close",()=>{if(!dialog.open)close()});
+  return {open,close,reconcile,active:()=>file?.key};
 }
 // Filesystem requests use the machine binding. Project icons are metadata:
 // use the outline binding and an icon version, even when the host is offline.
@@ -2372,9 +2697,12 @@ function createProjects(){
   const grid=el("project-grid"),tabs=el("project-icon-groups"),more=el("project-more");
   const upload=el("project-upload"),file=el("project-file"),photo=el("project-photo");
   const quick=["code","book","layers","terminal","database","globe","palette","box"];
-  const branches=new Map();
+  const branches=new Map(),preview=createFileViewer(request);
   let edit=null;
   const failure={
+    "preview-legacy":"请将项目所在主机的代理升级至 v0.36.0 或更高版本。",
+    "file-size":"文件过大。文本上限 256 KiB，图片上限 8 MiB。",
+    "file-unsupported":"暂不支持这种文件或编码。可预览 UTF-8 文本、PNG、JPEG 和 WebP 图片。",
     "host-offline":"主机离线，上线后可重试。","project-missing":"目录不存在，或已移到其他位置。",
     "project-denied":"目录不在允许范围内，或代理没有读取权限。","project-exists":"这台主机已有同名项目，请换个名称。",
     "project-timeout":"主机未及时响应，请重试。","project-full":"这台主机的项目数已达上限。",
@@ -2437,15 +2765,21 @@ function createProjects(){
     }catch(e){draft.error=e.message||"图片处理失败，请重试。"}
     finally{draft.loading=false;if(draft===edit)validate()}
   });
-  async function request({owner,binding},packet){
-    const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),8000);
+  async function request({owner,binding},packet,ac=new AbortController()){
+    const timer=setTimeout(()=>ac.abort(),8000);
     try{
       const res=await sessionFetch({method:"POST",cache:"no-store",signal:ac.signal,
         headers:{"X-Rewire":"node-sessions","X-Rewire-View":"chat-controls-v1",
           "X-Rewire-Session":owner,"Content-Type":"application/json"},
         body:JSON.stringify({...packet,binding})});
       const data=await res.json();
-      if(!res.ok||!data.ok)throw Error(failure[data.reason]||"目录请求失败，请重试。");
+      if(!res.ok||!data.ok){
+        if(packet.op==="project-read"){
+          if(data.reason==="project-missing")throw Error("文件不存在，可能已被移动或删除。");
+          if(data.reason==="project-denied")throw Error("代理无法访问此文件。请检查读取权限、目录范围和链接。");
+        }
+        throw Error(failure[data.reason]||"请求失败，请重试。");
+      }
       const group=find(owner)?.group;
       const current=packet.op==="project-icon"?group?.outline?.binding:group?.projectBinding;
       if(!canWrite||data.owner!==owner||data.binding!==binding||current!==binding)
@@ -2532,8 +2866,9 @@ function createProjects(){
     name.value=path.value=file.value="";
     setPhoto(isPhoto(icon)?icon:null);drawIcons();selectIcon(icon);
     dialog.showModal();el("project-body").scrollTop=0;
-    if(project)el("project-title").focus({preventScroll:true});
-    else{name.focus();pick("")}
+    if(project||handset)el("project-title").focus({preventScroll:true});
+    else name.focus();
+    if(!project)pick("");
   }
   up.addEventListener("click",()=>pick(edit.page.parent));
   go.addEventListener("click",()=>pick(path.value));
@@ -2542,6 +2877,7 @@ function createProjects(){
   });
   form.addEventListener("input",()=>{if(edit){edit.error="";validate()}});
   cancel.addEventListener("click",()=>dialog.close());
+  onBackdrop(dialog,()=>{if(!edit?.saving)dialog.close()});
   dialog.addEventListener("cancel",e=>{if(edit?.saving)e.preventDefault()});
   dialog.addEventListener("close",()=>{
     if(dialog.open)return;
@@ -2572,6 +2908,7 @@ function createProjects(){
       if(group.outline?.projectGroups&&!group.outline.folders.some(f=>f.id===project.id))
         group.outline.folders.push({id:project.id,name:project.name,parent:"",project:true});
       dialog.close();
+      if(foldedHosts.has(draft.owner))setHostFold(draft.owner,false);
       expand(group,project,[]);
       sync();
       [...picker.querySelectorAll("[data-project]")].find(b=>b.dataset.project===project.id)?.scrollIntoView({block:"nearest"});
@@ -2580,6 +2917,7 @@ function createProjects(){
   });
 
   function reconcile(){
+    preview.reconcile();
     for(const [key,state] of branches){
       const group=find(state.owner)?.group;
       if(!canWrite||state.binding!==group?.projectBinding||!group.projects?.some(p=>p.id===state.project))
@@ -2641,7 +2979,15 @@ function createProjects(){
       body.setAttribute("role","group");body.setAttribute("aria-label",title);box.append(body);
       for(const [name,kind] of state.items){
         if(kind==="dir"){directory([...parts,name],body);continue}
-        const leaf=label("div","","project-leaf");
+        const leaf=label(kind==="file"?"button":"div","","project-leaf");
+        if(kind==="file"){
+          const path=[...parts,name];
+          leaf.type="button";leaf.dataset.preview=keyFor(project,path);
+          leaf.setAttribute("aria-controls","file-viewer");
+          if(handset)leaf.setAttribute("aria-haspopup","dialog");
+          if(preview.active()===leaf.dataset.preview)leaf.setAttribute("aria-current","page");
+          leaf.addEventListener("click",()=>preview.open(group,project,path,leaf.dataset.preview));
+        }
         leaf.title=kind==="file"?name:name+" · 链接或特殊文件，无法展开";
         const glyph=kind==="file"?fileTypeIcon(name,"session-symbol"):sessionIcon("link");
         leaf.append(glyph,label("span",name,"pick-name"));
@@ -2662,13 +3008,13 @@ function createProjects(){
       block.append(tree);files(group,project,tree,0);
     }
   }
-  return {open,draw,files,reconcile};
+  return {open,draw,files,reconcile,preview};
 }
-const projects=phone?null:createProjects();
-const grouping=phone?null:createSessionGroups();
+const projects=createProjects();
+const grouping=createSessionGroups();
 // Fold the whole host, preserving all nested project and folder choices.
 const foldedHosts=new Set(),hostFoldsKey="rewire.collapsedHosts.v1";
-if(!phone)try{
+try{
   const ids=JSON.parse(localStorage.getItem(hostFoldsKey));
   if(Array.isArray(ids))for(const key of ids)if(typeof key==="string")foldedHosts.add(key);
 }catch{}
@@ -2696,32 +3042,31 @@ function hostDisclosure(block,owner,name){
 }
 function drawPicker(){
   // Preserve the native drag source across status-only poll responses.
-  if(grouping?.dragging())return;
+  if(grouping.dragging())return;
   const stamp=JSON.stringify([groups,id,canWrite,inArchive,!!direct?.active()]);
   if(stamp===signature)return;
   signature=stamp;
-  projects?.reconcile();
+  projects.reconcile();
   const focused=document.activeElement?.dataset;
   // A different session can start or finish while the phone sheet is open.
   // Never carry a pending choice across a change to the selected row''s bindings.
   if(handset&&menuEntry){
-    const next=find(menuEntry.id)?.entry;
-    if(!hasActions(next)||next.pinBinding!==menuEntry.pinBinding||
+    const {entry:next,group}=find(menuEntry.id)||{};
+    if(!hasActions(next,group)||menuOutline!==group?.outline?.binding||next.pinBinding!==menuEntry.pinBinding||
         next.archiveBinding!==menuEntry.archiveBinding||next.name!==menuEntry.name)hideActions();
     else updateArchiveAction(next);
   }else hideActions();
   const top=picker.scrollTop,frag=document.createDocumentFragment();
   const count=groups.reduce((n,g)=>n+(g.archivedSessions?.length||0),0);
-  archiveOpen.hidden=inArchive||!groups.some(g=>Array.isArray(g.archivedSessions));
-  archiveBack.hidden=!inArchive;
+  archiveNavigation();
   archiveOpen.querySelector("span").textContent=archiveBack.querySelector("span").textContent=count?String(count):"";
   el("agent-count").textContent=(inArchive?count:groups.reduce((n,g)=>n+g.sessions.length,0))+" 个会话";
   if(!groups.length)frag.append(label("p","暂无会话。连接第一台电脑后会自动显示。","directory-note"));
   else if(inArchive&&!count)frag.append(label("p","暂无已归档的会话","directory-note"));
   for(const group of groups){
-    // Phone pins and desktop web row order are independent.
+    // A legacy directory has no outline. Keep its pin-first order.
     const entries=inArchive?[...(group.archivedSessions||[])].sort((a,b)=>b.archivedAt-a.archivedAt)
-      :phone?[...group.sessions].sort((a,b)=>(b.pinOrder||0)-(a.pinOrder||0)):group.sessions;
+      :phone&&!group.outline?[...group.sessions].sort((a,b)=>(b.pinOrder||0)-(a.pinOrder||0)):group.sessions;
     if(!entries.length)continue;
     const block=document.createElement("div"),by=document.createElement("div");
     block.className="agent-block";block.setAttribute("role","group");
@@ -2729,47 +3074,47 @@ function drawPicker(){
     block.setAttribute("aria-label","代理 "+name);
     by.className="node-label"+(group.ready?"":" wait");
     by.dataset.tip="代理 "+name;
-    const owner=hostId(group),link=owner?document.createElement("button"):by;
+    const owner=hostId(group);
     block.dataset.machine=owner;
-    // The host heading, status and creation actions are sibling buttons.
-    // Folding the tree leaves the right pane and its scroll position alone.
-    const fold=!phone&&!inArchive&&owner?hostDisclosure(block,owner,name):null;
-    const heading=fold||link;
+    // Keep the menu accessible when folded. The archive heading remains a direct link.
+    const fold=!inArchive&&owner?hostDisclosure(block,owner,name):null;
+    const heading=fold||(owner?label("button","","host-link"):by);
     heading.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
     if(tag)heading.append(label("small",tag,fold&&group.local?"local-tag":""));
-    if(fold)by.append(fold);
-    if(link!==by){
-      link.type="button";link.className="host-link";link.dataset.host=owner;
-      link.setAttribute("aria-label","查看主机状态 · "+name);
-      link.setAttribute("aria-controls","host-dialog");
-      if(fold){
-        link.classList.add("host-status");
-        link.dataset.tip="查看主机状态";
-        link.append(actionIcon("pulse"));
-      }else if(handset){
-        link.setAttribute("aria-haspopup","dialog");
-        link.append(actionIcon("chevron-right"));
+    if(fold)by.append(fold,grouping.moreButton(group));
+    else if(owner){
+      heading.type="button";heading.dataset.host=owner;
+      heading.setAttribute("aria-label","查看主机状态 · "+name);
+      heading.setAttribute("aria-controls","host-dialog");
+      if(handset){
+        heading.setAttribute("aria-haspopup","dialog");
+        heading.append(actionIcon("chevron-right"));
       }
-      by.append(link);
-    }
-    if(!inArchive&&canWrite&&owner&&(group.ready&&group.createBinding||grouping&&group.outline?.binding)){
-      const menu=!!(grouping&&group.outline?.binding);
-      const add=document.createElement("button");
-      add.type="button";add.className="create-session";add.dataset.owner=owner;
-      add.dataset.tip="在 "+name+(menu?" 新建会话、分组或项目":" 新建会话");
-      add.setAttribute("aria-label",add.dataset.tip);
-      add.setAttribute("aria-haspopup",menu?"menu":"dialog");add.setAttribute("aria-controls",menu?"group-menu":"appearance-dialog");
-      if(menu)add.setAttribute("aria-expanded","false");
-      add.append(actionIcon("add"));
-      by.append(add);
+      by.append(heading);
     }
 
     block.append(by);
+    // Shortcuts never take a row out of its shared group or affect its sort order.
+    if(phone&&!inArchive&&group.outline){
+      const pins=entries.filter(s=>s.pinOrder>0).sort((a,b)=>b.pinOrder-a.pinOrder);
+      if(pins.length){
+        const shortcuts=label("div","","phone-pins");
+        shortcuts.setAttribute("role","group");shortcuts.setAttribute("aria-label","置顶会话");
+        for(const item of pins){
+          const link=label("button","");
+          link.type="button";link.dataset.shortcut=item.id;
+          link.append(svgIcon("session-icon-pin"),label("span",item.name,"pick-name"));
+          link.setAttribute("aria-label","打开置顶会话 · "+item.name);
+          shortcuts.append(link);
+        }
+        block.append(shortcuts);
+      }
+    }
     function sessionRow(item,container,depth=0){
       const button=document.createElement("button");
       button.type="button";button.className="session-item";button.dataset.session=item.id;
       if(depth)button.style.setProperty("--level",depth);
-      if(grouping?.canDrag(item,group))grouping.draggable(button);
+      if(grouping.canDrag(item,group))grouping.draggable(button);
       const pinned=phone&&!inArchive&&item.pinOrder>0;
       button.dataset.tip=name+" / "+item.name+(pinned?" · 已置顶":"");
       const status=[item.online===false?"离线":"",item.paused?"暂停":!item.waiting&&(item.busy||item.pending)?"忙":"",item.waiting?"排队 "+item.waiting:""].filter(Boolean).join(" · ");
@@ -2783,7 +3128,6 @@ function drawPicker(){
         const tag=item.paused?"暂停":!group.ready||item.online===false?"离线":"排队";
         button.append(label("small",tag+(item.waiting?" "+item.waiting:"")));
       }else if(item.busy||item.pending)button.append(actionIcon("spinner","spinner"));
-      if(handset&&item.id===id)button.append(actionIcon("check","current-check"));
       if(hasActions(item,group)){
         const row=label("div","","session-row"+(item.id===id&&!direct?.active()?" selected":""));
         const more=label("button","","session-more");
@@ -2796,35 +3140,43 @@ function drawPicker(){
         row.append(button,more);container.append(row);
       }else container.append(button);
     }
-    if(grouping&&!inArchive&&group.outline)grouping.draw(group,entries,block,sessionRow);
+    if(!inArchive&&group.outline)grouping.draw(group,block,sessionRow);
     else for(const item of entries)sessionRow(item,block);
-    if(canWrite&&!inArchive&&!group.outline?.projectGroups)projects?.draw(group,block);
+    if(canWrite&&!inArchive&&!group.outline?.projectGroups)projects.draw(group,block);
     frag.append(block);
   }
   picker.replaceChildren(frag);picker.scrollTop=top;
-  grouping?.restoreMenu();
+  grouping.restoreMenu();
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.folder?row.dataset.folder===focused.folder:focused?.manage?row.dataset.manage===focused.manage:
     focused?.branch?row.dataset.branch===focused.branch:
+    focused?.preview?row.dataset.preview===focused.preview:
     focused?.foldHost?row.dataset.foldHost===focused.foldHost:
     focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
-  if(focusPicker&&(groups.length||direct))focusList();
+  if(pickerAction&&(groups.length||direct))positionList();
 }
-function focusList(){
+function positionList(){
+  if(showChats){
+    pickerAction=null;
+    el("chats-tab").focus({preventScroll:true});return;
+  }
   let item=direct?.focusTarget()||picker.querySelector(".group-head.has-current .group-toggle")||
     picker.querySelector("[aria-current]")||picker.querySelector("button[data-session]");
-  item=picker.querySelector(".host-status[aria-current]")||item?.closest(".host-folded")?.querySelector(".host-fold")||
+  item=picker.querySelector(".node-label [aria-current]")||item?.closest(".host-folded")?.querySelector(".host-fold")||
     item||direct?.section.querySelector("button");
   if(item&&item.offsetWidth){
-    focusPicker=false;item.focus({preventScroll:true});item.scrollIntoView({block:"nearest"});
+    // After a tap, leave focus on the sheet title. WebKit can draw a keyboard ring on a focused row.
+    if(pickerAction==="focus")item.focus({preventScroll:true});
+    pickerAction=null;
+    item.scrollIntoView({block:"nearest"});
   }
 }
 const rail=el("rail-width");
-function toggle(open){
-  hideActions();hideAppMenu();grouping?.hideMenu();
+function toggle(open,event){
+  hideActions();hideAppMenu();grouping.hideMenu();
   mobile?.close();closePanel();
-  focusPicker=open;
+  pickerAction=open?(handset&&event?.detail>0?"scroll":"focus"):null;
   if(handset){
     opener.setAttribute("aria-expanded",String(open));
     // Feedback and Undo must stay in the active modal''s focus scope.
@@ -2848,25 +3200,28 @@ function toggle(open){
     opener.setAttribute("aria-label",opener.dataset.tip);
     layout();
   }
-  if(open)focusList();
+  if(open)positionList();
 }
-function toggleRail(){
-  if(singleColumn())toggle(opener.getAttribute("aria-expanded")!=="true");
+function toggleRail(event){
+  if(singleColumn())toggle(opener.getAttribute("aria-expanded")!=="true",event);
   else{room.classList.toggle("collapsed");toggle(false)}
 }
 opener.addEventListener("click",toggleRail);
-el("connect-help").addEventListener("click",()=>toggle(true));
+el("connect-help").addEventListener("click",event=>toggle(true,event));
 function closePicker(){
   toggle(false);opener.focus({preventScroll:true});
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
   if(e.target.closest("#dm-dialog"))return;
+  if(e.key==="Escape"&&!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
+  if(e.key==="Escape"&&el("file-viewer").open&&!e.target.closest("dialog:not(#file-viewer)")){
+    e.preventDefault();projects.preview.close(true);return;
+  }
   if(document.querySelector(".picture-viewer[open]")||appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
-  if(!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
   if(!appMenu.hidden){e.preventDefault();hideAppMenu(true);return}
   if(menuEntry){e.preventDefault();hideActions(true);return}
-  if(inArchive&&e.target.closest("#picker,#phone-home,#phone-picker")){e.preventDefault();showArchive(false);return}
+  if(inArchive&&!showChats&&e.target.closest("#picker,#phone-home,#phone-picker")){e.preventDefault();showArchive(false);return}
   if(handset&&el("host-dialog").open)return;
   if(phonePicker.open){e.preventDefault();closePicker();return}
   if(mobile?.isOpen()){e.preventDefault();mobile.close();return}
@@ -2877,7 +3232,7 @@ room.addEventListener("keydown",e=>{
   else progress.collapse();
 });
 function outside(e){
-  if(!e.target.closest(''#group-menu,[aria-controls="group-menu"]''))grouping?.hideMenu();
+  if(!handset&&!e.target.closest(''#group-menu,[aria-controls="group-menu"]''))grouping.hideMenu();
   if(!e.target.closest("#app-menu,#app-more"))hideAppMenu();
   if(!handset&&!e.target.closest("#archive-menu,.session-more"))hideActions();
   if(mobile?.isOpen())return;
@@ -2921,13 +3276,14 @@ rail.addEventListener("keydown",e=>{
 if(!handset)narrow.addEventListener("change",()=>toggle(false));
 window.addEventListener("resize",()=>layout());
 function choose(key,close=true){
+  if(close)projects.preview.close();
   if(close)direct?.leave();
   if(!handset)hostPage.close();
   autoChoose=false;
   if(close){
     if(singleColumn())closePicker();else toggle(false);
   }
-  grouping?.reveal(find(key)?.group,key);
+  grouping.reveal(find(key)?.group,key);
   if(id===key&&view){drawPicker();return}
   setChoice(key);
   target=find(id);
@@ -2945,11 +3301,9 @@ picker.addEventListener("click",e=>{
   const more=e.target.closest("button[data-actions]");
   if(more){openActions(more);return}
   const host=e.target.closest("button[data-host]");
-  if(host){direct?.leave();hostPage.show(host.dataset.host);return}
-  const add=e.target.closest("button[data-owner]");
-  if(add){if(add.getAttribute("aria-controls")!=="group-menu"){if(!handset)hostPage.close();openCreate(add.dataset.owner)}return}
-  const button=e.target.closest("button[data-session]");
-  if(button)choose(button.dataset.session);
+  if(host){hostPage.show(host.dataset.host);return}
+  const button=e.target.closest("button[data-session],button[data-shortcut]");
+  if(button)choose(button.dataset.session||button.dataset.shortcut);
 });
 function apply(data){
   const wasArchived=isArchived();
@@ -2962,14 +3316,14 @@ function apply(data){
     if(groups.length)autoChoose=false;
   }
   target=find(id);
-  if(wasArchived&&!isArchived())grouping?.reveal(target?.group,id);
+  if(wasArchived&&!isArchived())grouping.reveal(target?.group,id);
   if(!wasArchived&&isArchived()){
     media.leave();rememberDraft();
     if(editing?.id===id)appearance.close();
     mobile?.close();dismiss();closePanel();
   }
   drawPicker();
-  if(home&&!id){home.show();return}
+  if(home&&!id){if(!direct?.active())home.show();return}
   if(!target||!data.view){
     media.resetPreviews(true);view=null;list.replaceChildren();
     if(id){
@@ -3069,7 +3423,7 @@ async function sync(packet,owner,parts){
   const changing=packet?.op==="new-context";
   const moving=packet?.op==="archive"||packet?.op==="unarchive";
   const pinning=packet?.op==="pin"||packet?.op==="unpin";
-  const groupingEdit=grouping?.isEdit(packet?.op);
+  const groupingEdit=grouping.isEdit(packet?.op);
   const organizing=moving||pinning||groupingEdit;
   const controlling=packet?.op==="pause"||packet?.op==="resume",cancelling=packet?.op==="cancel-call";
   const styling=packet?.op==="appearance",configuring=packet?.op==="configure";
@@ -3107,7 +3461,7 @@ async function sync(packet,owner,parts){
         entry.pinOrder=data.pinOrder;entry.pinBinding=data.pinBinding;
         drawPicker();
         notice(pin?"会话已置顶":"已取消置顶");
-        const row=[...picker.querySelectorAll("[data-session]")].find(b=>b.dataset.session===owner);
+        const row=picker.querySelector(''[data-shortcut="''+owner+''"]'')||picker.querySelector(''[data-session="''+owner+''"]'');
         row?.scrollIntoView({block:"nearest"});
         return;
       }
@@ -3168,7 +3522,7 @@ async function sync(packet,owner,parts){
       if(group?.createBinding!==packet.binding||!created||created.main||find(created.id)||
         created.name!==packet.name||created.icon!==packet.icon||!data.view.binding||!Array.isArray(data.view.turns))throw Error();
       if(packet.folder&&group.outline?.members[created.id]!==packet.folder)throw Error();
-      grouping?.reveal(group,created.id);
+      grouping.reveal(group,created.id);
       autoChoose=false;
       setChoice(created.id);
       seq=cycle;
@@ -3209,7 +3563,7 @@ async function sync(packet,owner,parts){
     heading(title.textContent,"服务暂不可用，正在重试");
     el("room-status").textContent="";
     welcome("正在重连","请检查与 Rewire 服务的连接。");
-    if(home&&!id)home.show(true);
+    if(home&&!id&&!direct?.active())home.show(true);
   }finally{
     clearTimeout(timeout);
     if(seq===cycle){
@@ -3271,7 +3625,7 @@ function setupPhonePresses(){
     if(!e.isPrimary||e.button!==0)return;
     const button=e.target.closest(''button,[role="button"]'');
     if(!button||button.matches('':disabled,[aria-disabled="true"]''))return;
-    const scroller=button.closest("#phone-home")||button.closest("#session-list,.sheet-body,#history,#mixed-editor,#phone-steps,#queue-rows,#welcome");
+    const scroller=button.closest("#phone-home")||button.closest("#session-list,.sheet-body,#history,#mixed-editor,#phone-steps,#queue-rows,#welcome,#dm-list,#dm-feed,#group-menu,#archive-menu");
     press={button,scroller,id:e.pointerId,x:e.clientX,y:e.clientY};
     const show=()=>{
       if(button.isConnected&&!button.disabled)button.classList.add("pressing");
@@ -3325,7 +3679,27 @@ function setupPhoneDialogScroll(){
 }
 // Keep one directory, including its archive navigation, across both phone views.
 function mountPhoneDirectory(container){
+  if(direct){
+    const tabs=el("directory-tabs");
+    if(container===phonePicker)el("picker-close").before(tabs);
+    else container.append(tabs);
+    container.append(direct.section);
+  }
   container.append(archiveBack,picker,archiveOpen);
+}
+function archiveNavigation(){
+  archiveOpen.hidden=showChats||inArchive||!groups.some(g=>Array.isArray(g.archivedSessions));
+  archiveBack.hidden=showChats||!inArchive;
+}
+function directoryTab(chats){
+  if(!handset||!direct)return;
+  showChats=chats;
+  picker.hidden=chats;
+  direct.section.hidden=!chats;
+  el("sessions-tab").setAttribute("aria-pressed",String(!chats));
+  el("chats-tab").setAttribute("aria-pressed",String(chats));
+  el("picker-title").textContent=chats?"账号聊天":"切换会话";
+  archiveNavigation();
 }
 // The phone layout reuses the live controls and their existing permission checks.
 function setupPhone(){
@@ -3351,11 +3725,11 @@ function setupPhone(){
   room.append(archiveNotice);
   room.querySelector(".picker-foot").remove();
   phonePicker.querySelector(".sheet-head").append(el("picker-close"));
-  phonePicker.addEventListener("cancel",e=>{e.preventDefault();if(inArchive)showArchive(false);else closePicker()});
+  phonePicker.addEventListener("cancel",e=>{e.preventDefault();if(inArchive&&!showChats)showArchive(false);else closePicker()});
   onBackdrop(phonePicker,closePicker);
-  actionSheet.append(archiveMenu);
-  for(const item of [archiveMenu,pinAction,archiveAction])item.removeAttribute("role");
-  const dismissActions=()=>hideActions(true);
+  actionSheet.append(archiveMenu,el("group-menu"));
+  for(const item of actionSheet.querySelectorAll("[role]"))item.removeAttribute("role");
+  const dismissActions=()=>{hideActions(true);grouping.hideMenu(true)};
   el("session-actions-close").addEventListener("click",dismissActions);
   actionSheet.addEventListener("cancel",e=>{e.preventDefault();dismissActions()});
   onBackdrop(actionSheet,dismissActions);
@@ -3456,8 +3830,9 @@ function setupPhone(){
     root.style.setProperty("--phone-top",top+"px");
     root.classList.toggle("keyboard",Math.max(beforeKeyboard,innerHeight)-h>100);
     root.classList.toggle("short-view",h<480);
-    if(appearance.open&&document.activeElement===nameField){
-      nameField.scrollIntoView({block:"nearest",inline:"nearest"});
+    const active=document.activeElement;
+    if(active?.matches("#appearance-name,#group-name,#project-name,#project-path")){
+      active.scrollIntoView({block:"nearest",inline:"nearest"});
     }
     size();
     progress.fit();
@@ -4466,8 +4841,8 @@ function createHostPage(){
   }
   function selectHost(){
     if(handset)return;
-    for(const link of picker.querySelectorAll("[data-host]")){
-      if(link.dataset.host===page?.id)link.setAttribute("aria-current","page");
+    for(const link of picker.querySelectorAll("[data-owner],[data-host]")){
+      if((link.dataset.owner||link.dataset.host)===page?.id)link.setAttribute("aria-current","page");
       else link.removeAttribute("aria-current");
     }
   }
@@ -4642,6 +5017,7 @@ function createHostPage(){
   }
   function show(id){
     if(!id||page?.id===id||!groups.some(g=>hostId(g)===id))return;
+    projects.preview.close();direct?.leave();
     stop();
     page={id};
     if(handset)sheet.showModal();
@@ -4814,25 +5190,51 @@ media.box.addEventListener("keydown",sendOnEnter);
 const hostPage=createHostPage();
 const mobile=handset?setupPhone():null;
 const home=handset?createPhoneHome():null;
-if(!phone&&window.mountRewireChats){
+if(window.mountRewireChats){
   let position;
   direct=window.mountRewireChats({
+    handset,
+    unread(total){
+      if(!handset)return;
+      const count=el("chats-unread");
+      count.hidden=!total;count.textContent=total?String(total):"";
+      opener.classList.toggle("dm-unread",!!total);
+      if(total)opener.setAttribute("aria-describedby","chats-tab");
+      else opener.removeAttribute("aria-describedby");
+    },
     beforeEnter(){
+      projects.preview.close();
       const top=list.scrollTop;
       position={id,top,pinned:list.scrollHeight-top-list.clientHeight<95};
       media.leave();rememberDraft();
     },
     enter(){
       hostPage.close();
-      toggle(false);drawPicker();
+      toggle(false);
+      home?.close();
+      directoryTab(false);
+      drawPicker();
     },
-    leave(){
+    leave(back){
       document.title="Rewire · "+title.textContent;
       drawPicker();layout();size();
       if(position?.id===id)list.scrollTop=position.pinned?list.scrollHeight:position.top;
       position=null;
+      if(handset){
+        directoryTab(!!back);
+        if(!id)home.show();
+        else if(back)toggle(true);
+      }
     }
   });
+  if(handset){
+    mountPhoneDirectory(phonePicker);
+    el("directory-tabs").hidden=false;
+    el("sessions-tab").addEventListener("click",()=>directoryTab(false));
+    el("chats-tab").addEventListener("click",()=>directoryTab(true));
+    phonePicker.addEventListener("close",()=>{if(!phonePicker.open)directoryTab(false)});
+    directoryTab(false);
+  }
 }
 setChoice(readChoice());
 autoChoose=!id;
@@ -4863,16 +5265,14 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
 .session-item,.node-label{font-size:var(--ui);line-height:var(--rw-leading-ui);min-height:var(--rw-chat-nav-height);gap:var(--sm);padding-inline:var(--sm);text-align:left}
 .node-label{color:var(--ink);font-weight:var(--rw-weight-group)}
 .node-label svg{color:var(--muted)}
-.create-session{margin-left:auto;flex:none;width:var(--rw-control-small);height:var(--rw-control-small);border-radius:var(--row)}
-:where(html:not(.handset)) .create-session:focus-visible{background:var(--over)}
-.create-session svg{color:var(--ink)}
+.host-more{flex:none}
 .node-label small,.session-item small{font-weight:var(--rw-weight-note);flex:none;font-variant-numeric:tabular-nums}
 .node-name,.pick-name,#room-sub,#room-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .session-item{width:100%;justify-content:flex-start;color:var(--muted);border-radius:var(--row);padding-left:var(--rw-chat-nav-indent)}
 .session-item small{margin-left:auto}
 /* Keep selection, keyboard focus and press feedback independent of mouse hover. */
 @media(hover:hover) and (pointer:fine){
-  .session-item:enabled:hover,.node-label:hover,.create-session:hover{background:var(--over)}
+  .session-item:enabled:hover,.node-label:hover{background:var(--over)}
   html:not(.handset) .node-label button:enabled:hover{background:transparent}
   #picker-open:hover,.picker-foot :is(a,button):hover{background:var(--over);color:var(--ink)}
   #rail-width:hover::after{background:var(--edge)}
@@ -4888,7 +5288,8 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
 .session-item[aria-current=true]:enabled{background:var(--rw-chat-nav-fill);color:var(--ink);font-weight:var(--rw-weight-selected)}
 /* One header in the conversation pane, even when the rail is resized. */
 .conversation{position:relative;container:status / inline-size}
-.room-head{position:relative;z-index:3;flex:none;gap:var(--sm);height:var(--rw-chat-header);margin:0 var(--rw-chat-gutter);border-bottom:var(--rule);color:var(--muted)}
+.room-head,.file-head{flex:none;gap:var(--sm);height:var(--rw-chat-header);margin:0 var(--rw-chat-gutter);border-bottom:var(--rule)}
+.room-head{position:relative;z-index:3;color:var(--muted)}
 #picker-open{color:var(--rw-color-soft-icon);border-radius:var(--row)}
 #picker-open:focus-visible{background:var(--over);color:var(--ink)}
 #picker-open svg:not(.art){width:var(--rw-chat-caption-icon);height:var(--rw-chat-caption-icon)}
@@ -4903,7 +5304,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area
 #caption{display:flex;align-items:center;flex:none;position:relative;z-index:5;color:var(--rw-base-graphite);font-size:var(--ui);user-select:none}
 .choosing #caption{display:none}
 html:not(.handset) #caption{position:absolute;top:0;left:var(--sm);height:var(--rw-chat-header)}
-html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :is(.room-head,.sheet-head){
+html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :is(.room-head,.sheet-head,.file-head){
   margin-left:calc(var(--rw-control-small) + 2 * var(--sm))
 }
 .flyout{position:absolute;left:0;top:calc(100% + var(--xs));width:var(--rw-menu-panel);max-width:calc(100vw - var(--xxl));max-height:calc(100dvh - 56px - env(safe-area-inset-top));overflow:auto;overscroll-behavior:contain;padding:var(--rw-menu-inset);background:var(--paper);color:var(--ink);border:var(--rule);border-radius:var(--panel);box-shadow:var(--elevation)}
@@ -4913,7 +5314,7 @@ html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :i
 #rail-width:focus-visible::after,.resizing #rail-width::after{background:var(--edge)}
 .resizing{cursor:col-resize;user-select:none}
 .spinner:not(.art){width:14px;height:14px;flex:none;animation:spin .85s linear infinite}
-.session-item .spinner{margin-left:auto}
+.session-item .spinner,.group-toggle .spinner{margin-left:auto}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.spinner:not(.art){animation:none}}
 @media(min-width:740px){
@@ -5033,18 +5434,24 @@ html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :i
 .session-row .session-item{min-width:0}
 #session-list .pin-mark{width:13px;height:13px;flex:none;margin-left:calc(-1 * var(--xs));color:var(--muted);transform:rotate(32deg)}
 #session-list .session-item:has(.pin-mark){scroll-margin-top:var(--touch,var(--rw-chat-nav-height))}
-.session-more{position:absolute;right:var(--xs);width:var(--rw-control-small);height:var(--rw-control-small);border-radius:var(--row);color:var(--muted);opacity:0;pointer-events:none}
-.session-more::before,.group-more::before,#app-more::before{content:"";width:3px;height:3px;border-radius:50%;background:currentColor;box-shadow:-5px 0 currentColor,5px 0 currentColor}
-.session-more:is(:focus-visible,[aria-expanded=true]){color:var(--ink);background:var(--over)}
+.session-more,.group-more,.host-more{width:var(--rw-control-small);height:var(--rw-control-small);border-radius:var(--row);color:var(--muted)}
+.session-more,.group-more{position:absolute;right:var(--xs)}
+.session-more::before,.host-more::before,.group-more::before,#app-more::before{content:"";width:3px;height:3px;border-radius:50%;background:currentColor;box-shadow:-5px 0 currentColor,5px 0 currentColor}
+:is(.session-more,.group-more,.host-more):is(:focus-visible,[aria-expanded=true]){color:var(--ink);background:var(--over)}
 @media(hover:hover) and (pointer:fine){
-  .session-row:is(:hover,:focus-within,.selected,.menu-open) .session-more{opacity:1;pointer-events:auto}
-  .session-row:is(:hover,:focus-within,.selected,.menu-open) .session-item{padding-right:calc(var(--rw-control-small) + var(--sm))}
-  .session-more:hover,#archive-back:hover,#archive-menu button:enabled:hover{color:var(--ink);background:var(--over)}
+  /* Keep buttons in the tab order. Mouse focus alone must not leave dots behind. */
+  .session-more,.host-more,.group-more{opacity:var(--more-opacity,0);pointer-events:var(--more-events,none)}
+  :is(.session-row,.node-label,.group-head):is(:hover,:has(> :focus-visible)),
+  :is(.session-row,.node-label,.group-head):has(> :is(.session-more,.host-more,.group-more)[aria-expanded=true]),
+  .room:not(.viewing-host,.viewing-file) .session-row.selected{
+    --more-opacity:1;--more-events:auto;--session-end:calc(var(--rw-control-small) + var(--sm))
+  }
+  .session-row .session-item{padding-right:var(--session-end,var(--sm))}
+  .session-more:hover,#archive-back:hover,:is(#archive-menu,#group-menu) button:enabled:hover{color:var(--ink);background:var(--over)}
   #archive-undo:enabled:hover{background:none;color:inherit;text-decoration-thickness:2px}
   #archive-restore:enabled:hover{background:var(--over)}
 }
 @media(hover:none),(pointer:coarse){
-  .session-more{opacity:1;pointer-events:auto}
   .session-row .session-item{padding-right:calc(var(--rw-control-small) + var(--sm))}
 }
 #archive-open span,#archive-back span{font-size:var(--note);color:var(--quiet);font-variant-numeric:tabular-nums}
@@ -5151,7 +5558,7 @@ html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :i
   #question{max-height:calc(var(--rw-chat-composer-max) - 72px)}
 }
 @container status (width < 608px){
-  .room-head{--host-min:44px;gap:var(--xs);margin-inline:var(--md)}
+  .room-head,.file-head{--host-min:44px;gap:var(--xs);margin-inline:var(--md)}
   #session-control{max-width:calc(100% - 184px)}
   .room-head .session-strip{gap:var(--xs)}
   .room-head :is(#model,#usage){padding-inline:var(--xs);gap:3px}
@@ -5170,7 +5577,7 @@ html:not(.handset) .room:has(#picker-open[aria-expanded=false]) .conversation :i
 @container status (width < 405px){
   .room-head #model #effort,.room-head #usage .meter{display:none}
   #session-control{max-width:calc(100% - 150px)}
-  .room-head{margin-inline:var(--sm);--host-min:32px}
+  .room-head,.file-head{margin-inline:var(--sm);--host-min:32px}
   .room-head #header-waiting{max-width:44px;overflow:hidden;text-overflow:ellipsis}
 }
 @container status (width < 354px){
@@ -5264,8 +5671,6 @@ html.handset{overflow:hidden;--touch:44px;--phone-height:100dvh;--phone-top:0px}
 .handset .picker,.handset .room-head,.handset #rail-width{display:none}
 .handset #picker-close{display:inline-flex;width:var(--touch);height:var(--touch);grid-column:3}
 .handset .session-item{min-height:46px;font-size:15px;padding-left:var(--sm)}
-.handset .current-check{margin-left:auto}
-.handset :is(.spinner,small)+.current-check{margin-left:0}
 .node-label{padding:0;gap:0;border-radius:var(--row)}
 .host-fold{flex:1;min-width:0;height:var(--rw-chat-nav-height);font:inherit;justify-content:flex-start;padding-right:var(--xs);container:host-heading / inline-size}
 .host-fold .host-chevron{margin-right:calc(-1 * var(--sm))}
@@ -5276,18 +5681,21 @@ html.handset{overflow:hidden;--touch:44px;--phone-height:100dvh;--phone-top:0px}
 .host-chevron,.tree-toggle .tree-arrow{scale:.875;transform-origin:center}
 .host-fold[aria-expanded=false] .host-chevron,.tree-toggle[aria-expanded=false] .tree-arrow{transform:rotate(-90deg)}
 .host-folded>:not(.node-label){display:none}
-.room:not(.viewing-host) .host-folded:has(.session-item[aria-current=true])>.node-label{background:var(--selected)}
+/* A collapsed branch represents the selection only when it contains the current page. */
+.viewing-host .node-label:has([aria-current]),
+.room:not(.viewing-host,.viewing-file) .host-folded:has(.session-item[aria-current=true])>.node-label,
+.room:not(.viewing-host,.viewing-file) .group-head.has-current,
+.viewing-file .host-folded:has(.project-leaf[aria-current])>.node-label,
+.viewing-file .project-head:has(+ .group-children[hidden] .project-leaf[aria-current]){
+  background:var(--selected);--more-opacity:1;--more-events:auto
+}
 .host-link{flex:1;min-width:0;min-height:var(--touch,var(--rw-chat-nav-height));padding-inline:var(--sm);font:inherit;justify-content:start}
-.host-link.host-status{flex:0 0 var(--rw-control-small);min-height:var(--rw-control-small);justify-content:center;padding:0;border-radius:var(--row)}
-.host-status:last-child{margin-right:var(--xs)}
-.host-status svg{color:var(--quiet)}
-.host-status:is(:hover,:focus-visible,[aria-current]) svg{color:var(--ink)}
 @media(hover:hover) and (pointer:fine){
-  html:not(.handset) .node-label .host-status:enabled:hover{background:var(--selected)}
+  html:not(.handset) .node-label .host-more:enabled:hover,html:not(.handset) .group-more:enabled:hover{background:var(--selected);color:var(--ink)}
 }
 .handset .host-link svg:last-child{width:14px;height:14px;color:var(--quiet)}
 :where(html:not(.handset)) .host-link:is(:active,:focus-visible){background:var(--over)}
-html:not(.handset) .node-label .create-session{margin-right:var(--xs)}
+html:not(.handset) .host-more{margin-right:var(--xs)}
 /* The disclosure arrow occupies the inset before a session or file icon. */
 html:not(.handset) #session-list{container-type:inline-size;--icon-inset:calc(var(--rw-chat-nav-indent) - var(--rw-control-icon))}
 .session-group,.project-tree{--step:clamp(12px,8cqi,16px)}
@@ -5297,21 +5705,14 @@ html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inse
 .tree-toggle{justify-content:flex-start;width:100%;min-width:0;gap:var(--xs);padding:0 var(--sm) 0 var(--indent);min-height:var(--rw-chat-nav-height);font-weight:var(--rw-weight-group);color:var(--ink);border-radius:var(--row)}
 .tree-toggle .tree-arrow{margin-right:calc(-1 * var(--xs));color:var(--muted)}
 .tree-toggle .session-symbol{color:var(--muted);margin-right:calc(var(--sm) - var(--xs))}
-.group-total{font-size:var(--note);color:var(--quiet);margin-left:auto;min-width:16px;text-align:center;font-variant-numeric:tabular-nums;font-weight:var(--rw-weight-ui)}
-.group-head.has-current{background:var(--selected)}
-.group-more{position:absolute;right:var(--xs);top:50%;transform:translateY(-50%);width:var(--rw-control-small);height:var(--rw-control-small);color:var(--muted);opacity:0;pointer-events:none;border-radius:var(--row)}
-.group-head:has(.group-more):is(:hover,:focus-within,:has(.group-more[aria-expanded=true])) .group-total{visibility:hidden}
-.group-head:is(:hover,:focus-within) .group-more,.group-more[aria-expanded=true]{opacity:1;pointer-events:auto}
-.project-head .project-add{opacity:1;pointer-events:auto}
-.project-head .project-add::before{display:none}
-.project-add svg{width:var(--rw-control-icon);height:var(--rw-control-icon)}
-.project-head:has(.project-add) .group-total{visibility:hidden}
+html:not(.handset) .group-toggle:has(+ .group-more){padding-right:calc(var(--rw-control-small) + var(--sm))}
+.group-more{top:50%;transform:translateY(-50%)}
 .group-head:has(.group-more):hover,.group-head:has(.group-more[aria-expanded=true]){background:var(--over)}
 .group-empty{font-size:var(--note);color:var(--quiet);padding:var(--xs) 0 var(--sm) calc(var(--lg) + var(--indent))}
 #session-list button[draggable=true]{cursor:grab;user-select:none}
 #session-list button[draggable=true]:active{cursor:grabbing}
 #session-list .drag-source{opacity:.45}
-#session-list.sorting :is(.group-more,.session-more){visibility:hidden}
+#session-list.sorting :is(.group-more,.host-more,.session-more){visibility:hidden}
 #session-list [data-drop=inside]{background:var(--selected);box-shadow:inset 0 0 0 1px var(--muted);border-radius:var(--row)}
 #session-list [data-drop=inside] button{background:none}
 #session-list [data-drop]{position:relative}
@@ -5325,12 +5726,10 @@ html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inse
 #session-list [data-drop=before]::after{top:-1px}
 #session-list [data-drop=after]::before{bottom:-3px}
 #session-list [data-drop=after]::after{bottom:-1px}
-@media(hover:none),(pointer:coarse){
-  .group-head:has(.group-more) .group-total{visibility:hidden}
-  .group-more{opacity:1;pointer-events:auto}
-}
 #group-menu{width:max(154px,11em)}
 #group-menu [data-command=rename-group]{margin-top:var(--xs)}
+#group-menu [data-command=session]:not([hidden])~[data-command=host-status]{position:relative;margin-top:var(--sm)}
+#group-menu [data-command=session]:not([hidden])~[data-command=host-status]::before{content:"";position:absolute;inset-inline:var(--sm);top:calc(-1 * var(--xs));border-top:var(--rule)}
 #group-dialog{width:min(372px,calc(100% - var(--xxl)));padding:var(--xl)}
 #group-form{display:flex;flex-direction:column;gap:var(--md);min-width:0;font-size:var(--ui)}
 #group-path,#group-message{color:var(--muted);font-size:var(--ui);line-height:var(--rw-leading-ui);overflow-wrap:anywhere}
@@ -5349,9 +5748,8 @@ html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inse
 #group-form>div{display:flex;justify-content:flex-end;gap:var(--sm);margin-top:var(--xs)}
 #group-form button{height:var(--rw-control-normal);padding-inline:var(--lg);border:var(--rule)}
 #group-save:enabled{color:var(--paper);background:var(--ink)}
-.viewing-host .node-label:has([aria-current]){background:var(--selected)}
 .viewing-host .session-item[aria-current=true]:not(:hover){background:none;color:var(--muted);font-weight:var(--rw-weight-ui)}
-.handset .create-session{width:var(--touch);height:var(--touch)}
+.handset .host-more{width:var(--touch);height:var(--touch)}
 .handset #appearance-name{height:40px;font-size:16px}
 .handset .appearance-actions button{min-height:var(--touch)}
 .handset.short-view #appearance-body{gap:var(--sm);padding-block:var(--sm)}
@@ -5377,11 +5775,11 @@ html:not(.handset) .session-item,.project-leaf{padding-left:calc(var(--icon-inse
 }
 .handset .room>#archive-notice{margin:0 var(--md) max(var(--sm),env(safe-area-inset-bottom))}
 .handset #archive-undo,.handset #archive-restore{min-height:var(--touch);min-width:var(--touch)}
-.handset #archive-menu{position:static;box-shadow:none;border:0;max-height:none;padding:var(--xs) 0}
-.handset #archive-menu button{min-height:48px;gap:var(--md);font-size:15px}
-.handset #archive-menu svg{width:19px;height:19px}
+.handset :is(#archive-menu,#group-menu){position:static;width:100%;box-shadow:none;border:0;max-height:none;padding:var(--xs) 0}
+.handset :is(#archive-menu,#group-menu) button{min-height:48px;gap:var(--md);font-size:15px}
+.handset :is(#archive-menu,#group-menu) svg{width:19px;height:19px}
 #session-actions-title{grid-column:2;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:center;outline:none}
-.handset #caption{height:48px;gap:var(--xs);background:var(--paper);padding:0 var(--xs);border-bottom:var(--rule)}
+.handset #caption,.handset .file-head{height:48px;gap:var(--xs);background:var(--paper);margin:0;padding:0 var(--xs);border-bottom:var(--rule)}
 .handset #phone-more{min-width:var(--touch);height:var(--touch);color:var(--ink);font-size:var(--rw-type-body)}
 #phone-caption{display:contents}
 #phone-caption>.brand-icon{flex:none;margin-left:var(--sm)}
@@ -5404,20 +5802,20 @@ html.handset:has(dialog[open]){overscroll-behavior:none}
   overflow:hidden
 }
 /* The host, appearance and row action sheets can open over another sheet. */
-.handset:has(:is(#host-dialog,#appearance-dialog,#session-actions)[open]) :is(#phone-picker #session-list,#phone-sheet .sheet-body){
+.handset:has(:is(#host-dialog,#appearance-dialog,#session-actions,#group-dialog,#project-dialog,#dm-dialog)[open]) :is(#phone-picker #session-list,#phone-sheet .sheet-body,#phone-picker #dm-list){
   overflow:hidden
 }
 .handset dialog[open],.handset dialog[open] :is(.sheet-body,#session-list,#archive-menu){overscroll-behavior:none}
 .handset dialog::backdrop{touch-action:pinch-zoom}
 
 /* The session picker shares the bottom edge, insets and backdrop of model settings. */
-#phone-sheet[open],#phone-picker[open],#session-actions[open],.handset #host-dialog[open],.handset #appearance-dialog[open]{
+#phone-sheet[open],#phone-picker[open],#session-actions[open],.handset :is(#host-dialog,#appearance-dialog,#group-dialog,#project-dialog)[open]{
   display:flex;flex-direction:column;position:fixed;inset:auto 0 max(0px,calc(100% - var(--phone-top) - var(--phone-height)));
   width:min(100%,540px);max-width:100%;max-height:calc(var(--phone-height) - env(safe-area-inset-top) - 12px);
   box-sizing:border-box;margin:0 auto;overflow:hidden;padding:0 max(var(--md),env(safe-area-inset-right)) max(var(--md),env(safe-area-inset-bottom)) max(var(--md),env(safe-area-inset-left));
   border-radius:22px 22px 0 0;box-shadow:0 -6px 30px #0001
 }
-#phone-sheet::backdrop,#phone-picker::backdrop,#session-actions::backdrop,#host-dialog::backdrop,.handset #appearance-dialog::backdrop{background:rgba(0,0,0,.28)}
+#phone-sheet::backdrop,#phone-picker::backdrop,#session-actions::backdrop,#host-dialog::backdrop,.handset :is(#appearance-dialog,#group-dialog,#project-dialog)::backdrop{background:rgba(0,0,0,.28)}
 #phone-picker[open]{max-height:calc(var(--phone-height) * .78)}
 @keyframes show-picker{from{transform:translateY(100%)}}
 @media(prefers-reduced-motion:no-preference){
@@ -5721,10 +6119,9 @@ html:not(.handset) .recording #recorder #finish-voice{color:var(--rw-color-error
 #home-directory .node-label{color:var(--muted);height:46px;letter-spacing:.02em}
 #home-directory .host-link{padding:0}
 #home-directory .host-link svg:first-child{width:18px;height:18px}
-#home-directory .create-session,#home-directory .session-more{margin-right:-9px}
+#home-directory .host-more,#home-directory .session-more{margin-right:-9px}
 #home-directory #archive-open{margin-top:12px;padding-inline:0}
 #home-directory #archive-back{padding-inline:0}
-#home-directory .create-session svg{width:18px;height:18px}
 #home-directory .session-item{padding:0;min-height:52px;font-weight:400;color:var(--ink);gap:12px;font-size:16px}
 #home-directory .session-symbol{width:30px;height:30px;border-radius:9px}
 #home-directory svg.session-symbol{padding:6px;color:var(--muted);background:var(--soft)}
@@ -5828,6 +6225,62 @@ html:not(.handset) :is(#project-body,#project-choices,#appearance-body){
 .project-more{color:var(--ink)}
 @media(hover:none){.project-refresh{opacity:1}}
 
+/* One directory for the phone home and switcher. Keep actions out of the
+   label hit area, and limit indentation so a deep name is still readable. */
+#directory-tabs{
+  display:flex;flex:none;gap:var(--xs);padding:3px;margin:var(--sm) 0;
+  border-radius:14px;background:var(--soft)
+}
+#directory-tabs button{flex:1;min-height:44px;border-radius:11px;font-size:15px;color:var(--muted)}
+#directory-tabs [aria-pressed=true]{background:var(--paper);box-shadow:0 1px 3px #0001;color:var(--ink);font-weight:var(--rw-weight-selected)}
+#directory-tabs .dm-count{margin:0}
+#phone-picker .sheet-head:has(#directory-tabs) #picker-title{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#phone-picker #directory-tabs{grid-column:2;justify-self:center;width:min(100%,242px)}
+#phone-session.dm-unread::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink);flex:none}
+.handset .dm-current #caption{display:none}
+.handset #session-list{--icon-inset:20px;container-type:inline-size}
+.handset #session-list .node-label{min-height:48px;font-size:15px}
+.handset .host-fold{height:var(--touch);gap:var(--sm)}
+.handset #session-list :is(.tree-toggle,.session-item,.group-empty,.project-children){
+  --indent:min(calc(var(--level,0) * 16px),max(28px,100cqi - 224px),32cqi)
+}
+.handset #session-list :is(.tree-toggle,.session-item){min-height:48px;font-size:15px;gap:var(--sm)}
+.handset #session-list .session-item,.handset .project-leaf{padding-left:calc(var(--icon-inset) + var(--indent))}
+.handset #session-list .tree-toggle{padding-left:var(--indent);flex:1;min-width:0}
+.handset .tree-toggle .session-symbol{margin-right:0}
+.handset .tree-toggle .tree-arrow{margin-right:calc(-1 * var(--xs))}
+.handset .group-head:hover:not(.has-current){background:none}
+.handset #session-list :is(.group-more,.project-refresh){
+  position:static;transform:none;flex:none;width:var(--touch);height:var(--touch);
+  opacity:1;pointer-events:auto;color:var(--muted)
+}
+.handset .project-row:has(.project-refresh)>button:first-child{padding-right:var(--sm)}
+.handset .project-leaf{min-height:40px;overflow-wrap:anywhere}
+.handset .project-leaf .pick-name{white-space:normal}
+.handset .project-more{min-height:var(--touch);font-size:var(--ui)}
+.handset #home-directory :is(.group-more,.project-refresh){margin-right:-9px}
+.handset #home-directory .session-symbol{width:26px;height:26px;border-radius:7px}
+.handset #home-directory svg.session-symbol{padding:4px}
+.handset #home-directory .project-leaf svg.session-symbol{padding:3px;background:none}
+.phone-pins{display:flex;gap:var(--sm);overflow-x:auto;scrollbar-width:none;padding-inline:var(--sm)}
+.phone-pins button{flex:none;max-width:80%;min-height:44px;color:var(--ink);padding-inline:var(--sm);gap:var(--xs)}
+.phone-pins svg{color:var(--quiet)}
+.handset #group-form{overflow:auto;padding:var(--lg) var(--xs) var(--xs);overscroll-behavior:contain}
+.handset #group-form>*{flex:none}
+.handset #group-destinations{max-height:calc(var(--phone-height) * .47)}
+.handset #group-form :is(button,.destination),.handset #group-name{min-height:var(--touch);font-size:15px}
+.handset #project-form{padding-top:var(--lg)}
+.handset #project-host{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.handset #project-body{padding-block:var(--sm);scrollbar-gutter:auto}
+.handset #project-form input:not([type=radio]),.handset #group-form #group-name{font-size:16px;min-height:var(--touch)}
+.handset #project-form button{min-height:var(--touch);font-size:14px}
+.handset #project-up{width:var(--touch)}
+.handset #project-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--xs)}
+.handset #project-grid label{height:var(--touch);aspect-ratio:auto}
+.handset #project-choices{height:clamp(112px,calc(var(--phone-height) * .3),240px)}
+.handset.short-view #project-form{padding-top:var(--sm)}
+.handset.short-view #project-host{display:none}
+
 /* Reply previews keep their natural ratio. The viewer also allows 1:1 scrolling. */
 .reply-md :is(.reply-download,.reply-picture){max-width:100%;border:var(--rule);color:var(--ink);background:var(--paper);vertical-align:middle}
 .reply-md .reply-download{padding:var(--sm) var(--md);min-height:40px}
@@ -5886,6 +6339,65 @@ html:not(.handset) :is(#project-body,#project-choices,#appearance-body){
   .picture-viewer header .picture-zoom{padding-inline:var(--xs);font-variant-numeric:tabular-nums}
   .picture-zoom::after{content:attr(data-short)}
   .picture-viewer header button:focus-visible{outline-offset:-2px}
+}
+
+/* Preview replaces the main pane on wide screens. The phone presents it
+   over the existing project list so a return preserves the exact location. */
+button.project-leaf{width:100%;justify-content:flex-start;text-align:left;min-width:0;border-radius:var(--row);font-weight:var(--rw-weight-ui);color:var(--muted)}
+button.project-leaf[aria-current=page]{color:var(--ink);background:var(--selected);font-weight:var(--rw-weight-selected)}
+.viewing-file .session-item[aria-current=true]:not(:hover){background:none;color:var(--muted);font-weight:var(--rw-weight-ui)}
+#file-viewer[open]{display:flex;flex-direction:column;position:absolute;inset:0;z-index:4;overflow:hidden;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border-radius:inherit;box-shadow:none;background:var(--paper)}
+.file-head,.file-label,.file-modes,#file-icon{display:flex;align-items:center}
+.file-head svg{height:16px;width:16px}
+.file-label{min-width:0;flex:1;gap:var(--xs)}
+#file-name,#file-location{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#file-name{min-width:0;outline:0}
+#file-location{flex:none;max-width:48%;font-size:var(--ui);color:var(--quiet)}
+#file-icon{flex:none;gap:var(--xs)}
+#file-icon::before{content:"/";font-size:var(--ui);color:var(--rw-color-soft-icon)}
+.file-head>button{flex:none;width:var(--rw-control-small);height:var(--rw-control-small);color:var(--muted)}
+.file-head #file-back{display:none}
+.file-modes{border-radius:var(--field);background:var(--soft);padding:2px}
+.file-modes button{color:var(--muted);padding:2px var(--md);border-radius:var(--row)}
+.file-modes button[aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px #0002}
+.file-message button{min-height:28px;padding:0 var(--sm);color:var(--ink);border:var(--rule);font-size:var(--note)}
+#file-body{overflow:auto;flex:1;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;outline-offset:-2px}
+#file-body:focus{outline:0}
+#file-body:focus-visible{outline:2px solid var(--edge)}
+.file-markdown{padding:var(--xxl) var(--xl) 64px;width:min(100%,820px);margin:0 auto;line-height:1.75}
+.file-markdown h1:first-child{font-size:24px;line-height:1.34;margin-bottom:var(--lg)}
+.file-markdown h2{margin-top:var(--xxl)}
+.file-source{margin:0;display:flex;min-height:100%;min-width:100%;width:max-content;tab-size:4;white-space:pre;color:#24292f}
+.file-source,.file-source code{font:13px/21px var(--rw-font-mono);font-variant-ligatures:none}
+.file-source code,.file-lines{padding:var(--lg)}
+.file-source code{display:block;min-width:0;white-space:pre}
+.file-lines{position:sticky;left:0;min-width:50px;text-align:right;color:var(--quiet);background:var(--paper);border-right:var(--rule);padding-inline:var(--md);user-select:none;-webkit-user-select:none}
+.file-message,.file-image{display:flex;gap:var(--md);padding:var(--xl);align-items:center;justify-content:center;height:100%;flex-direction:column}
+.file-message{text-align:center;color:var(--muted);font-size:var(--ui)}
+.file-image{background:var(--soft)}
+.file-image img{max-width:100%;max-height:100%;object-fit:contain}
+#file-body :is(.hljs-comment,.hljs-quote){color:#687582}
+#file-body :is(.hljs-keyword,.hljs-selector-tag,.hljs-meta,.hljs-doctag,.hljs-operator){color:#ad2850}
+#file-body :is(.hljs-title,.hljs-section,.hljs-built_in,.hljs-type,.hljs-selector-class){color:#6840a5}
+#file-body :is(.hljs-string,.hljs-regexp,.hljs-addition,.hljs-template-variable,.hljs-link){color:#126343}
+#file-body :is(.hljs-literal,.hljs-name,.hljs-symbol,.hljs-number,.hljs-attr,.hljs-attribute,.hljs-bullet){color:#0956a3}
+#file-body :is(.hljs-variable,.hljs-property,.hljs-deletion,.hljs-selector-id){color:#904208}
+#file-body .hljs-emphasis{font-style:italic}
+#file-body .hljs-strong{font-weight:600}
+.handset #file-viewer[open]{position:fixed;inset:var(--phone-top) 0 auto;height:var(--phone-height);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-radius:0}
+.handset:has(#file-viewer[open]) :is(#phone-picker #session-list,#home-directory #session-list){overflow:hidden}
+.handset #file-back{display:flex}
+.handset :is(#file-location,#file-icon,#file-close){display:none}
+.handset .file-head>button{width:var(--touch);height:var(--touch)}
+.handset .file-modes button{padding:6px var(--sm)}
+.handset .file-markdown{padding:var(--xl) var(--lg) 56px;font-size:15px}
+.handset .file-lines{padding-inline:var(--sm);min-width:36px}
+.handset .file-source code{padding-inline:var(--md)}
+.handset .file-image{padding:var(--sm)}
+@container status (width < 500px){
+  #file-location,#file-icon{display:none}
+  #file-name{font-size:var(--rw-type-body)}
+  .file-modes button{padding-inline:var(--sm)}
 }'
 ]
 
@@ -5963,7 +6475,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   let anchor,delay;
   function hide(event){
     // WebKit may report a scroll as the chat restores its position during a refresh.
-    if(event?.type==="scroll"&&event.target.id==="history"&&anchor?.matches(".host-fold,.host-status"))return;
+    if(event?.type==="scroll"&&event.target.id==="history"&&anchor?.matches(".host-fold,.host-more"))return;
     clearTimeout(delay);
     tip.hidden=true;
     anchor=null;

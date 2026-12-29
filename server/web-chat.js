@@ -56,23 +56,23 @@ const storageKey="rewire.tab.session.v1";
 // Remember only the selected id across a refresh. Text lives in this page, per session.
 const drafts=new Map(),unconfirmed=new Map(),labels=new Map();
 let id="",view=null,groups=[],target=null,posting=false,issue="",cycle=0,poll;
-let autoChoose=true,signature="",focusPicker=false;
-let direct=null;
+let autoChoose=true,signature="",pickerAction=null;
+let direct=null,showChats=false;
 const archiveOpen=el("archive-open"),archiveBack=el("archive-back"),restore=el("archive-restore");
 const archiveMenu=el("archive-menu"),archiveAction=el("archive-action"),archiveNotice=el("archive-notice");
 const pinAction=el("pin-action"),actionSheet=el("session-actions");
 const appMore=el("app-more"),appMenu=el("app-menu");
-let inArchive=false,menuEntry=null,undoEntry=null,noticeTimer;
+let inArchive=false,menuEntry=null,menuOutline=null,undoEntry=null,noticeTimer;
 function isArchived(entry=target?.entry){return entry?.archivedAt!=null}
 function directory(group){return group.sessions.concat(group.archivedSessions||[])}
 function movable(entry){return canWrite&&entry&&!entry.main&&!!entry.archiveBinding}
 function pinnable(entry){return phone&&canWrite&&entry&&!isArchived(entry)&&!!entry.pinBinding}
-function hasActions(entry,group){return movable(entry)||pinnable(entry)||grouping?.canMove(entry,group)}
+function hasActions(entry,group){return movable(entry)||pinnable(entry)||grouping.canMove(entry,group)||grouping.canSort(entry,group)}
 function working(entry){return entry.busy||entry.waiting||entry.pending}
 function showArchive(open){
-  hideActions();
+  projects.preview.close();hideActions();
   if(open)direct?.leave();
-  if(direct)direct.section.hidden=open;
+  if(direct&&!handset)direct.section.hidden=open;
   inArchive=open;
   picker.scrollTop=0;
   drawPicker();
@@ -115,7 +115,7 @@ appMenu.addEventListener("click",e=>{
 function hideActions(refocus=false){
   if(!menuEntry)return;
   const button=picker.querySelector('.session-more[aria-expanded="true"]');
-  menuEntry=null;archiveMenu.hidden=true;
+  menuEntry=menuOutline=null;archiveMenu.hidden=true;
   button?.setAttribute("aria-expanded","false");
   button?.parentNode.classList.remove("menu-open");
   if(actionSheet.open)actionSheet.close();
@@ -126,15 +126,17 @@ function updateArchiveAction(entry){
   el("archive-hint").hidden=archiveAction.hidden||!archiveAction.disabled;
 }
 function openActions(button,last=false){
-  const entry=find(button.dataset.actions)?.entry;
+  const {entry,group}=find(button.dataset.actions)||{};
   const same=menuEntry?.id===entry?.id;
   hideActions();
   if(same||!hasActions(entry)||posting)return;
   menuEntry=entry;
+  menuOutline=group.outline?.binding;
   button.setAttribute("aria-expanded","true");
   button.parentNode.classList.add("menu-open");
   const archived=isArchived(entry);
-  el("group-session").hidden=!grouping?.canMove(entry);
+  el("group-session").hidden=!grouping.canMove(entry,group);
+  el("sort-session").hidden=!grouping.canSort(entry,group);
   pinAction.hidden=!pinnable(entry);
   if(!pinAction.hidden)pinAction.replaceChildren(svgIcon("session-icon-pin"),entry.pinOrder>0?"取消置顶":"置顶会话");
   archiveAction.hidden=!movable(entry);
@@ -869,7 +871,7 @@ function updateControls(){
   editSession.disabled=menuAppearance.disabled=!editable();
   editSession.hidden=!handset&&(!view||!canWrite||archived);
   if(appearance.open)checkAppearance();
-  grouping?.validate();
+  grouping.validate();
   const active=canWrite&&!archived&&view?.id===id&&target?.group.ready;
   const enabled=available();
   start.disabled=!enabled;
@@ -928,7 +930,12 @@ function appendMarkdown(parent,tokens,files){
         break;
       case "escape":parent.append(t.text);break;
       case "codespan":add(parent,"code").textContent=t.text;break;
-      case "code":add(add(parent,"pre"),"code").textContent=t.text;break;
+      case "code":{
+        const code=add(add(parent,"pre"),"code");
+        code.textContent=t.text;
+        if(t.lang)code.dataset.language=t.lang.split(/\s+/)[0];
+        break;
+      }
       case "link":
       case "image":{
         const file=files?.find(f=>t.href==="rewire://asset/"+f.id&&/^[a-f0-9-]{36}$/.test(f.id));
@@ -1123,12 +1130,13 @@ function headerAgent(group){
   return !handset&&unique?group.agent:agentTitle(group);
 }
 /* @SESSION_GROUPS@ */
+/* @FILE_VIEWER@ */
 /* @PROJECTS@ */
-const projects=phone?null:createProjects();
-const grouping=phone?null:createSessionGroups();
+const projects=createProjects();
+const grouping=createSessionGroups();
 // Fold the whole host, preserving all nested project and folder choices.
 const foldedHosts=new Set(),hostFoldsKey="rewire.collapsedHosts.v1";
-if(!phone)try{
+try{
   const ids=JSON.parse(localStorage.getItem(hostFoldsKey));
   if(Array.isArray(ids))for(const key of ids)if(typeof key==="string")foldedHosts.add(key);
 }catch{}
@@ -1156,32 +1164,31 @@ function hostDisclosure(block,owner,name){
 }
 function drawPicker(){
   // Preserve the native drag source across status-only poll responses.
-  if(grouping?.dragging())return;
+  if(grouping.dragging())return;
   const stamp=JSON.stringify([groups,id,canWrite,inArchive,!!direct?.active()]);
   if(stamp===signature)return;
   signature=stamp;
-  projects?.reconcile();
+  projects.reconcile();
   const focused=document.activeElement?.dataset;
   // A different session can start or finish while the phone sheet is open.
   // Never carry a pending choice across a change to the selected row's bindings.
   if(handset&&menuEntry){
-    const next=find(menuEntry.id)?.entry;
-    if(!hasActions(next)||next.pinBinding!==menuEntry.pinBinding||
+    const {entry:next,group}=find(menuEntry.id)||{};
+    if(!hasActions(next,group)||menuOutline!==group?.outline?.binding||next.pinBinding!==menuEntry.pinBinding||
         next.archiveBinding!==menuEntry.archiveBinding||next.name!==menuEntry.name)hideActions();
     else updateArchiveAction(next);
   }else hideActions();
   const top=picker.scrollTop,frag=document.createDocumentFragment();
   const count=groups.reduce((n,g)=>n+(g.archivedSessions?.length||0),0);
-  archiveOpen.hidden=inArchive||!groups.some(g=>Array.isArray(g.archivedSessions));
-  archiveBack.hidden=!inArchive;
+  archiveNavigation();
   archiveOpen.querySelector("span").textContent=archiveBack.querySelector("span").textContent=count?String(count):"";
   el("agent-count").textContent=(inArchive?count:groups.reduce((n,g)=>n+g.sessions.length,0))+" 个会话";
   if(!groups.length)frag.append(label("p","暂无会话。连接第一台电脑后会自动显示。","directory-note"));
   else if(inArchive&&!count)frag.append(label("p","暂无已归档的会话","directory-note"));
   for(const group of groups){
-    // Phone pins and desktop web row order are independent.
+    // A legacy directory has no outline. Keep its pin-first order.
     const entries=inArchive?[...(group.archivedSessions||[])].sort((a,b)=>b.archivedAt-a.archivedAt)
-      :phone?[...group.sessions].sort((a,b)=>(b.pinOrder||0)-(a.pinOrder||0)):group.sessions;
+      :phone&&!group.outline?[...group.sessions].sort((a,b)=>(b.pinOrder||0)-(a.pinOrder||0)):group.sessions;
     if(!entries.length)continue;
     const block=document.createElement("div"),by=document.createElement("div");
     block.className="agent-block";block.setAttribute("role","group");
@@ -1189,47 +1196,47 @@ function drawPicker(){
     block.setAttribute("aria-label","代理 "+name);
     by.className="node-label"+(group.ready?"":" wait");
     by.dataset.tip="代理 "+name;
-    const owner=hostId(group),link=owner?document.createElement("button"):by;
+    const owner=hostId(group);
     block.dataset.machine=owner;
-    // The host heading, status and creation actions are sibling buttons.
-    // Folding the tree leaves the right pane and its scroll position alone.
-    const fold=!phone&&!inArchive&&owner?hostDisclosure(block,owner,name):null;
-    const heading=fold||link;
+    // Keep the menu accessible when folded. The archive heading remains a direct link.
+    const fold=!inArchive&&owner?hostDisclosure(block,owner,name):null;
+    const heading=fold||(owner?label("button","","host-link"):by);
     heading.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
     if(tag)heading.append(label("small",tag,fold&&group.local?"local-tag":""));
-    if(fold)by.append(fold);
-    if(link!==by){
-      link.type="button";link.className="host-link";link.dataset.host=owner;
-      link.setAttribute("aria-label","查看主机状态 · "+name);
-      link.setAttribute("aria-controls","host-dialog");
-      if(fold){
-        link.classList.add("host-status");
-        link.dataset.tip="查看主机状态";
-        link.append(actionIcon("pulse"));
-      }else if(handset){
-        link.setAttribute("aria-haspopup","dialog");
-        link.append(actionIcon("chevron-right"));
+    if(fold)by.append(fold,grouping.moreButton(group));
+    else if(owner){
+      heading.type="button";heading.dataset.host=owner;
+      heading.setAttribute("aria-label","查看主机状态 · "+name);
+      heading.setAttribute("aria-controls","host-dialog");
+      if(handset){
+        heading.setAttribute("aria-haspopup","dialog");
+        heading.append(actionIcon("chevron-right"));
       }
-      by.append(link);
-    }
-    if(!inArchive&&canWrite&&owner&&(group.ready&&group.createBinding||grouping&&group.outline?.binding)){
-      const menu=!!(grouping&&group.outline?.binding);
-      const add=document.createElement("button");
-      add.type="button";add.className="create-session";add.dataset.owner=owner;
-      add.dataset.tip="在 "+name+(menu?" 新建会话、分组或项目":" 新建会话");
-      add.setAttribute("aria-label",add.dataset.tip);
-      add.setAttribute("aria-haspopup",menu?"menu":"dialog");add.setAttribute("aria-controls",menu?"group-menu":"appearance-dialog");
-      if(menu)add.setAttribute("aria-expanded","false");
-      add.append(actionIcon("add"));
-      by.append(add);
+      by.append(heading);
     }
 
     block.append(by);
+    // Shortcuts never take a row out of its shared group or affect its sort order.
+    if(phone&&!inArchive&&group.outline){
+      const pins=entries.filter(s=>s.pinOrder>0).sort((a,b)=>b.pinOrder-a.pinOrder);
+      if(pins.length){
+        const shortcuts=label("div","","phone-pins");
+        shortcuts.setAttribute("role","group");shortcuts.setAttribute("aria-label","置顶会话");
+        for(const item of pins){
+          const link=label("button","");
+          link.type="button";link.dataset.shortcut=item.id;
+          link.append(svgIcon("session-icon-pin"),label("span",item.name,"pick-name"));
+          link.setAttribute("aria-label","打开置顶会话 · "+item.name);
+          shortcuts.append(link);
+        }
+        block.append(shortcuts);
+      }
+    }
     function sessionRow(item,container,depth=0){
       const button=document.createElement("button");
       button.type="button";button.className="session-item";button.dataset.session=item.id;
       if(depth)button.style.setProperty("--level",depth);
-      if(grouping?.canDrag(item,group))grouping.draggable(button);
+      if(grouping.canDrag(item,group))grouping.draggable(button);
       const pinned=phone&&!inArchive&&item.pinOrder>0;
       button.dataset.tip=name+" / "+item.name+(pinned?" · 已置顶":"");
       const status=[item.online===false?"离线":"",item.paused?"暂停":!item.waiting&&(item.busy||item.pending)?"忙":"",item.waiting?"排队 "+item.waiting:""].filter(Boolean).join(" · ");
@@ -1243,7 +1250,6 @@ function drawPicker(){
         const tag=item.paused?"暂停":!group.ready||item.online===false?"离线":"排队";
         button.append(label("small",tag+(item.waiting?" "+item.waiting:"")));
       }else if(item.busy||item.pending)button.append(actionIcon("spinner","spinner"));
-      if(handset&&item.id===id)button.append(actionIcon("check","current-check"));
       if(hasActions(item,group)){
         const row=label("div","","session-row"+(item.id===id&&!direct?.active()?" selected":""));
         const more=label("button","","session-more");
@@ -1256,35 +1262,43 @@ function drawPicker(){
         row.append(button,more);container.append(row);
       }else container.append(button);
     }
-    if(grouping&&!inArchive&&group.outline)grouping.draw(group,entries,block,sessionRow);
+    if(!inArchive&&group.outline)grouping.draw(group,block,sessionRow);
     else for(const item of entries)sessionRow(item,block);
-    if(canWrite&&!inArchive&&!group.outline?.projectGroups)projects?.draw(group,block);
+    if(canWrite&&!inArchive&&!group.outline?.projectGroups)projects.draw(group,block);
     frag.append(block);
   }
   picker.replaceChildren(frag);picker.scrollTop=top;
-  grouping?.restoreMenu();
+  grouping.restoreMenu();
   const old=[...picker.querySelectorAll("button")].find(row=>focused?.actions?row.dataset.actions===focused.actions:focused?.session?row.dataset.session===focused.session:
     focused?.folder?row.dataset.folder===focused.folder:focused?.manage?row.dataset.manage===focused.manage:
     focused?.branch?row.dataset.branch===focused.branch:
+    focused?.preview?row.dataset.preview===focused.preview:
     focused?.foldHost?row.dataset.foldHost===focused.foldHost:
     focused?.owner?row.dataset.owner===focused.owner:focused?.host&&row.dataset.host===focused.host);
   if(old)old.focus({preventScroll:true});
-  if(focusPicker&&(groups.length||direct))focusList();
+  if(pickerAction&&(groups.length||direct))positionList();
 }
-function focusList(){
+function positionList(){
+  if(showChats){
+    pickerAction=null;
+    el("chats-tab").focus({preventScroll:true});return;
+  }
   let item=direct?.focusTarget()||picker.querySelector(".group-head.has-current .group-toggle")||
     picker.querySelector("[aria-current]")||picker.querySelector("button[data-session]");
-  item=picker.querySelector(".host-status[aria-current]")||item?.closest(".host-folded")?.querySelector(".host-fold")||
+  item=picker.querySelector(".node-label [aria-current]")||item?.closest(".host-folded")?.querySelector(".host-fold")||
     item||direct?.section.querySelector("button");
   if(item&&item.offsetWidth){
-    focusPicker=false;item.focus({preventScroll:true});item.scrollIntoView({block:"nearest"});
+    // After a tap, leave focus on the sheet title. WebKit can draw a keyboard ring on a focused row.
+    if(pickerAction==="focus")item.focus({preventScroll:true});
+    pickerAction=null;
+    item.scrollIntoView({block:"nearest"});
   }
 }
 const rail=el("rail-width");
-function toggle(open){
-  hideActions();hideAppMenu();grouping?.hideMenu();
+function toggle(open,event){
+  hideActions();hideAppMenu();grouping.hideMenu();
   mobile?.close();closePanel();
-  focusPicker=open;
+  pickerAction=open?(handset&&event?.detail>0?"scroll":"focus"):null;
   if(handset){
     opener.setAttribute("aria-expanded",String(open));
     // Feedback and Undo must stay in the active modal's focus scope.
@@ -1308,25 +1322,28 @@ function toggle(open){
     opener.setAttribute("aria-label",opener.dataset.tip);
     layout();
   }
-  if(open)focusList();
+  if(open)positionList();
 }
-function toggleRail(){
-  if(singleColumn())toggle(opener.getAttribute("aria-expanded")!=="true");
+function toggleRail(event){
+  if(singleColumn())toggle(opener.getAttribute("aria-expanded")!=="true",event);
   else{room.classList.toggle("collapsed");toggle(false)}
 }
 opener.addEventListener("click",toggleRail);
-el("connect-help").addEventListener("click",()=>toggle(true));
+el("connect-help").addEventListener("click",event=>toggle(true,event));
 function closePicker(){
   toggle(false);opener.focus({preventScroll:true});
 }
 el("picker-close").addEventListener("click",closePicker);
 room.addEventListener("keydown",e=>{
   if(e.target.closest("#dm-dialog"))return;
+  if(e.key==="Escape"&&!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
+  if(e.key==="Escape"&&el("file-viewer").open&&!e.target.closest("dialog:not(#file-viewer)")){
+    e.preventDefault();projects.preview.close(true);return;
+  }
   if(document.querySelector(".picture-viewer[open]")||appearance.open||dialog.open||el("group-dialog").open||el("project-dialog").open||e.key!=="Escape")return;
-  if(!el("group-menu").hidden){e.preventDefault();grouping.hideMenu(true);return}
   if(!appMenu.hidden){e.preventDefault();hideAppMenu(true);return}
   if(menuEntry){e.preventDefault();hideActions(true);return}
-  if(inArchive&&e.target.closest("#picker,#phone-home,#phone-picker")){e.preventDefault();showArchive(false);return}
+  if(inArchive&&!showChats&&e.target.closest("#picker,#phone-home,#phone-picker")){e.preventDefault();showArchive(false);return}
   if(handset&&el("host-dialog").open)return;
   if(phonePicker.open){e.preventDefault();closePicker();return}
   if(mobile?.isOpen()){e.preventDefault();mobile.close();return}
@@ -1337,7 +1354,7 @@ room.addEventListener("keydown",e=>{
   else progress.collapse();
 });
 function outside(e){
-  if(!e.target.closest('#group-menu,[aria-controls="group-menu"]'))grouping?.hideMenu();
+  if(!handset&&!e.target.closest('#group-menu,[aria-controls="group-menu"]'))grouping.hideMenu();
   if(!e.target.closest("#app-menu,#app-more"))hideAppMenu();
   if(!handset&&!e.target.closest("#archive-menu,.session-more"))hideActions();
   if(mobile?.isOpen())return;
@@ -1381,13 +1398,14 @@ rail.addEventListener("keydown",e=>{
 if(!handset)narrow.addEventListener("change",()=>toggle(false));
 window.addEventListener("resize",()=>layout());
 function choose(key,close=true){
+  if(close)projects.preview.close();
   if(close)direct?.leave();
   if(!handset)hostPage.close();
   autoChoose=false;
   if(close){
     if(singleColumn())closePicker();else toggle(false);
   }
-  grouping?.reveal(find(key)?.group,key);
+  grouping.reveal(find(key)?.group,key);
   if(id===key&&view){drawPicker();return}
   setChoice(key);
   target=find(id);
@@ -1405,11 +1423,9 @@ picker.addEventListener("click",e=>{
   const more=e.target.closest("button[data-actions]");
   if(more){openActions(more);return}
   const host=e.target.closest("button[data-host]");
-  if(host){direct?.leave();hostPage.show(host.dataset.host);return}
-  const add=e.target.closest("button[data-owner]");
-  if(add){if(add.getAttribute("aria-controls")!=="group-menu"){if(!handset)hostPage.close();openCreate(add.dataset.owner)}return}
-  const button=e.target.closest("button[data-session]");
-  if(button)choose(button.dataset.session);
+  if(host){hostPage.show(host.dataset.host);return}
+  const button=e.target.closest("button[data-session],button[data-shortcut]");
+  if(button)choose(button.dataset.session||button.dataset.shortcut);
 });
 function apply(data){
   const wasArchived=isArchived();
@@ -1422,14 +1438,14 @@ function apply(data){
     if(groups.length)autoChoose=false;
   }
   target=find(id);
-  if(wasArchived&&!isArchived())grouping?.reveal(target?.group,id);
+  if(wasArchived&&!isArchived())grouping.reveal(target?.group,id);
   if(!wasArchived&&isArchived()){
     media.leave();rememberDraft();
     if(editing?.id===id)appearance.close();
     mobile?.close();dismiss();closePanel();
   }
   drawPicker();
-  if(home&&!id){home.show();return}
+  if(home&&!id){if(!direct?.active())home.show();return}
   if(!target||!data.view){
     media.resetPreviews(true);view=null;list.replaceChildren();
     if(id){
@@ -1529,7 +1545,7 @@ async function sync(packet,owner,parts){
   const changing=packet?.op==="new-context";
   const moving=packet?.op==="archive"||packet?.op==="unarchive";
   const pinning=packet?.op==="pin"||packet?.op==="unpin";
-  const groupingEdit=grouping?.isEdit(packet?.op);
+  const groupingEdit=grouping.isEdit(packet?.op);
   const organizing=moving||pinning||groupingEdit;
   const controlling=packet?.op==="pause"||packet?.op==="resume",cancelling=packet?.op==="cancel-call";
   const styling=packet?.op==="appearance",configuring=packet?.op==="configure";
@@ -1567,7 +1583,7 @@ async function sync(packet,owner,parts){
         entry.pinOrder=data.pinOrder;entry.pinBinding=data.pinBinding;
         drawPicker();
         notice(pin?"会话已置顶":"已取消置顶");
-        const row=[...picker.querySelectorAll("[data-session]")].find(b=>b.dataset.session===owner);
+        const row=picker.querySelector('[data-shortcut="'+owner+'"]')||picker.querySelector('[data-session="'+owner+'"]');
         row?.scrollIntoView({block:"nearest"});
         return;
       }
@@ -1628,7 +1644,7 @@ async function sync(packet,owner,parts){
       if(group?.createBinding!==packet.binding||!created||created.main||find(created.id)||
         created.name!==packet.name||created.icon!==packet.icon||!data.view.binding||!Array.isArray(data.view.turns))throw Error();
       if(packet.folder&&group.outline?.members[created.id]!==packet.folder)throw Error();
-      grouping?.reveal(group,created.id);
+      grouping.reveal(group,created.id);
       autoChoose=false;
       setChoice(created.id);
       seq=cycle;
@@ -1669,7 +1685,7 @@ async function sync(packet,owner,parts){
     heading(title.textContent,"服务暂不可用，正在重试");
     el("room-status").textContent="";
     welcome("正在重连","请检查与 Rewire 服务的连接。");
-    if(home&&!id)home.show(true);
+    if(home&&!id&&!direct?.active())home.show(true);
   }finally{
     clearTimeout(timeout);
     if(seq===cycle){
@@ -1731,7 +1747,7 @@ function setupPhonePresses(){
     if(!e.isPrimary||e.button!==0)return;
     const button=e.target.closest('button,[role="button"]');
     if(!button||button.matches(':disabled,[aria-disabled="true"]'))return;
-    const scroller=button.closest("#phone-home")||button.closest("#session-list,.sheet-body,#history,#mixed-editor,#phone-steps,#queue-rows,#welcome");
+    const scroller=button.closest("#phone-home")||button.closest("#session-list,.sheet-body,#history,#mixed-editor,#phone-steps,#queue-rows,#welcome,#dm-list,#dm-feed,#group-menu,#archive-menu");
     press={button,scroller,id:e.pointerId,x:e.clientX,y:e.clientY};
     const show=()=>{
       if(button.isConnected&&!button.disabled)button.classList.add("pressing");
@@ -1785,7 +1801,27 @@ function setupPhoneDialogScroll(){
 }
 // Keep one directory, including its archive navigation, across both phone views.
 function mountPhoneDirectory(container){
+  if(direct){
+    const tabs=el("directory-tabs");
+    if(container===phonePicker)el("picker-close").before(tabs);
+    else container.append(tabs);
+    container.append(direct.section);
+  }
   container.append(archiveBack,picker,archiveOpen);
+}
+function archiveNavigation(){
+  archiveOpen.hidden=showChats||inArchive||!groups.some(g=>Array.isArray(g.archivedSessions));
+  archiveBack.hidden=showChats||!inArchive;
+}
+function directoryTab(chats){
+  if(!handset||!direct)return;
+  showChats=chats;
+  picker.hidden=chats;
+  direct.section.hidden=!chats;
+  el("sessions-tab").setAttribute("aria-pressed",String(!chats));
+  el("chats-tab").setAttribute("aria-pressed",String(chats));
+  el("picker-title").textContent=chats?"账号聊天":"切换会话";
+  archiveNavigation();
 }
 // The phone layout reuses the live controls and their existing permission checks.
 function setupPhone(){
@@ -1811,11 +1847,11 @@ function setupPhone(){
   room.append(archiveNotice);
   room.querySelector(".picker-foot").remove();
   phonePicker.querySelector(".sheet-head").append(el("picker-close"));
-  phonePicker.addEventListener("cancel",e=>{e.preventDefault();if(inArchive)showArchive(false);else closePicker()});
+  phonePicker.addEventListener("cancel",e=>{e.preventDefault();if(inArchive&&!showChats)showArchive(false);else closePicker()});
   onBackdrop(phonePicker,closePicker);
-  actionSheet.append(archiveMenu);
-  for(const item of [archiveMenu,pinAction,archiveAction])item.removeAttribute("role");
-  const dismissActions=()=>hideActions(true);
+  actionSheet.append(archiveMenu,el("group-menu"));
+  for(const item of actionSheet.querySelectorAll("[role]"))item.removeAttribute("role");
+  const dismissActions=()=>{hideActions(true);grouping.hideMenu(true)};
   el("session-actions-close").addEventListener("click",dismissActions);
   actionSheet.addEventListener("cancel",e=>{e.preventDefault();dismissActions()});
   onBackdrop(actionSheet,dismissActions);
@@ -1916,8 +1952,9 @@ function setupPhone(){
     root.style.setProperty("--phone-top",top+"px");
     root.classList.toggle("keyboard",Math.max(beforeKeyboard,innerHeight)-h>100);
     root.classList.toggle("short-view",h<480);
-    if(appearance.open&&document.activeElement===nameField){
-      nameField.scrollIntoView({block:"nearest",inline:"nearest"});
+    const active=document.activeElement;
+    if(active?.matches("#appearance-name,#group-name,#project-name,#project-path")){
+      active.scrollIntoView({block:"nearest",inline:"nearest"});
     }
     size();
     progress.fit();
@@ -1944,25 +1981,51 @@ media.box.addEventListener("keydown",sendOnEnter);
 const hostPage=createHostPage();
 const mobile=handset?setupPhone():null;
 const home=handset?createPhoneHome():null;
-if(!phone&&window.mountRewireChats){
+if(window.mountRewireChats){
   let position;
   direct=window.mountRewireChats({
+    handset,
+    unread(total){
+      if(!handset)return;
+      const count=el("chats-unread");
+      count.hidden=!total;count.textContent=total?String(total):"";
+      opener.classList.toggle("dm-unread",!!total);
+      if(total)opener.setAttribute("aria-describedby","chats-tab");
+      else opener.removeAttribute("aria-describedby");
+    },
     beforeEnter(){
+      projects.preview.close();
       const top=list.scrollTop;
       position={id,top,pinned:list.scrollHeight-top-list.clientHeight<95};
       media.leave();rememberDraft();
     },
     enter(){
       hostPage.close();
-      toggle(false);drawPicker();
+      toggle(false);
+      home?.close();
+      directoryTab(false);
+      drawPicker();
     },
-    leave(){
+    leave(back){
       document.title="Rewire · "+title.textContent;
       drawPicker();layout();size();
       if(position?.id===id)list.scrollTop=position.pinned?list.scrollHeight:position.top;
       position=null;
+      if(handset){
+        directoryTab(!!back);
+        if(!id)home.show();
+        else if(back)toggle(true);
+      }
     }
   });
+  if(handset){
+    mountPhoneDirectory(phonePicker);
+    el("directory-tabs").hidden=false;
+    el("sessions-tab").addEventListener("click",()=>directoryTab(false));
+    el("chats-tab").addEventListener("click",()=>directoryTab(true));
+    phonePicker.addEventListener("close",()=>{if(!phonePicker.open)directoryTab(false)});
+    directoryTab(false);
+  }
 }
 setChoice(readChoice());
 autoChoose=!id;

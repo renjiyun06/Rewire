@@ -1,11 +1,12 @@
-// Desktop Web only. Session IDs still select the same flat directory entries.
+// Shared desktop and touch directory. Session IDs select the same entries.
 // Only the disclosure state belongs to the browser, never names or membership.
 function createSessionGroups(){
   const menu=el("group-menu"),sheet=el("group-dialog"),form=el("group-form");
   const field=el("group-name"),destinations=el("group-destinations"),save=el("group-save");
   const cancel=el("group-cancel"),message=el("group-message");
   const titles={"create-group":"新建分组","rename-group":"重命名分组","move-group":"移动分组",
-    "dissolve-group":"解散分组","group-session":"移动到分组"};
+    "dissolve-group":"解散分组","group-session":phone?"移动到分组或项目":"移动到分组","order-row":"调整顺序"};
+  if(phone)el("group-session").querySelector("span").textContent=titles["group-session"];
   const folded=new Set(),storage="rewire.collapsedGroups.v1";
   try{
     const saved=JSON.parse(localStorage.getItem(storage));
@@ -48,28 +49,54 @@ function createSessionGroups(){
   function canMove(entry,group=find(entry?.id)?.group){
     return canDrag(entry,group)&&group.outline.folders.length>0;
   }
+  function canSort(entry,group=find(entry?.id)?.group){
+    return phone&&canDrag(entry,group)&&hasSibling(group,entry.id,group.outline.members[entry.id]||"");
+  }
+  function hasSibling(group,key,parent){
+    const {members,folders}=group.outline;
+    return group.sessions.some(s=>s.id!==key&&(members[s.id]||"")===parent)||
+      folders.some(f=>!f.project&&f.id!==key&&f.parent===parent);
+  }
   function draggable(button){
+    if(phone)return; // Touch scrolling should never start a drag.
     button.draggable=true;
     button.setAttribute("aria-keyshortcuts","Alt+ArrowUp Alt+ArrowDown");
     button.setAttribute("aria-description","拖动排序，或按住 Alt 用上下方向键移动");
   }
 
-  function draw(group,entries,block,sessionRow){
-    const {root,nodes}=hierarchy(group),owner=hostId(group);
-    for(const entry of entries)(nodes.get(group.outline.members[entry.id])||root).entries.push(entry);
-    // Existing hosts without a stored order keep the original directory layout.
+  function directoryTree(group){
+    const tree=hierarchy(group);
+    for(const entry of group.sessions)(tree.nodes.get(group.outline.members[entry.id])||tree.root).entries.push(entry);
+    return tree;
+  }
+  function childrenOf(group,node){
+    const rows=!node.id&&node.entries[0]?.main?
+      [node.entries[0],...node.children,...node.entries.slice(1)]:[...node.children,...node.entries];
+    const children=ordered(group,node.id,rows);
+    if(!node.id)children.sort((a,b)=>Number(!!a.project)-Number(!!b.project));
+    return children;
+  }
+  function moreButton(group,folder){
+    const button=label("button","",folder?"group-more":"host-more");
+    button.type="button";
+    if(folder)button.dataset.manage=folder.id;
+    else button.dataset.owner=hostId(group);
+    button.dataset.tip="更多操作";
+    button.setAttribute("aria-label",(folder?.name||agentTitle(group))+" 的更多操作");
+    button.setAttribute("aria-controls","group-menu");
+    button.setAttribute("aria-haspopup",handset?"dialog":"menu");
+    button.setAttribute("aria-expanded","false");
+    return button;
+  }
+  function draw(group,block,sessionRow){
+    const {root}=directoryTree(group),owner=hostId(group);
     function contents(node,container,depth){
-      let count=node.entries.length;
-      const rows=!depth&&node.entries[0]?.main?
-        [node.entries[0],...node.children,...node.entries.slice(1)]:[...node.children,...node.entries];
-      const children=ordered(group,node.id,rows);
-      if(!depth)children.sort((a,b)=>Number(!!a.project)-Number(!!b.project));
-      for(const child of children){
+      for(const child of childrenOf(group,node)){
         if(!child.children){sessionRow(child,container,depth);continue}
         const project=child.project&&group.projects?.find(p=>p.id===child.id);
         const branch=label("div","","session-group"),head=label("div","","group-head");
         const expanded=!folded.has(child.id),toggle=label("button","","group-toggle");
-        const body=label("div","","group-children"),total=label("small","","group-total");
+        const body=label("div","","group-children");
         head.style.setProperty("--level",depth);
         head.dataset.machine=owner;
         toggle.type="button";toggle.dataset.folder=child.id;
@@ -80,35 +107,25 @@ function createSessionGroups(){
           toggle.dataset.project=project.id;
         }
         toggle.setAttribute("aria-controls","branch-"+child.id);
-        toggle.append(total);
         head.append(toggle);
         if(canWrite&&group.outline.binding){
           if(!child.project)draggable(toggle);
-          const more=label("button","","group-more");
-          more.type="button";more.dataset.manage=child.id;
-          if(child.project){more.classList.add("project-add");more.append(actionIcon("add"))}
-          more.dataset.tip=child.project?"在「"+child.name+"」新建会话、分组或更换项目图标":"分组操作";
-          more.setAttribute("aria-label",child.project?more.dataset.tip:child.name+" 的分组操作");
-          more.setAttribute("aria-controls","group-menu");
-          more.setAttribute("aria-haspopup","menu");more.setAttribute("aria-expanded","false");
-          head.append(more);
+          head.append(moreButton(group,child));
         }
         branch.append(head,body);container.append(branch);
         body.id="branch-"+child.id;body.hidden=!expanded;
         body.setAttribute("role","group");body.setAttribute("aria-label",child.name);
-        const size=contents(child,body,depth+1);
-        count+=size;total.textContent=String(size);
-        toggle.dataset.tip=child.name+" · "+size+" 个会话"+(project?" · "+project.path:"");
+        contents(child,body,depth+1);
+        toggle.dataset.tip=child.name+(project?" · "+project.path:"");
         toggle.setAttribute("aria-label",toggle.dataset.tip);
         if(!expanded&&body.querySelector("[aria-current]"))head.classList.add("has-current");
-        if(!expanded&&body.querySelector(".spinner"))total.replaceChildren(actionIcon("spinner","spinner"));
+        if(!expanded&&body.querySelector(".spinner"))toggle.append(actionIcon("spinner","spinner"));
         if(project)projects.files(group,project,body);
         else if(!body.childElementCount){
-          const empty=label("p",canWrite?"拖入会话或点 ⋯":"暂无会话","group-empty");
+          const empty=label("p",canWrite&&!phone?"拖入会话或点 ⋯":"暂无会话","group-empty");
           empty.style.setProperty("--level",depth+1);body.append(empty);
         }
       }
-      return count;
     }
     contents(root,block,0);
   }
@@ -123,41 +140,59 @@ function createSessionGroups(){
     if(!popup)return;
     const {button}=popup;
     popup=null;menu.hidden=true;
+    if(handset&&actionSheet.open)actionSheet.close();
     button.setAttribute("aria-expanded","false");
     if(restore)button.focus({preventScroll:true});
   }
   function showMenu(button,last=false){
     const again=popup?.button===button;
     hideMenu();hideActions();hideAppMenu();
-    if(again||posting||!canWrite)return;
+    if(again||posting)return;
     const owner=button.dataset.owner||button.parentElement.dataset.machine;
     const group=find(owner)?.group,folder=button.dataset.manage||"";
-    if(!group?.outline?.binding)return;
-    const nested=!!folder&&!group.outline.folders.find(f=>f.id===folder)?.project;
-    popup={button,owner,folder,binding:group.outline.binding};
+    if(!group)return;
+    // A host can still show status without a writable outline, including legacy directories.
+    const binding=group.outline?.binding,manage=canWrite&&!!binding;
+    const row=folder&&group.outline?.folders.find(f=>f.id===folder);
+    if(folder&&(!manage||!row))return;
+    const nested=!!row&&!row.project;
+    popup={button,owner,folder,binding,writable:canWrite};
     button.setAttribute("aria-expanded","true");
+    menu.setAttribute("aria-label",button.getAttribute("aria-label"));
     for(const item of menu.querySelectorAll("[data-command]")){
       const op=item.dataset.command;
-      if(op==="session")item.disabled=!group.ready||!group.createBinding;
-      else if(op==="project")item.hidden=!!folder;
+      if(op==="host-status")item.hidden=!!folder;
+      else if(op==="session"){
+        item.hidden=!canWrite;
+        item.disabled=!group.ready||!group.createBinding;
+      }
+      else if(op==="project")item.hidden=!manage||!!folder;
       else if(op==="project-icon")item.hidden=!folder||nested;
-      else if(op==="create-group")item.querySelector("span").textContent=nested?"新建子分组":"新建分组";
+      else if(op==="order-row")item.hidden=!phone||!nested||!hasSibling(group,folder,row.parent);
+      else if(op==="create-group"){
+        item.hidden=!manage;
+        item.querySelector("span").textContent=nested?"新建子分组":"新建分组";
+      }
       else item.hidden=!nested;
     }
-    menu.hidden=false;placeMenu(menu,button,last);
+    menu.hidden=false;
+    if(handset){
+      el("session-actions-title").textContent=row?.name||agentTitle(group);
+      actionSheet.showModal();
+    }else placeMenu(menu,button,last);
   }
   // Polling can replace the row while the pointer is moving into its menu.
   function restoreMenu(){
     if(!popup)return;
     const {owner,folder,binding}=popup,group=find(owner)?.group;
-    if(!canWrite||group?.outline?.binding!==binding)return hideMenu();
+    if(!group||canWrite!==popup.writable||group.outline?.binding!==binding)return hideMenu();
     const button=[...picker.querySelectorAll('[aria-controls="group-menu"]')].find(b=>
       folder?b.dataset.manage===folder&&b.parentElement.dataset.machine===owner:b.dataset.owner===owner);
     if(!button?.offsetWidth)return hideMenu();
     popup.button=button;
     button.setAttribute("aria-expanded","true");
     menu.querySelector('[data-command="session"]').disabled=!group.ready||!group.createBinding;
-    placeMenu(menu,button,false,false);
+    if(!handset)placeMenu(menu,button,false,false);
   }
   menu.addEventListener("keydown",e=>menuKeys(e,hideMenu));
   menu.addEventListener("click",e=>{
@@ -165,13 +200,16 @@ function createSessionGroups(){
     if(!op||!popup||posting)return;
     const {owner,folder}=popup;
     hideMenu(true);
-    if(op==="session"){hostPage.close();openCreate(owner,folder)}
+    if(op==="host-status")hostPage.show(owner);
+    else if(op==="session"){hostPage.close();openCreate(owner,folder)}
     else if(op==="project")projects.open(owner);
     else if(op==="project-icon")projects.open(owner,folder);
     else open(op,owner,folder);
   });
-  window.addEventListener("resize",()=>hideMenu());
-  picker.addEventListener("scroll",()=>hideMenu(),{passive:true});
+  if(!handset){
+    window.addEventListener("resize",()=>hideMenu());
+    picker.addEventListener("scroll",()=>hideMenu(),{passive:true});
+  }
   picker.addEventListener("click",e=>{
     const button=e.target.closest('[aria-controls="group-menu"]'),toggle=e.target.closest("[data-folder]");
     if(button)showMenu(button);
@@ -191,6 +229,30 @@ function createSessionGroups(){
     const entry=menuEntry;hideActions(true);
     if(canMove(entry))open("group-session",hostId(find(entry.id).group),"",entry);
   });
+  el("sort-session").addEventListener("click",()=>{
+    const entry=menuEntry;hideActions(true);
+    if(canSort(entry))open("order-row",hostId(find(entry.id).group),"",entry);
+  });
+
+  // Use the same named anchors as a desktop drop, even for pinned sessions.
+  // The first position means "before the first sibling", all others "after".
+  function positions(group,parent,key){
+    const rows=childrenOf(group,directoryTree(group).nodes.get(parent)).filter(r=>!r.project);
+    const index=rows.findIndex(r=>r.id===key);
+    edit.previous=index>0?rows[index-1].id:"";
+    const others=rows.filter(r=>r.id!==key);
+    edit.first=others[0]?.id;
+    destinations.querySelectorAll("label").forEach(node=>node.remove());
+    for(const sibling of [null,...others]){
+      const row=label("label","","destination"),radio=document.createElement("input");
+      radio.type="radio";radio.name="destination";radio.value=sibling?.id||"";
+      radio.checked=radio.value===edit.previous;
+      row.style.setProperty("--level",0);
+      row.append(radio,sibling?sessionIcon(sibling.children?"folder":sibling.icon):actionIcon("chevron-up"),
+        label("span",sibling?"排在「"+sibling.name+"」后":"排在最前"),actionIcon("check"));
+      destinations.append(row);
+    }
+  }
 
   function choices(group,current,exclude){
     const {root}=hierarchy(group);
@@ -222,7 +284,8 @@ function createSessionGroups(){
     el("group-field").hidden=!naming;
     field.value=op==="rename-group"?row.name:"";
     destinations.hidden=naming||dissolving;
-    if(!destinations.hidden)choices(group,current,folder);
+    if(op==="order-row")positions(group,current,session?.id||folder);
+    else if(!destinations.hidden)choices(group,current,folder);
     validate();sheet.showModal();
     if(naming){field.focus();field.select()}
     else if(dissolving)cancel.focus();
@@ -248,7 +311,8 @@ function createSessionGroups(){
     const busy=!!posting;
     message.textContent=busy?"正在保存…":problem||(dissolving?"其中的会话和子分组将移到上一级，聊天记录会保留。":"");
     message.hidden=!message.textContent;
-    save.disabled=busy||!!problem||(naming?!name||op==="rename-group"&&name===edit.original:!dissolving&&selected===current);
+    save.disabled=busy||!!problem||(naming?!name||op==="rename-group"&&name===edit.original:
+      op==="order-row"?!edit.first||selected===edit.previous:!dissolving&&selected===current);
     field.disabled=destinations.disabled=cancel.disabled=busy;
     return !save.disabled;
   }
@@ -263,6 +327,10 @@ function createSessionGroups(){
     if(!sheet.open||!validate())return;
     const {op,folder,owner,binding,session}=edit,name=field.value.trim();
     const destination=destinations.querySelector(":checked")?.value;
+    if(op==="order-row"){
+      move({owner,binding,item:session?.id||folder},edit.current,destination||edit.first,destination?"after":"before");
+      return;
+    }
     const detail=op==="create-group"?{parent:folder,name}:op==="rename-group"?{folder,name}:
       op==="group-session"?{session:session.id,folder:destination}:
       op==="move-group"?{folder,parent:destination}:{folder};
@@ -288,6 +356,7 @@ function createSessionGroups(){
       if(data.item!==packet.item||!Number.isInteger(at)||at<0||
           (packet.edge==="inside"?at!==keys.length-1:keys[at+(packet.edge==="before"?1:-1)]!==packet.anchor))throw Error();
       group.outline=outline;
+      if(sheet.open){sheet.close();edit=null}
       unfold(group,packet.parent);
       drawPicker();
       const moved=picker.querySelector('[data-session="'+packet.item+'"],[data-folder="'+packet.item+'"]');
@@ -300,6 +369,7 @@ function createSessionGroups(){
     const removed=packet.op==="dissolve-group";
     if(removed){folded.delete(folder);storeFolds()}
     group.outline=outline;
+    if(foldedHosts.has(owner)){setHostFold(owner,false);signature=""}
     if(!removed)unfold(group,folder);
     drawPicker();
     const target=packet.session?picker.querySelector('[data-session="'+packet.session+'"]'):
@@ -437,6 +507,6 @@ function createSessionGroups(){
   });
   document.addEventListener("dragend",endDrag);
   window.addEventListener("blur",endDrag);
-  return {draw,canMove,canDrag,draggable,dragging:()=>!!drag,hideMenu,restoreMenu,path,reveal,validate,finish,failed,
-    isEdit:op=>op==="order-row"||Object.hasOwn(titles,op)};
+  return {draw,moreButton,canMove,canSort,canDrag,draggable,dragging:()=>!!drag,hideMenu,restoreMenu,path,reveal,validate,finish,failed,
+    isEdit:op=>Object.hasOwn(titles,op)};
 }

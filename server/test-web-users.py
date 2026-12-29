@@ -117,12 +117,16 @@ def run(port):
     # A live interface update must keep the current login and the connected node.
     hot = "(Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-web-chats.st') contents)"
     evaluate("RwWebAccess compile: 'refreshInterfaceFrom: root self error: ''outdated interface'''")
-    assert "refreshInterfaceFrom:" in evaluate(hot)
+    evaluate("RwHomePage class compile: 'chatLayout ^ ''outdated layout'''")
+    changed = evaluate(hot)
+    assert "refreshInterfaceFrom:" in changed and "chatLayout" in changed
     assert evaluate(hot + " isEmpty") == "true"
     assert identity(cookie) == {"name":"demo", "owner":True}
     assert agent("browse", id=sid)["view"]["id"] == sid
     print("PASS live chat install and repeat update keep logins and node", flush=True)
-    assert b'id="session-list"' in request("/", headers={"Cookie":cookie})[1]
+    owner_page = request("/", headers={"Cookie":cookie})[1]
+    for control in (b'session-list', b'directory-tabs', b'sort-session', b'dm-template'):
+        assert b'id="' + control + b'"' in owner_page
     cur = dict(view, Cookie=cookie)
     result = json.loads(request("/node/sessions", headers=cur)[1])
     assert result["view"]["id"] == sid and b"PrivateRoom" in json.dumps(result).encode()

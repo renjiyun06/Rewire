@@ -11,7 +11,7 @@ mod drag;
 mod edit;
 mod menu;
 pub(super) use drag::{draggable, drop_host, drop_row};
-pub(super) use menu::{add_button, folder_row, move_command};
+pub(super) use menu::{folder_row, host_row, move_command};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -92,7 +92,7 @@ impl State {
         if self
             .popup
             .as_ref()
-            .is_some_and(|t| t.find(groups).is_none())
+            .is_some_and(|t| t.group(groups).is_none())
         {
             self.popup = None;
         }
@@ -105,7 +105,7 @@ impl State {
 pub(super) struct Target {
     owner: String,
     id: String,
-    binding: String,
+    binding: Option<String>,
 }
 
 impl Target {
@@ -113,26 +113,35 @@ impl Target {
         Self {
             owner: agent_id(group).into(),
             id: id.into(),
-            binding: group.outline.as_ref().unwrap().binding.clone(),
+            binding: group.outline.as_ref().map(|o| o.binding.clone()),
         }
     }
-    fn find<'a>(&self, groups: &'a [Group]) -> Option<(&'a Group, &'a Outline)> {
+    // Legacy directories still expose host status and session creation.
+    // Folder edits and drops additionally require the original outline.
+    fn group<'a>(&self, groups: &'a [Group]) -> Option<&'a Group> {
         let (g, main) = locate(groups, &self.owner)?;
-        let o = g.outline.as_ref()?;
-        (main.main
-            && self.binding == o.binding
-            && (self.id.is_empty()
-                || o.folder(&self.id).is_some()
-                || g.sessions.iter().any(|s| s.id == self.id)))
-        .then_some((g, o))
+        if !main.main || self.binding.as_deref() != g.outline.as_ref().map(|o| o.binding.as_str()) {
+            return None;
+        }
+        (self.id.is_empty()
+            || g.outline
+                .as_ref()
+                .is_some_and(|o| o.folder(&self.id).is_some())
+            || g.sessions.iter().any(|s| s.id == self.id))
+        .then_some(g)
+    }
+    fn find<'a>(&self, groups: &'a [Group]) -> Option<(&'a Group, &'a Outline)> {
+        let g = self.group(groups)?;
+        Some((g, g.outline.as_ref()?))
     }
     fn submit(&self, s: &mut Desktop, change: Change) {
         if s.working || s.archive.showing || !s.ctl.authorized() {
             return;
         }
+        let Some(binding) = &self.binding else { return };
         let request = LayoutRequest {
             owner: self.owner.clone(),
-            binding: self.binding.clone(),
+            binding: binding.clone(),
             change,
         };
         if let Err(e) = request.check(&s.groups) {
@@ -202,7 +211,7 @@ pub(super) fn overlay(s: &Desktop) -> Option<El> {
         return Some(edit::dialog(s, e));
     }
     let t = s.folders.popup.as_ref()?;
-    let (g, _) = t.find(&s.groups)?;
+    let g = t.group(&s.groups)?;
     Some(menu::popup(s, g, t))
 }
 
@@ -224,7 +233,8 @@ impl<'a> Row<'a> {
 pub(super) struct Entry<'a> {
     pub(super) kind: Row<'a>,
     pub(super) depth: usize,
-    total: usize,
+    busy: bool,
+    current: bool,
 }
 pub(super) fn indent(depth: usize, width: f32) -> f32 {
     // Preserve room for the name and status even with a deep tree on a narrow rail.
@@ -264,11 +274,17 @@ pub(super) fn branch_header(left: f32, open: bool, glyph: El, title: &str) -> El
         )
 }
 
-pub(super) fn rows<'a>(g: &'a Group, archive: bool, folded: &HashSet<String>) -> Vec<Entry<'a>> {
+pub(super) fn rows<'a>(
+    g: &'a Group,
+    archive: bool,
+    folded: &HashSet<String>,
+    current: Option<&str>,
+) -> Vec<Entry<'a>> {
     let flat = |s| Entry {
         kind: Row::Session(s),
         depth: 0,
-        total: 0,
+        busy: false,
+        current: false,
     };
     if archive {
         let mut sessions: Vec<_> = g.archived_sessions.iter().collect();
@@ -312,7 +328,7 @@ pub(super) fn rows<'a>(g: &'a Group, archive: bool, folded: &HashSet<String>) ->
         .entry("")
         .or_default()
         .extend(o.folders.iter().filter(|f| f.project).map(Row::Folder));
-    // Walk iteratively. Count active descendants even under collapsed nodes.
+    // Propagate selection and running tasks to folded ancestors before pruning hidden rows.
     let mut result: Vec<Entry> = Vec::new();
     let mut stack: Vec<_> = branches
         .remove("")
@@ -344,12 +360,14 @@ pub(super) fn rows<'a>(g: &'a Group, archive: bool, folded: &HashSet<String>) ->
         result.push(Entry {
             kind,
             depth,
-            total: usize::from(matches!(kind, Row::Session(_))),
+            busy: matches!(kind, Row::Session(s) if g.ready && !s.paused && s.waiting == 0 && (s.busy || s.pending)),
+            current: current == Some(kind.id()),
         });
     }
     for (i, parent) in parents.into_iter().enumerate().rev() {
         if let Some(index) = parent {
-            result[index].total += result[i].total
+            result[index].busy |= result[i].busy;
+            result[index].current |= result[i].current;
         }
     }
     let mut hidden_below = usize::MAX;

@@ -339,12 +339,13 @@ pub(in crate::desktop) fn panel(s: &Desktop, e: &Editor) -> El {
         .center()
         .fill(Color::BLACK.alpha(0.13))
         .modal(false, cancel)
-        .focus_return(if !e.is_new() {
-            "edit-appearance"
-        } else if s.sidebar_collapsed {
-            "menu-session"
-        } else {
-            "new"
+        .focus_return(match &e.mode {
+            Mode::Existing { .. } => "edit-appearance".to_owned(),
+            Mode::New { .. } if s.sidebar_collapsed => "menu-session".to_owned(),
+            Mode::New { target } => match &target.folder {
+                Some(folder) => format!("folder-more-{}", folder.id),
+                None => format!("host-more-{}", target.owner),
+            },
         })
         .child(card.child(actions))
 }

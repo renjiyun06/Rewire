@@ -27,9 +27,7 @@
     if(user){
       document.title="Rewire · 账号";
       document.getElementById("web-identity").textContent=user;
-      const phone=!!navigator.userAgentData?.mobile||/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||
-        (navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
-      if(!phone&&window.mountRewireChats)window.mountRewireChats();
+      if(window.mountRewireChats)window.mountRewireChats();
       else document.getElementById("web-empty").hidden=false;
     }else{
       login.hidden=false;

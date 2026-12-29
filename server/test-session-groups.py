@@ -1,4 +1,4 @@
-"""Virtual session groups on a disposable loopback relay. Add --browser for the desktop UI."""
+"""Virtual session groups on a disposable relay. Add --browser for desktop and phone."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
@@ -196,8 +196,13 @@ def run(port):
     assert remote("browse")["view"]["id"] == remote_main
     print("PASS desktop and web share order, groups, atomic local/remote creation and conflict checks", flush=True)
     if "--browser" in sys.argv:
-        subprocess.run(["node", str(HERE / "test-web-groups.cjs"), str(port), main, sid, created, twin],
-                       check=True)
+        # The combined desktop and touch runs outlive the 15-second node lease.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            tests = pool.submit(subprocess.run, ["node", str(HERE / "test-web-groups.cjs"),
+                                str(port), main, sid, created, twin], check=True)
+            while not tests.done():
+                assert desk("take")["call"] is None
+            tests.result()
 
 
 if __name__ == "__main__":

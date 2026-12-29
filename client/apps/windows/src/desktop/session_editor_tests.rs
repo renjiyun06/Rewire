@@ -10,7 +10,8 @@ fn editing_and_creation_share_the_same_compact_and_expanded_layout() {
         s.draft = TextEdit::new("未发出的草稿");
         let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, scale));
         settle(&mut rt);
-        press(&mut rt, "new");
+        press(&mut rt, "host-more-a");
+        press(&mut rt, "folder-new-session");
         let compact = rect(&rt, "create-card").unwrap();
         let field = rect(&rt, "create-field").unwrap();
         let quick = rect(&rt, "create-quick").unwrap();

@@ -8,8 +8,6 @@ use rune_image::{ImageLimits, encode_png_rgba8, raster_rgba_contain};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs::{File, OpenOptions},
-    io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -54,60 +52,12 @@ fn staged(root: &Path, call: &str, name: &str) -> Result<Vec<u8>> {
         return Err(INVALID);
     }
     let dir = Directory::open(&root.join(call)).map_err(|_| INVALID)?;
-    let path = dir.path().join(name);
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::*;
-        opts.share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = opts.open(path).map_err(|_| INVALID)?;
-    let meta = file.metadata().map_err(|_| INVALID)?;
-    if !meta.is_file() || !single_file(&file) {
-        return Err(INVALID);
-    }
-    if !(1..=LIMIT as u64).contains(&meta.len()) {
+    let bytes = crate::projects::read_regular(&dir, name, LIMIT)
+        .map_err(|error| if error == "file-size" { error } else { INVALID })?;
+    if bytes.is_empty() {
         return Err("file-size");
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    (&file)
-        .take(LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| INVALID)?;
-    let after = file.metadata().map_err(|_| INVALID)?;
-    if bytes.len() as u64 != meta.len()
-        || meta.modified().ok() != after.modified().ok()
-        || !single_file(&file)
-    {
-        return Err(INVALID);
-    }
     Ok(bytes)
-}
-
-#[cfg(target_os = "linux")]
-fn single_file(file: &File) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    file.metadata().is_ok_and(|m| m.nlink() == 1)
-}
-#[cfg(windows)]
-fn single_file(file: &File) -> bool {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::*;
-    // SAFETY: file owns a live handle. The API initializes info before success.
-    unsafe {
-        let mut info = std::mem::zeroed();
-        GetFileInformationByHandle(file.as_raw_handle(), &mut info) != 0
-            && info.nNumberOfLinks == 1
-            && info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
-    }
 }
 
 fn thumbnail(bytes: &[u8]) -> Result<(&'static str, Vec<u8>)> {

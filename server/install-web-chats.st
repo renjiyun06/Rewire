@@ -1,4 +1,4 @@
-"Hot-load the desktop Web chat changes into a service that already has accounts.
+"Hot-load desktop and phone Web chat changes into a service that already has accounts.
 Keep the existing access object, logins, Web credentials and node registrations.
 Run install-web-users.st on cold boot. No snapshot, service restart or agent update."
 | root tonel access loader definitions changes old |
@@ -10,7 +10,7 @@ definitions := TonelParser parseString: (tonel / 'Rewire-Web' / 'RwWebChats.clas
 (Smalltalk globals includesKey: #RwWebChats) ifFalse: [ definitions first loadWithLoader: loader ].
 changes := definitions allButFirst asOrderedCollection.
 { RwWebAccess -> #(pageFor: authorize:secure:peer:server: refreshInterfaceFrom: loadFrom:).
-  RwHomePage -> #(chatScript chatStyles) } do: [ :spec | | cls source |
+  RwHomePage -> #(chatLayout chatScript chatStyles script) } do: [ :spec | | cls source |
     cls := spec key.
     source := (tonel / cls package name / (cls name asString, '.class.st')) contents.
     changes addAll: ((TonelParser parseString: source) select: [ :def |

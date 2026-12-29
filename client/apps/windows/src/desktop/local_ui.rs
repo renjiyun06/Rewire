@@ -8,6 +8,7 @@ pub(super) enum Destination {
     Direct(String),
     StartDirect,
     Host(String),
+    File(projects::Branch),
     Session(String),
     New(CreateTarget),
     Tray,
@@ -17,7 +18,10 @@ pub(super) enum Destination {
 
 impl Desktop {
     pub(super) fn in_chat(&self) -> bool {
-        !self.settings && self.host.is_none() && self.direct.current().is_none()
+        !self.settings
+            && self.host.is_none()
+            && self.projects.file.is_none()
+            && self.direct.current().is_none()
     }
     pub(super) fn enter_settings(&mut self) {
         if !self.ctl.authorized() {
@@ -30,6 +34,7 @@ impl Desktop {
             return;
         }
         host_ui::leave(self);
+        self.projects.close_file();
         self.direct.leave();
         self.editor = None;
         self.name = TextEdit::new(&self.cfg.name);
@@ -80,10 +85,12 @@ impl Desktop {
         if !matches!(dest, Destination::Host(_) | Destination::StartDirect) {
             host_ui::leave(self);
         }
+        self.projects.close_file();
         match dest {
             Destination::Direct(id) => direct::open(self, tx, id),
             Destination::StartDirect => direct::start(self, tx),
             Destination::Host(id) => host_ui::open(self, &id),
+            Destination::File(file) => projects::open_file(self, tx, file),
             Destination::Chat => {}
             Destination::Session(id) => {
                 self.open(&id);
@@ -180,6 +187,16 @@ impl Desktop {
             self.depart(dest, tx)
         }
     }
+}
+
+pub(super) fn escape_to_chat(root: El) -> El {
+    root.key_layer(|s: &mut Desktop, ev: &rune::KeyEvent, tx: &mut Tx| {
+        if ev.key != rune::Key::Escape || ev.mods != Default::default() {
+            return false;
+        }
+        s.navigate(Destination::Chat, tx);
+        true
+    })
 }
 
 fn action(s: &Desktop, key: &'static str, title: &'static str) -> El {

@@ -11,7 +11,7 @@ fn step(s: &mut Desktop, source: &Target, up: bool) {
         return;
     };
     let parent = tree.parent(&source.id);
-    let siblings: Vec<_> = rows(g, false, &s.folders.folded)
+    let siblings: Vec<_> = rows(g, false, &s.folders.folded, None)
         .into_iter()
         .filter(|e| {
             !matches!(e.kind, Row::Files(_)) && !matches!(e.kind,Row::Folder(f) if f.project)

@@ -7,9 +7,12 @@ function createProjects(){
   const grid=el("project-grid"),tabs=el("project-icon-groups"),more=el("project-more");
   const upload=el("project-upload"),file=el("project-file"),photo=el("project-photo");
   const quick=["code","book","layers","terminal","database","globe","palette","box"];
-  const branches=new Map();
+  const branches=new Map(),preview=createFileViewer(request);
   let edit=null;
   const failure={
+    "preview-legacy":"请将项目所在主机的代理升级至 v0.36.0 或更高版本。",
+    "file-size":"文件过大。文本上限 256 KiB，图片上限 8 MiB。",
+    "file-unsupported":"暂不支持这种文件或编码。可预览 UTF-8 文本、PNG、JPEG 和 WebP 图片。",
     "host-offline":"主机离线，上线后可重试。","project-missing":"目录不存在，或已移到其他位置。",
     "project-denied":"目录不在允许范围内，或代理没有读取权限。","project-exists":"这台主机已有同名项目，请换个名称。",
     "project-timeout":"主机未及时响应，请重试。","project-full":"这台主机的项目数已达上限。",
@@ -72,15 +75,21 @@ function createProjects(){
     }catch(e){draft.error=e.message||"图片处理失败，请重试。"}
     finally{draft.loading=false;if(draft===edit)validate()}
   });
-  async function request({owner,binding},packet){
-    const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),8000);
+  async function request({owner,binding},packet,ac=new AbortController()){
+    const timer=setTimeout(()=>ac.abort(),8000);
     try{
       const res=await sessionFetch({method:"POST",cache:"no-store",signal:ac.signal,
         headers:{"X-Rewire":"node-sessions","X-Rewire-View":"chat-controls-v1",
           "X-Rewire-Session":owner,"Content-Type":"application/json"},
         body:JSON.stringify({...packet,binding})});
       const data=await res.json();
-      if(!res.ok||!data.ok)throw Error(failure[data.reason]||"目录请求失败，请重试。");
+      if(!res.ok||!data.ok){
+        if(packet.op==="project-read"){
+          if(data.reason==="project-missing")throw Error("文件不存在，可能已被移动或删除。");
+          if(data.reason==="project-denied")throw Error("代理无法访问此文件。请检查读取权限、目录范围和链接。");
+        }
+        throw Error(failure[data.reason]||"请求失败，请重试。");
+      }
       const group=find(owner)?.group;
       const current=packet.op==="project-icon"?group?.outline?.binding:group?.projectBinding;
       if(!canWrite||data.owner!==owner||data.binding!==binding||current!==binding)
@@ -167,8 +176,9 @@ function createProjects(){
     name.value=path.value=file.value="";
     setPhoto(isPhoto(icon)?icon:null);drawIcons();selectIcon(icon);
     dialog.showModal();el("project-body").scrollTop=0;
-    if(project)el("project-title").focus({preventScroll:true});
-    else{name.focus();pick("")}
+    if(project||handset)el("project-title").focus({preventScroll:true});
+    else name.focus();
+    if(!project)pick("");
   }
   up.addEventListener("click",()=>pick(edit.page.parent));
   go.addEventListener("click",()=>pick(path.value));
@@ -177,6 +187,7 @@ function createProjects(){
   });
   form.addEventListener("input",()=>{if(edit){edit.error="";validate()}});
   cancel.addEventListener("click",()=>dialog.close());
+  onBackdrop(dialog,()=>{if(!edit?.saving)dialog.close()});
   dialog.addEventListener("cancel",e=>{if(edit?.saving)e.preventDefault()});
   dialog.addEventListener("close",()=>{
     if(dialog.open)return;
@@ -207,6 +218,7 @@ function createProjects(){
       if(group.outline?.projectGroups&&!group.outline.folders.some(f=>f.id===project.id))
         group.outline.folders.push({id:project.id,name:project.name,parent:"",project:true});
       dialog.close();
+      if(foldedHosts.has(draft.owner))setHostFold(draft.owner,false);
       expand(group,project,[]);
       sync();
       [...picker.querySelectorAll("[data-project]")].find(b=>b.dataset.project===project.id)?.scrollIntoView({block:"nearest"});
@@ -215,6 +227,7 @@ function createProjects(){
   });
 
   function reconcile(){
+    preview.reconcile();
     for(const [key,state] of branches){
       const group=find(state.owner)?.group;
       if(!canWrite||state.binding!==group?.projectBinding||!group.projects?.some(p=>p.id===state.project))
@@ -276,7 +289,15 @@ function createProjects(){
       body.setAttribute("role","group");body.setAttribute("aria-label",title);box.append(body);
       for(const [name,kind] of state.items){
         if(kind==="dir"){directory([...parts,name],body);continue}
-        const leaf=label("div","","project-leaf");
+        const leaf=label(kind==="file"?"button":"div","","project-leaf");
+        if(kind==="file"){
+          const path=[...parts,name];
+          leaf.type="button";leaf.dataset.preview=keyFor(project,path);
+          leaf.setAttribute("aria-controls","file-viewer");
+          if(handset)leaf.setAttribute("aria-haspopup","dialog");
+          if(preview.active()===leaf.dataset.preview)leaf.setAttribute("aria-current","page");
+          leaf.addEventListener("click",()=>preview.open(group,project,path,leaf.dataset.preview));
+        }
         leaf.title=kind==="file"?name:name+" · 链接或特殊文件，无法展开";
         const glyph=kind==="file"?fileTypeIcon(name,"session-symbol"):sessionIcon("link");
         leaf.append(glyph,label("span",name,"pick-name"));
@@ -297,5 +318,5 @@ function createProjects(){
       block.append(tree);files(group,project,tree,0);
     }
   }
-  return {open,draw,files,reconcile};
+  return {open,draw,files,reconcile,preview};
 }

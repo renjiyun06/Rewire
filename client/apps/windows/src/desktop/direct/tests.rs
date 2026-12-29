@@ -90,9 +90,10 @@ fn hosts_and_chats_fold_independently_of_messages_and_drafts() {
     let (mut rt, rx) = user(true);
     assert!(has(&rt, "item-a"));
     press(&mut rt, "host-fold-a");
-    assert!(!has(&rt, "item-a") && has(&rt, "host-a") && has(&rt, "new"));
+    assert!(!has(&rt, "item-a") && has(&rt, "host-more-a"));
     assert!(rt.state.host.is_none() && rt.state.in_chat());
-    press(&mut rt, "host-a");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "host-status");
     assert!(has(&rt, "host-page") && !has(&rt, "item-a"));
     press(&mut rt, "host-fold-a");
     assert!(has(&rt, "host-page") && has(&rt, "item-a"));
@@ -118,7 +119,7 @@ fn guest_contacts_subject_and_logout_never_mount_the_node_tree() {
     let (mut rt, rx) = user(false);
     for k in [
         "main-panel",
-        "host-a",
+        "host-more-a",
         "sidebar",
         "item-a",
         "menu-view",

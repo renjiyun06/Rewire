@@ -148,19 +148,39 @@
   </div>
   <div id="archive-menu" role="menu" aria-label="会话操作" hidden>
     <button type="button" id="pin-action" role="menuitem" hidden></button>
-    <button type="button" id="group-session" role="menuitem" hidden><svg aria-hidden="true"><use href="#session-icon-folder"/></svg>移动到分组</button>
+    <button type="button" id="group-session" role="menuitem" hidden><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>移动到分组</span></button>
+    <button type="button" id="sort-session" role="menuitem" hidden><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg>调整顺序</button>
     <button type="button" id="archive-action" role="menuitem"></button>
     <p id="archive-hint" hidden>请等任务结束后再归档</p>
   </div>
-  <div id="group-menu" role="menu" aria-label="分组操作" hidden>
+  <div id="group-menu" role="menu" aria-label="更多操作" hidden>
     <button type="button" role="menuitem" data-command="session"><svg aria-hidden="true"><use href="#rw-chat"/></svg>新建会话</button>
     <button type="button" role="menuitem" data-command="create-group"><svg aria-hidden="true"><use href="#session-icon-folder"/></svg><span>新建分组</span></button>
     <button type="button" role="menuitem" data-command="project"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>新建项目</button>
     <button type="button" role="menuitem" data-command="project-icon" hidden><svg aria-hidden="true"><use href="#rw-edit"/></svg>更换项目图标</button>
     <button type="button" role="menuitem" data-command="rename-group"><svg aria-hidden="true"><use href="#rw-edit"/></svg>重命名</button>
     <button type="button" role="menuitem" data-command="move-group"><svg aria-hidden="true"><use href="#session-icon-branch"/></svg>移动分组</button>
+    <button type="button" role="menuitem" data-command="order-row" hidden><svg aria-hidden="true"><use href="#rw-chevron-up"/></svg>调整顺序</button>
     <button type="button" role="menuitem" data-command="dissolve-group"><svg aria-hidden="true"><use href="#session-icon-layers"/></svg>解散分组</button>
+    <button type="button" role="menuitem" data-command="host-status" aria-controls="host-dialog" hidden><svg aria-hidden="true"><use href="#rw-pulse"/></svg>查看主机状态</button>
   </div>
+  <dialog id="file-viewer" aria-labelledby="file-name" aria-describedby="file-location">
+    <div class="file-head">
+      <button id="file-back" type="button" aria-label="返回文件列表" title="返回文件列表"><svg aria-hidden="true"><use href="#rw-arrow-left"/></svg></button>
+      <div class="file-label">
+        <span id="file-location"></span>
+        <span id="file-icon" aria-hidden="true"></span>
+        <h2 id="file-name" tabindex="-1"></h2>
+      </div>
+      <div class="file-modes" hidden>
+        <button id="file-rendered" type="button" aria-pressed="true">预览</button>
+        <button id="file-raw" type="button" aria-pressed="false">原文</button>
+      </div>
+      <button id="file-refresh" type="button" aria-label="重新读取文件" title="重新读取文件"><svg aria-hidden="true"><use href="#rw-reset"/></svg></button>
+      <button id="file-close" type="button" aria-label="关闭文件预览" title="关闭文件预览 (Esc)"><svg aria-hidden="true"><use href="#rw-close"/></svg></button>
+    </div>
+    <div id="file-body" tabindex="0" role="region" aria-label="文件内容"></div>
+  </dialog>
   <dialog id="project-dialog" aria-labelledby="project-title" aria-describedby="project-host">
     <form id="project-form" autocomplete="off">
       <header><h2 id="project-title" tabindex="-1">新建项目</h2><p id="project-host"></p></header>
@@ -210,6 +230,10 @@
       <div><button type="button" id="group-cancel">取消</button><button type="submit" id="group-save">保存</button></div>
     </form>
   </dialog>
+  <div id="directory-tabs" role="group" aria-label="切换列表" hidden>
+    <button type="button" id="sessions-tab" aria-pressed="true" aria-controls="session-list">会话</button>
+    <button type="button" id="chats-tab" aria-pressed="false" aria-controls="dm-section">聊天<span id="chats-unread" class="dm-count" hidden></span></button>
+  </div>
   <dialog id="phone-picker" aria-labelledby="picker-title">
     <div class="sheet-head">
       <h2 id="picker-title" tabindex="-1" autofocus>切换会话</h2>

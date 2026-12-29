@@ -321,7 +321,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rewire-agent"
-version = "0.35.0"
+version = "0.36.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "rewire-agent-linux"
-version = "0.35.0"
+version = "0.36.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "rewire-core"
-version = "0.35.0"
+version = "0.36.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -574,6 +574,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-highlights"
+version = "0.0.1"
+dependencies = [
+ "js-sys",
+ "procwatch",
+ "rune-core",
+ "rune-unicode",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "rune-host"
 version = "0.0.1"
 dependencies = [
@@ -642,6 +654,7 @@ dependencies = [
  "rune",
  "rune-core",
  "rune-headless",
+ "rune-highlights",
  "rune-markdown",
  "rune-motion",
  "rune-unicode",

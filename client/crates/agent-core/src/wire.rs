@@ -146,6 +146,8 @@ pub struct Group {
     pub projects: Vec<projects::Project>,
     #[serde(default, rename = "projectBinding")]
     pub project_binding: Option<String>,
+    #[serde(default, rename = "projectRead")]
+    pub project_read: bool,
     #[serde(default)]
     pub outline: Option<Outline>,
     #[serde(default, rename = "agentVersion")]
@@ -715,6 +717,9 @@ impl Wire {
                     "storage" if op == "new-context" => "无法保存上下文分隔，请检查服务端存储",
                     "host-offline" => "主机离线",
                     "project-legacy" => "请将目标代理升级至 v0.30.0 或更高版本",
+                    "preview-legacy" => "请将项目所在主机的代理升级至 v0.36.0 或更高版本",
+                    "file-size" => "文件太大。文本限 256 KiB，图片限 8 MiB",
+                    "file-unsupported" => "仅支持 UTF-8 文本、PNG、JPEG 和 WebP 图片",
                     "project-denied" => "目录不在允许范围内，或代理没有读取权限",
                     "project-missing" => "目录不存在，或已移到其他位置",
                     "project-exists" => "这台主机已有同名项目，请换个名称",
@@ -784,7 +789,7 @@ impl Wire {
                 "sessionPin":u8::from(cfg!(feature = "desktop")),
                 "sessionGroups":u8::from(cfg!(feature = "desktop")),"activityVersion":1,"hostVersion":1,
                 "replyFilesVersion":1,"publicationRoot":crate::publication::base(),
-                "projectVersion":1,"projectGroups":u8::from(cfg!(feature = "desktop")),
+                "projectVersion":1,"projectReadVersion":1,"projectGroups":u8::from(cfg!(feature = "desktop")),
                 "models":codex,"piModels":pi}),
         )?;
         if response["protocol"] != PROTOCOL || response["executionVersion"] != 1 {

@@ -57,7 +57,7 @@ async function run(browser,engine,width,height,desktop=false){
     const check=async()=>{
       const issues=await page.evaluate(()=>{
         const issues=[];
-        for(const el of document.querySelectorAll("#host-dialog,#host-dialog *,#caption button,.host-link,.create-session")){
+        for(const el of document.querySelectorAll("#host-dialog,#host-dialog *,#caption button,.host-more")){
           if(!el.getClientRects().length||el instanceof SVGElement)continue;
           const box=el.getBoundingClientRect();
           if(box.left< -1||box.right>innerWidth+1||el.scrollWidth>el.clientWidth+2)issues.push(el.id||el.className);
@@ -68,17 +68,37 @@ async function run(browser,engine,width,height,desktop=false){
       });
       assert.deepEqual(issues,[]);assert.deepEqual(errors,[]);
     };
+    const status=$('#group-menu [data-command="host-status"]');
+    const first=$(".host-more").first(),second=$(".host-more").nth(1);
+    const dots=button=>button.evaluate(b=>[getComputedStyle(b).opacity,getComputedStyle(b).pointerEvents]);
+    const showHost=async button=>{
+      if(desktop){await button.locator("..").hover();await button.click();await status.click()}
+      else{await button.tap();await status.tap()}
+      assert.ok(!await visible("#group-menu")&&!await visible("#session-actions"));
+    };
     if(desktop){
-      const first=$(".host-status").first(),second=$(".host-status").nth(1);
-      const fold=$(".host-fold").first(),plus=$(".create-session").first();
+      const fold=$(".host-fold").first();
       await $("#question").fill("保留桌面草稿");
+      await page.mouse.move(510,200);
+      assert.deepEqual(await dots(first),["0","none"]);
+      await fold.hover();
+      assert.deepEqual(await dots(first),["1","auto"]);
+      await page.mouse.move(510,200);
+      assert.deepEqual(await dots(first),["0","none"]);
       const bounds=await $(".conversation").boundingBox();
       await $("#history").evaluate(el=>el.scrollTop=250);
       await fold.locator(".node-name").click();
       assert.equal(await fold.getAttribute("aria-expanded"),"false");
+      await page.mouse.move(510,200);
+      assert.deepEqual(await dots(first),["1","auto"],"collapsed current conversation");
       assert.ok(!await $(".session-item").first().isVisible()&&await first.isVisible());
       await fold.locator("svg:not(.host-chevron)").click();
       assert.equal(await fold.getAttribute("aria-expanded"),"true");
+      await page.mouse.move(510,200);
+      assert.deepEqual(await dots(first),["0","none"],"mouse focus after expanding is not selection");
+      await fold.press("Tab");
+      assert.ok(await first.evaluate(b=>b===document.activeElement));
+      assert.deepEqual(await dots(first),["1","auto"]);
       await fold.locator(".host-chevron").click();
       assert.equal(await fold.getAttribute("aria-expanded"),"false");
       await fold.press("Enter");
@@ -87,18 +107,28 @@ async function run(browser,engine,width,height,desktop=false){
       assert.equal(await fold.getAttribute("aria-expanded"),"false");
       assert.equal(await $("#history").evaluate(el=>el.scrollTop),250);
       assert.equal(await $("#question").inputValue(),"保留桌面草稿");
-      assert.equal(await first.locator("use").getAttribute("href"),"#rw-pulse");
+      assert.equal(await $(".node-label button").count(),2);
+      assert.equal(await $(".node-label use[href='#rw-pulse'],.node-label use[href='#rw-add']").count(),0);
+      assert.equal(await status.locator("use").getAttribute("href"),"#rw-pulse");
       await first.hover();
       await $("#rw-tip").waitFor();
       await $("#history").evaluate(el=>el.dispatchEvent(new Event("scroll")));
       assert.ok(await visible("#rw-tip"));
-      assert.equal(await $("#rw-tip").textContent(),"查看主机状态");
-      await plus.click();
+      assert.equal(await $("#rw-tip").textContent(),"更多操作");
+      await first.press("ArrowUp");
+      assert.equal(await first.getAttribute("aria-expanded"),"true");
+      assert.ok(await status.evaluate(b=>b===document.activeElement));
+      assert.deepEqual(await $("#group-menu button:visible").allTextContents(),["新建会话","查看主机状态"]);
+      await page.keyboard.press("Escape");
+      assert.equal(await first.getAttribute("aria-expanded"),"false");
+      assert.ok(await first.evaluate(b=>b===document.activeElement));
+      await first.click();
+      await $('#group-menu [data-command="session"]').click();
       await $("#appearance-dialog").waitFor();
       assert.equal(await fold.getAttribute("aria-expanded"),"false");
       await $("#appearance-cancel").click();
       assert.equal(await page.evaluate(()=>demo.reads.length),0);
-      await first.click();await $("#host-resources").waitFor();
+      await showHost(first);await $("#host-resources").waitFor();
       assert.equal(await fold.getAttribute("aria-expanded"),"false");
       assert.equal(await first.getAttribute("aria-current"),"page");
       await proof("collapsed-resources");
@@ -120,15 +150,15 @@ async function run(browser,engine,width,height,desktop=false){
       assert.equal(await $("#question").inputValue(),"保留桌面草稿");
       await $("#rail-width").press("Home");
       assert.ok(await fold.locator(".node-name").evaluate(el=>el.scrollWidth<=el.clientWidth));
-      const boxes=await Promise.all([fold,first,plus].map(b=>b.boundingBox()));
-      assert.ok(boxes[0].x+boxes[0].width<=boxes[1].x&&boxes[1].x+boxes[1].width<=boxes[2].x);
+      const boxes=await Promise.all([fold,first].map(b=>b.boundingBox()));
+      assert.ok(boxes[0].x+boxes[0].width<=boxes[1].x);
       await proof("narrow-sidebar");
       await $("#rail-width").press("Enter");
       await page.evaluate(()=>{sample.extra=true;demo.mode="late";dispatchEvent(new Event("online"))});
-      await second.waitFor();await fold.click();await first.click();
+      await second.waitFor();await fold.click();await showHost(first);
       await page.waitForFunction(()=>!!demo.release);
       await page.evaluate(()=>demo.mode="online");
-      await second.click();await $("#host-resources").waitFor();
+      await showHost(second);await $("#host-resources").waitFor();
       await page.evaluate(()=>demo.release());
       assert.ok(await page.evaluate(()=>demo.aborted));
       assert.match(await $("#host-version").innerText(),/Windows/);
@@ -136,6 +166,8 @@ async function run(browser,engine,width,height,desktop=false){
       assert.equal(await first.getAttribute("aria-current"),null);
       assert.equal(await second.getAttribute("aria-current"),"page");
       await page.mouse.move(400,300);
+      assert.deepEqual(await dots(first),["0","none"]);
+      assert.deepEqual(await dots(second),["1","auto"]);
       const shades=await $(".node-label").evaluateAll(rows=>rows.map(row=>getComputedStyle(row).backgroundColor));
       assert.notEqual(shades[0],shades[1]);
       await page.setViewportSize({width:710,height});
@@ -148,7 +180,7 @@ async function run(browser,engine,width,height,desktop=false){
       await page.keyboard.press("Escape");
       assert.ok(!await visible("#host-dialog"));
       await fold.click();
-      await first.click();await $("#host-resources").waitFor();
+      await showHost(first);await $("#host-resources").waitFor();
       await $(".session-item").nth(1).click();
       await $("#question:enabled").waitFor();assert.ok(!await visible("#host-dialog"));
       assert.equal(await $("#question").inputValue(),"");
@@ -157,7 +189,9 @@ async function run(browser,engine,width,height,desktop=false){
       await page.evaluate(()=>{sample.access="read";dispatchEvent(new Event("online"))});
       await $("#question:disabled").waitFor();
       const count=await page.evaluate(()=>demo.reads.length);
-      await first.click();assert.match(await $("#host-note").innerText(),/权限/);
+      await fold.hover();await first.click();
+      assert.deepEqual(await $("#group-menu button:visible").allTextContents(),["查看主机状态"]);
+      await status.click();assert.match(await $("#host-note").innerText(),/权限/);
       await $("#host-back").click();
       assert.equal(await page.evaluate(()=>demo.reads.length),count);
       assert.deepEqual(errors,[]);console.log("PASS desktop host",engine,width,height);
@@ -208,15 +242,15 @@ async function run(browser,engine,width,height,desktop=false){
     await tap("#sheet-close");
     await page.evaluate(()=>{sample.extra=true;demo.mode="late";dispatchEvent(new Event("online"))});
     await tap("#phone-session .session-chevron");
-    const links=$(".host-link");
-    assert.equal(await links.count(),2);
-    assert.equal(await $(".create-session").count(),2);await proof("picker");
-    await links.first().tap();
+    assert.equal(await $(".host-more").count(),2);
+    assert.deepEqual(await dots(first),["1","auto"],"touch keeps direct access to the menu");
+    assert.equal(await $(".node-label button").count(),4);await proof("picker");
+    await showHost(first);
     await page.waitForFunction(()=>!!demo.release);
     await tap("#host-close");
     assert.equal(await page.evaluate(()=>demo.aborted),true);
     await page.evaluate(()=>demo.mode="online");
-    await links.last().tap();await $("#host-resources").waitFor();
+    await showHost(second);await $("#host-resources").waitFor();
     await page.evaluate(()=>demo.release());await check();await proof("windows");
     assert.match(await $("#host-name").textContent(),/工作站 · dddd/);
     assert.equal(await $("#host-version").textContent(),"Windows · 代理 v0.23.5");

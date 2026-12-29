@@ -1,4 +1,4 @@
-// Mounted only by the desktop Web views. A member never loads the node UI.
+// Members use the same conversation pane without loading the node UI.
 // Keep requests, drafts and selection independent of the agent session poller.
 window.mountRewireChats=function(workspace){
   const el=id=>document.getElementById(id),me=document.body.dataset.webUser;
@@ -12,6 +12,10 @@ window.mountRewireChats=function(workspace){
   const section=fragment.querySelector("#dm-section"),pane=fragment.querySelector("#dm-pane");
   const dialog=fragment.querySelector("#dm-dialog");
   const root=workspace?el("session"):make("main","dm-member");
+  const touch=!!navigator.userAgentData?.mobile||/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||
+    (navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  const phone=workspace?.handset??(touch&&Math.min(innerWidth,screen.width||innerWidth,screen.height||innerHeight)<740);
+  if(phone)document.documentElement.classList.add("dm-phone");
   let rail;
   if(workspace){
     el("archive-back").before(section);
@@ -40,6 +44,16 @@ window.mountRewireChats=function(workspace){
   const title=el("dm-title"),other=el("dm-with"),welcome=el("dm-welcome"),start=el("dm-start");
   const compose=el("dm-compose"),field=el("dm-text"),send=el("dm-send"),latest=el("dm-latest");
   const form=el("dm-form"),peer=el("dm-peer"),subject=el("dm-subject"),create=el("dm-create");
+  if(phone){
+    el("dm-back").hidden=false;
+    field.setAttribute("enterkeyhint","enter");
+    send.title="发送";
+    send.addEventListener("mousedown",e=>{if(document.activeElement===field)e.preventDefault()});
+    if(workspace){
+      section.hidden=true;
+      add.append("发起聊天");
+    }
+  }
   const drafts=new Map(),pending=new Map();
   const choiceKey="rewire.tab.chat.v1",foldKey="rewire.chatsFolded.v1";
   let threads=[],contacts=[],current="",revision="",choice="",generation=0;
@@ -85,7 +99,10 @@ window.mountRewireChats=function(workspace){
     const total=threads.reduce((sum,t)=>sum+t.unread,0);
     hint(el("dm-total"),total?String(total):"");
     if(!list.hidden)el("dm-total").hidden=true;
-    if(workspace)el("picker-open").classList.toggle("dm-unread",!!total);
+    if(workspace){
+      el("picker-open").classList.toggle("dm-unread",!!total);
+      workspace.unread(total);
+    }
     const rows=document.createDocumentFragment();
     for(const t of threads){
       const row=make("button","dm-item");
@@ -146,7 +163,9 @@ window.mountRewireChats=function(workspace){
   function placePeers(){
     if(choices.hidden)return;
     const r=peer.getBoundingClientRect(),gap=4;
-    const below=innerHeight-r.bottom-gap-8,above=r.top-gap-8;
+    const viewport=phone&&window.visualViewport;
+    const top=viewport?.offsetTop||0,bottom=top+(viewport?.height||innerHeight);
+    const below=bottom-r.bottom-gap-8,above=r.top-top-gap-8;
     choices.style.left=r.left+"px";
     choices.style.width=r.width+"px";
     const up=above>below&&below<Math.min(choices.scrollHeight+2,innerHeight*.42,300);
@@ -279,18 +298,18 @@ window.mountRewireChats=function(workspace){
       sync();
     }
     controls();
-    if(focus)(writable?field:title).focus({preventScroll:true});
+    if(focus)(writable&&!phone?field:title).focus({preventScroll:true});
     list.querySelector("[aria-current]")?.scrollIntoView({block:"nearest"});
   }
-  function leave(){
+  function leave(back=false){
     choice="";
     if(!current)return;
     setCurrent("");compose.hidden=true;
     title.textContent="聊天";title.title=other.textContent="";
     document.title="Rewire · 聊天";
-    workspace?.leave();
+    workspace?.leave(back);
   }
-  el("dm-back").addEventListener("click",leave);
+  el("dm-back").addEventListener("click",()=>leave(true));
   function noMessages(){
     feed.hidden=true;welcome.hidden=false;start.hidden=true;
     welcome.querySelector("h2").textContent="和 "+selected().peer+" 开始聊天";
@@ -419,11 +438,31 @@ window.mountRewireChats=function(workspace){
   }
   send.addEventListener("click",()=>{field.focus();submit()});
   field.addEventListener("keydown",event=>{
-    if(event.key!=="Enter"||event.shiftKey||event.isComposing||event.keyCode===229)return;
+    if(touch||event.key!=="Enter"||event.shiftKey||event.isComposing||event.keyCode===229)return;
     event.preventDefault();
     if(!event.repeat)submit();
   });
-  window.addEventListener("resize",()=>{if(current)controls()});
+  if(phone){
+    const viewport=window.visualViewport;
+    let frame;
+    function fitPhone(){
+      if(viewport&&Math.abs(viewport.scale-1)>.01)return;
+      const style=document.documentElement.style;
+      const keep=current&&atEnd();
+      style.setProperty("--dm-height",(viewport?.height||innerHeight)+"px");
+      style.setProperty("--dm-top",(viewport?.offsetTop||0)+"px");
+      placePeers();
+      if(current)controls();
+      if(keep)bottom();
+    }
+    function resize(){
+      if(!frame)frame=requestAnimationFrame(()=>{frame=0;fitPhone()});
+    }
+    viewport?.addEventListener("resize",resize);
+    viewport?.addEventListener("scroll",resize);
+    window.addEventListener("resize",resize);
+    fitPhone();
+  }else window.addEventListener("resize",()=>{if(current)controls()});
   window.addEventListener("online",sync);
   document.addEventListener("visibilitychange",sync);
   draw();sync();

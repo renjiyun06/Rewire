@@ -174,6 +174,14 @@ for selector, asset in (("script", "web-home.js"), ("chatLayout", "web-chat.html
         outline = (root / "web-session-groups.js").read_text(encoding="utf-8").rstrip()
         assert text.count("/* @SESSION_GROUPS@ */") == 1 and "</script" not in outline.lower()
         text = text.replace("/* @SESSION_GROUPS@ */", outline)
+        viewer = (root / "web-file-viewer.js").read_text(encoding="utf-8").rstrip()
+        highlighter = root / "vendor/highlight-11.13.0"
+        notice = (highlighter / "LICENSE").read_text(encoding="utf-8")
+        bundle = (highlighter / "highlight.min.js").read_text(encoding="utf-8")
+        assert viewer.count("/* @HIGHLIGHT@ */") == 1 and "*/" not in notice
+        viewer = viewer.replace("/* @HIGHLIGHT@ */", "/*\n" + notice + "\n*/\n" + bundle)
+        assert text.count("/* @FILE_VIEWER@ */") == 1 and "</script" not in viewer.lower()
+        text = text.replace("/* @FILE_VIEWER@ */", viewer)
         projects = (root / "web-projects.js").read_text(encoding="utf-8").rstrip()
         assert text.count("/* @PROJECTS@ */") == 1 and "</script" not in projects.lower()
         text = text.replace("/* @PROJECTS@ */", projects)

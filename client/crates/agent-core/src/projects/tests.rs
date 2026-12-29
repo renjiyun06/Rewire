@@ -203,3 +203,57 @@ fn project_node() {
         assert!(result.is_none());
     }
 }
+
+#[test]
+fn preview_is_explicit_scoped_bounded_and_never_follows_a_link() {
+    fixture(|mut q, root, tmp| {
+        let allowed = std::slice::from_ref(&root);
+        q.action = "read".into();
+        assert_eq!(browse(&q, allowed), Err(DENIED));
+        let f = root.join("子目录/文档.md");
+        fs::write(&f, "\u{feff}# 预览\n").unwrap();
+        q.parts = vec!["子目录".into(), "文档.md".into()];
+        let text = browse(&q, allowed).unwrap();
+        assert_eq!(
+            text,
+            json!({"kind":"text","data":rune_base64::STANDARD.encode("# 预览\n".as_bytes())})
+        );
+        assert_eq!(browse(&q, &[]), Err(DENIED));
+        q.offset = 1;
+        assert_eq!(browse(&q, allowed), Err(DENIED));
+        q.offset = 0;
+        fs::write(&f, [0, 1, 2]).unwrap();
+        assert_eq!(browse(&q, allowed), Err("file-unsupported"));
+        fs::write(&f, [0xff]).unwrap();
+        assert_eq!(browse(&q, allowed), Err("file-unsupported"));
+        fs::write(&f, vec![b'x'; preview::TEXT_LIMIT + 1]).unwrap();
+        assert_eq!(browse(&q, allowed), Err("file-size"));
+        fs::write(&f, []).unwrap();
+        assert_eq!(browse(&q, allowed).unwrap()["data"], "");
+        fs::hard_link(&f, tmp.join("other")).unwrap();
+        assert_eq!(browse(&q, allowed), Err(DENIED));
+        for parts in [vec!["..", "other"], vec!["子目录"], vec!["子目录/文档.md"]] {
+            q.parts = parts.into_iter().map(String::from).collect();
+            assert!(browse(&q, allowed).is_err());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(tmp.join("other"), root.join("link")).unwrap();
+            symlink(&tmp, root.join("outside")).unwrap();
+            for parts in [vec!["link"], vec!["outside", "other"]] {
+                q.parts = parts.into_iter().map(String::from).collect();
+                assert!(browse(&q, allowed).is_err());
+            }
+        }
+        fs::write(
+            root.join("icon.PNG"),
+            include_bytes!("../../../../assets/tray-dark-32.png"),
+        )
+        .unwrap();
+        q.parts = vec!["icon.PNG".into()];
+        let png = browse(&q, allowed).unwrap();
+        assert_eq!(png["kind"], "png");
+        assert!(png["data"].as_str().unwrap().starts_with("iVBOR"));
+    });
+}

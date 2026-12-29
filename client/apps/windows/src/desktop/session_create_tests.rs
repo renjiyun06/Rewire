@@ -24,10 +24,11 @@ fn remote_creation_uses_the_clicked_host_after_sort_and_preserves_the_local_draf
     s.groups[1].agent = "同名电脑".into();
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.25));
     settle(&mut rt);
-    let host = bounds(&rt, "host-b");
-    let plus = bounds(&rt, "new-b");
-    assert!(host[0] + host[2] <= plus[0] + 1.);
-    press(&mut rt, "new-b");
+    let host = bounds(&rt, "host-fold-b");
+    let more = bounds(&rt, "host-more-b");
+    assert!(host[0] + host[2] <= more[0] + 1.);
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "folder-new-session");
     assert!(rt.state.host.is_none());
     assert_eq!(rt.state.appearance.as_ref().unwrap().name.text, "会话 03");
     rt.update(|s, _| s.groups.reverse());
@@ -60,14 +61,16 @@ fn remote_dialog_resolves_existing_names_only_on_that_computer_and_rejects_recon
     s.receive(update(Some("a"), true));
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     settle(&mut rt);
-    press(&mut rt, "new-b");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "folder-new-session");
     change(&mut rt, "开发");
     bounds(&rt, "create-match");
     press(&mut rt, "create");
     assert!(matches!(rx.try_recv(),Ok(Action::Open(id)) if id == "b"));
     rt.update(|s, _| s.receive(update(Some("b"), true)));
     settle(&mut rt);
-    press(&mut rt, "new-b");
+    press(&mut rt, "host-more-b");
+    press(&mut rt, "folder-new-session");
     rt.update(|s, _| s.groups[1].create_binding = Some("replacement".into()));
     settle(&mut rt);
     bounds(&rt, "create-note");
@@ -84,12 +87,13 @@ fn remote_dialog_resolves_existing_names_only_on_that_computer_and_rejects_recon
             s.groups[1].create_binding = binding;
         });
         settle(&mut rt);
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|e| e.key.as_deref() == Some("new-b"))
-        );
-        bounds(&rt, "new");
+        press(&mut rt, "host-more-b");
+        bounds(&rt, "host-status");
+        press(&mut rt, "folder-new-session");
+        assert!(rt.state.appearance.is_none());
+        assert!(rx.try_recv().is_err());
+        key(&mut rt, Key::Escape);
+        bounds(&rt, "host-more-a");
     }
 }
 
@@ -102,7 +106,8 @@ fn create_dialog_leaves_sidebar_in_place_and_cancels_without_touching_drafts() {
         let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, scale));
         settle(&mut rt);
         let before = bounds(&rt, "item-a");
-        press(&mut rt, "new");
+        press(&mut rt, "host-more-a");
+        press(&mut rt, "folder-new-session");
         assert_eq!(bounds(&rt, "item-a"), before);
         let [x, y, w, h] = bounds(&rt, "create-card");
         assert!(
@@ -152,7 +157,8 @@ fn create_dialog_enter_uses_available_number_and_never_sends_a_message() {
     s.draft = TextEdit::new("不发送");
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     settle(&mut rt);
-    press(&mut rt, "new");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "folder-new-session");
     key(&mut rt, Key::Enter);
     assert!(
         matches!(rx.try_recv(),Ok(Action::CreateSession{target,name,icon}) if target.remote_binding.is_none() && target.owner=="a" && name=="会话 03" && icon=="chat")
@@ -173,7 +179,8 @@ fn create_dialog_shared_library_folds_and_keeps_choice_after_failed_request() {
     s.receive(update(Some("a"), true));
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.5));
     settle(&mut rt);
-    press(&mut rt, "new");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "folder-new-session");
     change(&mut rt, "  研发 · 评审  ");
     press(&mut rt, "create-more");
     press(&mut rt, "appearance-group-4");
@@ -208,7 +215,8 @@ fn create_dialog_matches_only_local_name_or_original_key_and_never_overwrites() 
         entry.icon = "book".into();
         let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
         settle(&mut rt);
-        press(&mut rt, "new");
+        press(&mut rt, "host-more-a");
+        press(&mut rt, "folder-new-session");
         press(&mut rt, "appearance-icon-code");
         change(&mut rt, lookup);
         bounds(&rt, "create-match");
@@ -232,7 +240,8 @@ fn create_dialog_upload_uses_one_request_and_rejects_ambiguous_or_stale_target()
     s.groups[0].sessions.push(other);
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     settle(&mut rt);
-    press(&mut rt, "new");
+    press(&mut rt, "host-more-a");
+    press(&mut rt, "folder-new-session");
     for invalid in ["开发", " ", "x\u{202e}y"] {
         change(&mut rt, invalid);
         assert!(

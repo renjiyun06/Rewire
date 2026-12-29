@@ -58,6 +58,12 @@ async function exercise(engine,browser){
     await create("Bug 修复","账号系统");
     await move(sid);await shot("move");await pick("需求整理");
     await loc(inside("需求整理")+" "+button(sid)).waitFor();
+    for(const name of ["账号系统","需求整理","Bug 修复"]){
+      const heading=loc(folder(name)+" .group-toggle");
+      assert.equal(await heading.textContent(),name);
+      assert.equal(await heading.getAttribute("data-tip"),name);
+      assert.equal(await heading.getAttribute("aria-label"),name);
+    }
     await refresh(q);
     await q.locator(inside("需求整理")+" "+button(sid)).waitFor();
     assert.equal(await loc(button(sid)).count(),1);
@@ -103,6 +109,7 @@ async function exercise(engine,browser){
     await loc("#question:enabled").waitFor();
     assert.equal(await loc("#question").inputValue(),"留在原会话的草稿");
     await loc(folder("账号系统")+" .group-toggle").click();
+    assert.equal(await loc(folder("账号系统")+" .group-toggle").textContent(),"账号系统");
     assert.equal(await loc(button(sid)).isVisible(),false);
     await p.reload();
     await loc(folder("账号系统")).waitFor();
@@ -134,12 +141,80 @@ async function exercise(engine,browser){
     await menu("产品需求","dissolve-group");await confirm();
     await loc(inside("账号系统")+" "+folder("Bug 修复")).waitFor();
     assert.equal(await loc(button(created)).count(),1);
-    const mobile=await browser.newPage({...pw.devices["iPhone 13"],serviceWorkers:"block"});
+    await loc("#question:enabled").fill("桌面保留的独立草稿");
+    const mobile=await browser.newPage({...pw.devices[engine==="webkit"?"iPhone 13":"Pixel 7"],serviceWorkers:"block"});
+    mobile.setDefaultTimeout(6500);
+    mobile.on("pageerror",err=>errors.push(err.message));
+    const m=s=>mobile.locator(s),tap=s=>m(s).tap();
+    const manage=async(name,op)=>{
+      await tap(name?folder(name)+" .group-more":add);
+      await tap('#session-actions [data-command="'+op+'"]');
+    };
+    const nameGroup=async name=>{await m("#group-name").fill(name);await confirm(mobile)};
+    const choose=async name=>{await m("#group-destinations label").filter({hasText:name}).tap();await confirm(mobile)};
+    const phoneShot=async name=>{
+      if(process.env.REWIRE_GROUP_PROOF)await mobile.screenshot({scale:"css",path:path.join(process.env.REWIRE_GROUP_PROOF,engine+"-phone-"+name+".png")});
+    };
     try{
       await mobile.goto(origin+"/");
-      await mobile.locator(button(sid)).waitFor({timeout:5000});
-      assert.equal(await mobile.locator(".session-group").count(),0);
-      assert.equal(await mobile.locator(add).getAttribute("aria-controls"),"appearance-dialog");
+      await m(inside("账号系统")+" "+button(sid)).waitFor();
+      const host='.agent-block[data-machine="'+main+'"] ';
+      await tap(host+".host-fold");
+      await mobile.reload();
+      await m(host+'.host-fold[aria-expanded=false]').waitFor();
+      assert.ok(!await m(button(sid)).isVisible());
+      assert.ok(await m(host+".host-more").isVisible());
+      await tap(host+".host-fold");
+      await tap(folder("账号系统")+" .group-toggle");
+      await mobile.reload();
+      await m(folder("账号系统")+' .group-toggle[aria-expanded=false]').waitFor();
+      await tap(folder("账号系统")+" .group-toggle");
+      await manage("","create-group");await nameGroup("计划");
+      await manage("计划","create-group");await nameGroup("测试");
+      await manage("测试","rename-group");await nameGroup("验收");
+      await tap(actions(sid));await tap("#group-session");await choose("验收");
+      await m(inside("验收")+" "+button(sid)).waitFor();
+      assert.equal(await m(folder("验收")+" .group-toggle").textContent(),"验收");
+      assert.equal(await m(folder("计划")+" .group-toggle").textContent(),"计划");
+      await phoneShot("tree");
+      await tap(button(sid));await m("#question:enabled").fill("手机切换前");
+      await tap("#phone-session");
+      await manage("验收","session");
+      await m("#appearance-name").fill("手机会话 "+engine);
+      await tap("#appearance-save");
+      await m("#phone-name").filter({hasText:"手机会话 "+engine}).waitFor();
+      await tap("#phone-session");
+      const fresh=m(inside("验收")+" [data-session]").filter({hasText:"手机会话 "+engine});
+      const freshId=await fresh.getAttribute("data-session");
+      await tap(actions(freshId));await tap("#sort-session");await phoneShot("order");
+      if(await m("#group-destinations :checked").inputValue()===""){
+        await choose("排在「");
+        await m(inside("验收")+" > .session-row:last-child "+button(freshId)).waitFor();
+        await tap(actions(freshId));await tap("#sort-session");
+      }
+      await choose("排在最前");
+      await m(inside("验收")+" > .session-row:first-child "+button(freshId)).waitFor();
+      await manage("验收","move-group");await choose("账号系统");
+      await m(inside("账号系统")+" "+button(freshId)).waitFor();
+      await manage("验收","order-row");
+      if(await m("#group-destinations :checked").inputValue()===""){
+        await choose("排在「Bug 修复」后");
+        await manage("验收","order-row");
+      }
+      await choose("排在最前");
+      const leading=inside("账号系统")+" > .session-group:first-child > "+folder("验收");
+      await m(leading).waitFor();
+      await refresh(p);await loc(leading).waitFor();
+      await loc(inside("验收")+" > .session-row:first-child "+button(freshId)).waitFor();
+      await manage("验收","dissolve-group");await confirm(mobile);
+      await manage("计划","dissolve-group");await confirm(mobile);
+      await tap(button(sid));await m("#question:enabled").waitFor();
+      assert.equal(await m("#question").inputValue(),"手机切换前");
+      await refresh(p);await loc(folder("验收")).waitFor({state:"detached"});
+      assert.equal(await loc("#question").inputValue(),"桌面保留的独立草稿");
+      console.log("PASS",engine,"phone host/group folds, group editing, moves, nested creation and shared session/subtree order");
+    }catch(e){
+      await phoneShot("failure");console.error(errors,await m("#group-message").textContent());throw e;
     }finally{await mobile.close()}
     await move(sid);await pick("主机下");
     await loc(".agent-block > .session-row "+button(sid)).waitFor();
@@ -148,7 +223,7 @@ async function exercise(engine,browser){
     await loc(".session-group").waitFor({state:"detached"});
     assert.ok(await loc(button(other)).isVisible());
     assert.deepEqual(errors,[]);
-    console.log("PASS",engine,"stale dialog, rename, subtree move, safe dissolution, move to root and flat phone UI");
+    console.log("PASS",engine,"stale dialog, rename, subtree move, safe dissolution and move to root");
   }catch(err){
     await shot("failure");
     console.error(engine,errors,await loc("#group-message").textContent(),await loc("#room-warning").textContent());
