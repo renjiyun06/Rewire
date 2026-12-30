@@ -175,6 +175,8 @@ RwMcpServer >> browserRequest: request secure: secure [
     origin := headers at:'Origin' ifAbsent:[nil].
     (origin notNil and:[origin ~= ((secure ifTrue:['https://'] ifFalse:['http://']),host)])
         ifTrue:[^ self reply:nil status:403].
+    (secure and: [ node and: [ (headers at: 'X-Rewire' ifAbsent: [ '' ]) = 'rowboat-directory-v1' ] ])
+        ifTrue: [ ^ self rowboatDirectory: request from: peer ].
     "Canvas uses its own credentialed service gateway and existing peer checks.
      Never grant a Web session on the strength of a protocol header."
     canvas := secure and: [ node and: [
@@ -212,6 +214,44 @@ RwMcpServer >> browserRequest: request secure: secure [
     download ifTrue:[^ RwAgentExecutable responseFor: request method].
     "The TLS listener serves only the chat application and current desktop download."
     ^ self reply:nil status:404
+]
+
+{ #category : 'web' }
+RwMcpServer >> rowboatDirectory: request from: peer [
+    "The colocated LAN development app needs the outline, including archived rows.
+    This projection has no session selection, browser authority or dispatch (2026-12-30)."
+    | relay pick page response |
+    relay := Rewire relay.
+    (peer = (ZnNetworkingUtils ipAddressToString: self class bindingAddress)
+        and: [ relay webChatScope = 'lan'
+        and: [ (Smalltalk imageDirectory / 'web' / 'rowboat-directory.enabled') isFile ] ])
+        ifFalse: [ ^ self reply: nil status: 403 ].
+    (request method = #GET and: [ request hasEntity not and: [ request uri hasQuery not
+        and: [ (#('Origin' 'Cookie' 'Authorization' 'X-Rewire-Session' 'X-Rewire-View')
+            noneSatisfy: [ :key | request headers includesKey: key ]) ] ] ])
+        ifFalse: [ ^ self reply: nil status: 400 ].
+    pick := [ :source :keys | | result |
+        result := Dictionary new.
+        keys do: [ :key | source at: key ifPresent: [ :value | result at: key put: value ] ].
+        result ].
+    page := relay sessionCritical: [ | directory |
+        directory := { 'groups' -> (relay webGroupsFor: peer). 'view' -> nil } asDictionary.
+        relay addWebPinsTo: directory writable: false.
+        relay addSessionGroupsTo: directory writable: false projects: true.
+        directory at: 'groups' put: ((directory at: 'groups') collect: [ :group | | host outline |
+            host := pick value: group value: #('agent' 'ready').
+            #('sessions' 'archivedSessions') do: [ :list |
+                host at: list put: ((group at: list) collect: [ :row |
+                    pick value: row value: #('id' 'name' 'main' 'online' 'busy' 'paused' 'pinOrder') ]) ].
+            outline := pick value: (group at: 'outline') value: #('members' 'orders').
+            outline at: 'folders' put: (((group at: 'outline') at: 'folders') collect: [ :folder |
+                pick value: folder value: #('id' 'name' 'parent' 'project') ]).
+            host at: 'outline' put: outline.
+            host ]).
+        directory ].
+    response := self reply: page status: 200.
+    response headers at: 'X-Rewire-Directory' put: 'rowboat-directory-v1'.
+    ^ response
 ]
 
 { #category : 'rewire-mcp' }

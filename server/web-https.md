@@ -174,6 +174,12 @@ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'inst
 
 Service Worker 只在浏览器报告离线、直接打开根路径且网络请求失败时给出重连页。联网、状态未知和带查询参数的导航都交给浏览器处理。“重新连接”打开 [直接重试入口](https://192.168.1.11:47664/?reconnect=1)，让浏览器显示实际连接错误。旧版离线页仍出现时，可在新的隐私标签页打开同一地址。遇到证书警告请停止访问，按上面的安装说明核对。Service Worker 不缓存记录、请求、安装包或 API 响应，也不会在后台重发消息。运行 `node server/test-web-sw.cjs` 可离线验证这些分支。
 
+## 同机 Rowboat 联调目录
+
+需要在内网联调时，在本机建立空文件 `workbench/web/rowboat-directory.enabled` 并启用 LAN 聊天范围。删除此文件即可关闭目录，下次请求立即生效。默认关闭。只有同机后端可通过现有 HTTPS 入口发送带 `X-Rewire: rowboat-directory-v1` 的 `GET /node/sessions`，来源取自受信代理写入的实际地址。请求不携带账号、选择参数或正文。
+
+这个入口只复用网页的主机、会话、置顶、归档和目录层级数据，`view` 始终为空。它不发放登录凭据，不提供路径、会话历史、控制或提交操作。Rowboat 后端负责替换内部编号，允许其联调站点的访问者免登录查看目录。原有 Web、画布和 Logseq 入口的权限保持独立。
+
 ## 服务组成
 
 - `rewire.service` 运行共享 Pharo 镜像。HTTP、MCP、代理入口仍为 `192.168.1.11:47663`，使用原有设备权限。网页专用 HTTP 监听器只绑定 `127.0.0.1:47665`。

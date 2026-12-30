@@ -19,8 +19,8 @@ methods := TonelParser parseString: (tonel / 'Rewire-Home' / 'RwHomePage.class.s
 methods do: [ :def |
     (def isMethodDefinition and: [ #(chatLayout chatScript chatStyles script) includes: def selector ])
         ifTrue: [ install value: def ] ].
-gateway := (TonelParser parseString: (tonel / 'Rewire-MCP' / 'RwMcpServer.class.st') contents)
-    detect: [ :def | def isMethodDefinition and: [ def selector = #browserRequest:secure: ] ].
-install value: gateway.
+gateway := TonelParser parseString: (tonel / 'Rewire-MCP' / 'RwMcpServer.class.st') contents.
+#(rowboatDirectory:from: browserRequest:secure:) do: [ :selector |
+    install value: (gateway detect: [ :def | def isMethodDefinition and: [ def selector = selector ] ]) ].
 RwMcpServer propertyAt: #webAccess put: access.
 'Web accounts active'
