@@ -18,6 +18,8 @@ token := (UUID new asString copyWithout: $-), (UUID new asString copyWithout: $-
     s nextPutAll: (SHA256 hashMessage: token utf8Encoded) hex ].
 sourceKey := owner id asString.
 data := { 'spaceId' -> 'space1'. 'threadRootId' -> 'topic1'. 'agentId' -> 'member1'.
+    'discussion' -> { 'kind' -> 'discussion'. 'title' -> 'AI对数学的影响' } asDictionary.
+    'historyViews' -> #('details' 'topics' 'deliveries' 'thread' 'message').
     'teammates' -> #(). 'request' -> '请检查这段文字' } asDictionary.
 request := { 'id' -> 'ABC01'. 'sessionId' -> sourceKey. 'input' -> data } asDictionary.
 send := [ :action :credential | | req |
@@ -51,6 +53,7 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: (call message selector = #replyInRowboat: and: [call caller method selector = #answerInSpace:])
         value: 'Call protocol'.
     guard value: ((STONJSON fromString: call message arguments first) at: 'request') = '请检查这段文字' value: 'Encoding'.
+    guard value: (((STONJSON fromString: call message arguments first) at: 'discussion') at: 'title') = 'AI对数学的影响' value: 'Discussion title missing'.
     read := [ :spec | STONJSON fromString: (RwRowboatSession historyFor: call query: spec) ].
     guard value: ((read value: '[]') at: 'state') = 'invalid' value: 'Malformed history'.
     guard value: ((read value: '{}') at: 'state') = 'pending' value: 'History must yield'.
@@ -73,6 +76,14 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: ((dispatch value: 'poll') includesKey: 'history') not value: 'Returned result was re-requested'.
     guard value: (((read value: (STONJSON fromString: query)) at: 'messages') first) = '原话' value: 'History result'.
     guard value: ((read value: query) at: 'state') = 'pending' value: 'History result retained'.
+    #('details' 'topics' 'deliveries') do: [ :view | | spec slot |
+        spec := { 'view' -> view } asDictionary.
+        view = 'topics' ifTrue: [ spec at: 'find' put: '数学' ].
+        guard value: ((read value: spec) at: 'state') = 'pending' value: 'Read not queued'.
+        slot := (dispatch value: 'poll') at: 'history'.
+        guard value: (slot at: 'query') = spec value: 'Changed query'.
+        deliver value: slot value: (STONJSON toString: { 'state' -> 'ready'. 'source' -> view } asDictionary).
+        guard value: ((read value: spec) at: 'source') = view value: 'Wrong result' ].
     guard value: (call return: '测试完成') value: 'No acknowledgment'.
     guard value: ((read value: query) at: 'state') = 'closed' value: 'History after completion'.
     guard value: ((dispatch value: 'poll') includesKey: 'history') not value: 'Read escaped completion'.
@@ -144,9 +155,15 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
             result := sendVoice value: (packet value: audio value: offset) value: voice.
             guard value: result statusLine code = 200 value: 'Rejected valid voice' ].
         guard value: ((STONJSON fromString: result contents) at: 'state') = 'working' value: 'No recognition'.
-        (Delay forMilliseconds: 100) wait.
-        guard value: ((update value: 'poll') at: 'transcript') = '语音测试' value: 'No transcript'.
+        "A background recognition can still be working after 100 ms on a busy test host (2026-12-30)."
+        result := { 'state' -> 'working' } asDictionary.
+        1 to: 80 do: [ :i |
+            (result at: 'state') = 'working' ifTrue: [
+                (Delay forMilliseconds: 25) wait.
+                result := update value: 'poll' ] ].
+        guard value: (result at: 'state') = 'done' value: 'Recognition did not finish'.
+        guard value: (result at: 'transcript') = '语音测试' value: 'No transcript'.
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
-'PASS isolated Rewire dispatch, scoped history, 300 ms to 60 s transcription, separate credentials and no early invocation'
+'PASS isolated Rewire dispatch, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
