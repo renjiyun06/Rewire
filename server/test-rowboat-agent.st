@@ -96,4 +96,57 @@ request at: 'id' put: 'ABC05'.
 guard value: (poll value: 'start') = 'queued' value: 'Cancellation fixture'.
 guard value: (poll value: 'cancel') = 'cancelled' value: 'Cancellation failed'.
 guard value: owner turns isEmpty value: 'Wrote private history'.
-'PASS isolated Rewire dispatch, group and DM separation, context reuse, duplicate handling, stop, scoped history reads and private history'
+"The transcription credential must never allow work to be queued, and vice versa.
+Use a deterministic recognizer in this disposable image only (2026-12-30)."
+[ | voice wav sendVoice audio id packet update start |
+    voice := (UUID new asString copyWithout: $-), (UUID new asString copyWithout: $-).
+    (Smalltalk imageDirectory / 'web' / 'rowboat-voice.sha256') ensureDelete; writeStreamDo: [ :s |
+        s nextPutAll: (SHA256 hashMessage: voice utf8Encoded) hex ].
+    RwRelay compile: 'transcribe: blob while: active
+        ^ (active value and: [ (blob at: #bytes) size >= 9644 ]) ifTrue: [ ''语音测试'' ]'.
+    wav := [ :samples | | bytes |
+        bytes := ByteArray new: 44 + (samples * 2).
+        bytes replaceFrom: 1 to: 4 with: 'RIFF' asByteArray startingAt: 1.
+        bytes unsignedLongAt: 5 put: bytes size - 8 bigEndian: false.
+        bytes replaceFrom: 9 to: 40 with: #[87 65 86 69 102 109 116 32 16 0 0 0 1 0 1 0 128 62 0 0 0 125 0 0 2 0 16 0 100 97 116 97] startingAt: 1.
+        bytes unsignedLongAt: 41 put: bytes size - 44 bigEndian: false.
+        bytes ].
+    id := UUID new asString copyWithout: $-.
+    sendVoice := [ :data :credential | | req |
+        req := ZnRequest post: 'https://', RwMcpServer browserAuthority, '/node/sessions'.
+        req headers at: 'Host' put: RwMcpServer browserAuthority;
+            at: ZnConstants remoteAddressHeader put: peer;
+            at: 'X-Rewire' put: 'rowboat-agent-v1';
+            at: 'X-Rowboat-Voice' put: credential.
+        data at: 'id' put: id.
+        req entity: (ZnEntity json: (STONJSON toString: data)).
+        server browserRequest: req secure: true ].
+    packet := [ :bytes :offset | { 'op' -> 'chunk'. 'offset' -> offset. 'size' -> bytes size.
+        'data' -> (bytes copyFrom: offset + 1 to: (offset + 491520 min: bytes size)) base64Encoded } asDictionary ].
+    update := [ :action | STONJSON fromString: (sendVoice value: { 'op' -> action } asDictionary value: voice) contents ].
+    start := [ :bytes | sendVoice value: (packet value: bytes value: 0) value: voice ].
+    guard value: (send value: 'start' value: voice) statusLine code = 403 value: 'Voice key could queue work'.
+    guard value: (sendVoice value: (packet value: (wav value: 4800) value: 0) value: token) statusLine code = 403 value: 'Wrong key accepted'.
+    #(4799 960001) do: [ :n |
+        guard value: (start value: (wav value: n)) statusLine code = 400 value: 'Duration' ].
+    audio := wav value: 4800.
+    audio at: 1 put: 0.
+    guard value: (start value: audio) statusLine code = 400 value: 'Corrupt audio'.
+    audio := wav value: 960000.
+    guard value: (sendVoice value: (packet value: audio value: 491520) value: voice) statusLine code = 400 value: 'Order'.
+    guard value: (start value: audio) statusLine code = 200 value: 'First block'.
+    guard value: (start value: audio) statusLine code = 400 value: 'Repeated block'.
+    guard value: ((update value: 'cancel') at: 'state') = 'cancelled' value: 'Cancelled'.
+    guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Cancellation cleared'.
+    #(4800 960000) do: [ :n | | result |
+        audio := wav value: n.
+        0 to: audio size - 1 by: 491520 do: [ :offset |
+            result := sendVoice value: (packet value: audio value: offset) value: voice.
+            guard value: result statusLine code = 200 value: 'Rejected valid voice' ].
+        guard value: ((STONJSON fromString: result contents) at: 'state') = 'working' value: 'No recognition'.
+        (Delay forMilliseconds: 100) wait.
+        guard value: ((update value: 'poll') at: 'transcript') = '语音测试' value: 'No transcript'.
+        guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
+    guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
+] value.
+'PASS isolated Rewire dispatch, scoped history, 300 ms to 60 s transcription, separate credentials and no early invocation'
