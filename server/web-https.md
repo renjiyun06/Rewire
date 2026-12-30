@@ -180,6 +180,12 @@ Service Worker 只在浏览器报告离线、直接打开根路径且网络请�
 
 这个入口只复用网页的主机、会话、置顶、归档和目录层级数据，`view` 始终为空。它不发放登录凭据，不提供路径、会话历史、控制或提交操作。Rowboat 后端负责替换内部编号，允许其联调站点的访问者免登录查看目录。原有 Web、画布和 Logseq 入口的权限保持独立。
 
+## Rowboat 会话协作
+
+由本机的 Rowboat 连接器在同一个 HTTPS 入口发送 `X-Rewire: rowboat-agent-v1`。它使用单独的服务凭据，服务端只在 `workbench/web/rowboat-connector.sha256` 保存摘要。目录的读取权限不能启动任务。首次安装可以在运行镜像中求值 `Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-rowboat.st') contents`。以后由 `start-with-web-users.st` 在存在摘要文件时加载。删除摘要文件立即停止接受新的调用。
+
+连接器通过 `start`、`poll`、`cancel` 和 `release` 管理有编号的异步语义调用。与普通会话共用执行主机、个人配置和排队编号。每个成员在各个空间、讨论串中分别使用独立线程，不读取或写入私人聊天记录。最近 512 个上下文可复用。已关闭的调用可凭编号重复查询，直到连接器确认或结果过期。归档、暂停或离线时拒绝新工作。`test-rowboat-agent.st` 在隔离的测试镜像中校验线程、重试和取消。
+
 ## 服务组成
 
 - `rewire.service` 运行共享 Pharo 镜像。HTTP、MCP、代理入口仍为 `192.168.1.11:47663`，使用原有设备权限。网页专用 HTTP 监听器只绑定 `127.0.0.1:47665`。

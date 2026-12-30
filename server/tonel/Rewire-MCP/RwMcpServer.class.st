@@ -175,6 +175,9 @@ RwMcpServer >> browserRequest: request secure: secure [
     origin := headers at:'Origin' ifAbsent:[nil].
     (origin notNil and:[origin ~= ((secure ifTrue:['https://'] ifFalse:['http://']),host)])
         ifTrue:[^ self reply:nil status:403].
+    (secure and: [ node and: [ (headers at: 'X-Rewire' ifAbsent: [ '' ]) = 'rowboat-agent-v1' ] ])
+        ifTrue: [ ^ (Smalltalk globals at: #RwRowboatSession ifAbsent: [ ^ self reply: nil status: 503 ])
+            handle: request from: peer server: self ].
     (secure and: [ node and: [ (headers at: 'X-Rewire' ifAbsent: [ '' ]) = 'rowboat-directory-v1' ] ])
         ifTrue: [ ^ self rowboatDirectory: request from: peer ].
     "Canvas uses its own credentialed service gateway and existing peer checks.

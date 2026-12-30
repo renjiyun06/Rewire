@@ -7,4 +7,7 @@ still connect, including to repair the Web configuration. Do not snapshot."
         ifTrue: [ ^ self reply: nil status: 503 ].
     ^ self dispatch: request' classified: 'web'.
         Stdio stderr nextPutAll: 'Rewire Web sign-in unavailable. Check the account file, libraries and Web sources.'; lf ].
+(Smalltalk imageDirectory / 'web' / 'rowboat-connector.sha256') isFile ifTrue: [
+    [ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-rowboat.st') contents ]
+        on: Error do: [ :error | Stdio stderr nextPutAll: 'Rowboat connector unavailable'; lf ] ].
 Rewire start
