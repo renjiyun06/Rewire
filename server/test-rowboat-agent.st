@@ -39,7 +39,7 @@ report := [ :item :action :thread | | packet |
     packet := base copy at: 'op' put: action; at: 'id' put: ((item at: 'call') at: 'id');
         at: 'lease' put: (item at: 'lease'); at: 'turn' put: 'turn'; at: 'thread' put: thread; yourself.
     (relay handle: packet from: peer) at: 'ok' ].
-answer := [ :expected :actual | | call |
+answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: (poll value: 'start') = 'queued' value: 'Not queued'.
     guard value: (poll value: 'start') = 'queued' value: 'Retry'.
     job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
@@ -51,7 +51,31 @@ answer := [ :expected :actual | | call |
     guard value: (call message selector = #replyInRowboat: and: [call caller method selector = #answerInSpace:])
         value: 'Call protocol'.
     guard value: ((STONJSON fromString: call message arguments first) at: 'request') = '请检查这段文字' value: 'Encoding'.
+    read := [ :spec | STONJSON fromString: (RwRowboatSession historyFor: call query: spec) ].
+    guard value: ((read value: '[]') at: 'state') = 'invalid' value: 'Malformed history'.
+    guard value: ((read value: '{}') at: 'state') = 'pending' value: 'History must yield'.
+    first := (dispatch value: 'poll') at: 'history'.
+    query := '{"view":"thread","find":"文字","after":0}'.
+    guard value: ((read value: query) at: 'state') = 'pending' value: 'New request'.
+    latest := (dispatch value: 'poll') at: 'history'.
+    guard value: ((latest at: 'query') at: 'find') = '文字' value: 'History query'.
+    guard value: (first at: 'token') ~= (latest at: 'token') value: 'Query ID reused'.
+    guard value: ((dispatch value: 'poll') at: 'history') = latest value: 'Lost history after reconnect'.
+    deliver := [ :which :text |
+        packet := { 'token' -> (which at: 'token'). 'result' -> text } asDictionary.
+        request at: 'input' put: packet.
+        [ guard value: (poll value: 'history') = 'working' value: 'Unexpected read state' ]
+            ensure: [ request at: 'input' put: data ] ].
+    deliver value: first value: '{"state":"old"}'.
+    guard value: ((read value: query) at: 'state') = 'pending' value: 'Stale history'.
+    deliver value: latest value: '{"state":"ready","messages":["原话"]}'.
+    deliver value: latest value: '{"state":"replayed"}'.
+    guard value: ((dispatch value: 'poll') includesKey: 'history') not value: 'Returned result was re-requested'.
+    guard value: (((read value: (STONJSON fromString: query)) at: 'messages') first) = '原话' value: 'History result'.
+    guard value: ((read value: query) at: 'state') = 'pending' value: 'History result retained'.
     guard value: (call return: '测试完成') value: 'No acknowledgment'.
+    guard value: ((read value: query) at: 'state') = 'closed' value: 'History after completion'.
+    guard value: ((dispatch value: 'poll') includesKey: 'history') not value: 'Read escaped completion'.
     guard value: ((dispatch value: 'poll') at: 'text') = '测试完成' value: 'No result'.
     guard value: (report value: job value: 'done' value: actual) value: 'Worker end'.
     guard value: (poll value: 'start') = 'done' value: 'Repeated submission'.
@@ -72,4 +96,4 @@ request at: 'id' put: 'ABC05'.
 guard value: (poll value: 'start') = 'queued' value: 'Cancellation fixture'.
 guard value: (poll value: 'cancel') = 'cancelled' value: 'Cancellation failed'.
 guard value: owner turns isEmpty value: 'Wrote private history'.
-'PASS isolated Rewire dispatch, group and DM separation, context reuse, duplicate handling, stop and private history'
+'PASS isolated Rewire dispatch, group and DM separation, context reuse, duplicate handling, stop, scoped history reads and private history'

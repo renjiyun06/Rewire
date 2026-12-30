@@ -184,7 +184,11 @@ Service Worker 只在浏览器报告离线、直接打开根路径且网络请�
 
 由本机的 Rowboat 连接器在同一个 HTTPS 入口发送 `X-Rewire: rowboat-agent-v1`。它使用单独的服务凭据，服务端只在 `workbench/web/rowboat-connector.sha256` 保存摘要。目录的读取权限不能启动任务。首次安装可以在运行镜像中求值 `Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-rowboat.st') contents`。以后由 `start-with-web-users.st` 在存在摘要文件时加载。删除摘要文件立即停止接受新的调用。
 
-连接器通过 `start`、`poll`、`cancel` 和 `release` 管理有编号的异步语义调用。与普通会话共用执行主机、个人配置和排队编号。每个成员在各个空间、讨论串中分别使用独立线程，不读取或写入私人聊天记录。最近 512 个上下文可复用。已关闭的调用可凭编号重复查询，直到连接器确认或结果过期。归档、暂停或离线时拒绝新工作。`test-rowboat-agent.st` 在隔离的测试镜像中校验线程、重试和取消。
+连接器通过 `start`、`poll`、`cancel` 和 `release` 管理有编号的异步语义调用。与普通会话共用执行主机、个人配置和排队编号。每个成员在各个空间、讨论串中分别使用独立线程，不读取或写入原 Rewire 会话的私人聊天记录。最近 512 个上下文可复用。已关闭的调用可凭编号重复查询，直到连接器确认或结果过期。归档、暂停或离线时拒绝新工作。`test-rowboat-agent.st` 在隔离的测试镜像中校验线程、重试和取消。
+
+运行中的 Rowboat 调用可以按需读取文字历史。求值 `RwRowboatSession historyFor: (Rewire call: '本轮编号') query: '{}'` 查询当前话题。首次返回 `pending`，连接器在原有 `poll` 中领取并用 `history` 送回查询结果，再次求值同一表达式读取结果。每次调用只保留一个未读查询，换查询会使上次的回执失效。读完、取消或结束后不能再取该结果。查询不占用求值通道等待网络，也不要求增加端口或在执行节点部署成员密钥。
+
+历史查询的使用说明随 `answerInSpace:` 提供给会话。群聊仅限本空间，私聊仅限当前对话及应用户要求查询的双方共同加入的共享空间。智能体转交仅限当前话题。原 Rewire 会话、静态目录和已结束的调用均不能通过该入口查询。
 
 ## 服务组成
 
