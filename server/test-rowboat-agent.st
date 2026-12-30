@@ -76,7 +76,7 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: ((dispatch value: 'poll') includesKey: 'history') not value: 'Returned result was re-requested'.
     guard value: (((read value: (STONJSON fromString: query)) at: 'messages') first) = '原话' value: 'History result'.
     guard value: ((read value: query) at: 'state') = 'pending' value: 'History result retained'.
-    #('details' 'topics' 'deliveries') do: [ :view | | spec slot |
+    #('details' 'topics' 'deliveries' 'inspect') do: [ :view | | spec slot |
         spec := { 'view' -> view } asDictionary.
         view = 'topics' ifTrue: [ spec at: 'find' put: '数学' ].
         guard value: ((read value: spec) at: 'state') = 'pending' value: 'Read not queued'.
@@ -84,7 +84,58 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
         guard value: (slot at: 'query') = spec value: 'Changed query'.
         deliver value: slot value: (STONJSON toString: { 'state' -> 'ready'. 'source' -> view } asDictionary).
         guard value: ((read value: spec) at: 'source') = view value: 'Wrong result' ].
+    [ | tools write readState tokenId claim part receipt payload big result |
+        readState := [ :json | (STONJSON fromString: json) at: 'state' ].
+        tools := [ RwRowboatSession toolsFor: call ].
+        write := [ RwRowboatSession toolFor: call named: 'post_message'
+            arguments: { 'body' -> '测试完成' } asDictionary key: 'post.1' ].
+        claim := [ :key |
+            request at: 'input' put: { 'token' -> key } asDictionary.
+            [ dispatch value: 'toolClaim' ] ensure: [ request at: 'input' put: data ] ].
+        part := [ :index :text :last :posted |
+            request at: 'input' put: { 'token' -> tokenId. 'index' -> index.
+                'text' -> text. 'last' -> last. 'posted' -> posted } asDictionary.
+            [ dispatch value: 'toolPart' ] ensure: [ request at: 'input' put: data ] ].
+        guard value: (readState value: (RwRowboatSession toolFor: call named: 'read_thread' arguments: '[]')) = 'invalid' value: 'Array arguments'.
+        guard value: (readState value: tools value) = 'pending' value: 'Tool must yield'.
+        guard value: (readState value: tools value) = 'pending' value: 'Duplicate queue'.
+        guard value: (readState value: write value) = 'busy' value: 'Pending tool replaced'.
+        tokenId := (dispatch value: 'poll') at: 'toolToken'.
+        guard value: ((dispatch value: 'poll') at: 'toolToken') = tokenId value: 'Lost poll'.
+        guard value: ((claim value: 'stale') includesKey: 'toolRequest') not value: 'Stale token'.
+        guard value: (((claim value: tokenId) at: 'toolRequest') at: 'name') = 'tools' value: 'Claim'.
+        guard value: ((claim value: tokenId) includesKey: 'toolRequest') not value: 'Repeated claim'.
+        guard value: ((dispatch value: 'poll') includesKey: 'toolToken') not value: 'Redispatched'.
+        guard value: ((part value: 1 value: 'bad' value: true value: false) includesKey: 'accepted') not value: 'Out of order'.
+        guard value: ((part value: 0 value: '{"state":"ready",' value: false value: false) at: 'accepted') = 1 value: 'Chunk'.
+        part value: 0 value: 'bad' value: true value: false.
+        part value: 1 value: '"result":"测试"}' value: true value: false.
+        guard value: (readState value: tools value) = 'ready' value: 'Read result'.
+        guard value: ((RwRowboatSession toolResultFor: call) at: 'result') = '测试' value: 'Reassembly'.
+        guard value: (readState value: write value) = 'pending' value: 'No write'.
+        tokenId := (dispatch value: 'poll') at: 'toolToken'.
+        payload := (claim value: tokenId) at: 'toolRequest'.
+        guard value: (payload at: 'key') = 'post.1' value: 'Lost key'.
+        guard value: ((payload at: 'args') at: 'body') = '测试完成' value: 'Lost text'.
+        receipt := '{"state":"ready","result":{"messageId":"m"}}'.
+        part value: 0 value: receipt value: true value: true.
+        guard value: write value = receipt value: 'No write receipt'.
+        guard value: (readState value: (RwRowboatSession describe: 'read_thread' for: call)) = 'pending' value: 'Description'.
+        tokenId := (dispatch value: 'poll') at: 'toolToken'.
+        claim value: tokenId.
+        big := String new: 33000 withAll: $字.
+        part value: 0 value: ('{"state":"ready","result":"', big, '"}') value: true value: false.
+        result := RwRowboatSession describe: 'read_thread' for: call.
+        guard value: (readState value: result) = 'large' value: 'Large message'.
+        guard value: ((RwRowboatSession toolResultFor: call) at: 'result') = big value: 'Large value'.
+        guard value: write value = receipt value: 'Keyed result lost'.
+        guard value: (readState value: (RwRowboatSession toolFor: call named: 'post_message'
+            arguments: '{"body":"duplicate"}' key: 'post.1')) = 'invalid' value: 'Reassigned key'.
+        guard value: ((dispatch value: 'poll') includesKey: 'toolToken') not value: 'Write replay' ] value.
     guard value: (call return: '测试完成') value: 'No acknowledgment'.
+    guard value: ((STONJSON fromString: (RwRowboatSession toolsFor: call)) at: 'state') = 'closed' value: 'Tools after completion'.
+    guard value: (RwRowboatSession toolResultFor: call) isNil value: 'Result after completion'.
+    guard value: ((dispatch value: 'poll') at: 'alreadyPosted') value: 'Double answer'.
     guard value: ((read value: query) at: 'state') = 'closed' value: 'History after completion'.
     guard value: ((dispatch value: 'poll') includesKey: 'history') not value: 'Read escaped completion'.
     guard value: ((dispatch value: 'poll') at: 'text') = '测试完成' value: 'No result'.
@@ -166,4 +217,4 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
-'PASS isolated Rewire dispatch, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
+'PASS isolated Rewire dispatch, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'

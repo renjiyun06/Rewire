@@ -194,6 +194,14 @@ Rowboat 在消息发送前可以单独请求语音转录。Harbor 使用同机 H
 
 群聊仅限本空间，私聊仅限当前对话及应用户要求查询的双方共同加入的共享空间。智能体转交仅限当前话题。原 Rewire 会话、静态目录和已结束的调用均不能通过该入口查询。
 
+### 会话调用 Rowboat 工具
+
+在处理中的 Rowboat 调用里，每次先通过本轮编号取得 `call`。用 `RwRowboatSession toolsFor: call` 发现工具，用 `RwRowboatSession describe: 'read_thread' for: call` 查参数。读取当前话题可求值 `RwRowboatSession toolFor: call named: 'read_thread' arguments: '{}'`。历史查询也支持按发言人、实际点名和时间范围组合筛选，以及 `inspect` 单条消息。
+
+结果为 JSON 字符串。遇到 `pending` 原样重查，`ready` 时读取 `result`。遇到 `large` 用 `RwRowboatSession toolResultFor: call` 取得最近一次已取回的对象。写操作使用 `toolFor:named:arguments:key:`，一个动作在本轮始终用同一个键。普通回复只需 `return:`。用户明确要求另行发帖时才使用发帖工具。
+
+适配器通过原有轮询公布请求编号。连接器用 `toolClaim` 领取一次，再以 `toolPart` 按序交回结果。连接中断不会自动重发已领取的请求。90 秒仍无回执时，已领取的操作返回 `uncertain`，先查实际效果。回执和去重记录只属于当前调用，结束后失效。更新时同步部署 Rowboat 定制分支的 `deploy/rewire/agents`，用 `server/install-rowboat.st` 加载本适配器。工具执行、权限和接口说明见该分支 `deploy/rewire/README.md`。
+
 ## 服务组成
 
 - `rewire.service` 运行共享 Pharo 镜像。HTTP、MCP、代理入口仍为 `192.168.1.11:47663`，使用原有设备权限。网页专用 HTTP 监听器只绑定 `127.0.0.1:47665`。
