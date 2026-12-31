@@ -28,4 +28,18 @@ live := (RwMcpServer >> #browserRequest:secure:) sourceCode withUnixLineEndings.
     fragment := entry copyFrom: (entry findString: (anchor copyReplaceAll: 'directory-v1' with: 'agent-v1'))
         to: (entry findString: anchor) - 1.
     RwMcpServer compile: (live copyReplaceAll: anchor with: fragment, anchor) classified: 'web' ].
+"Keep local extensions to both chat handlers. Insert just the workspace
+discovery comment where earlier images already explain the chat (2026-12-31)."
+file := TonelParser parseString: (root / 'Rewire-Relay' / 'RwRelay.class.st') contents.
+#(answerChat:using: answerMixed:using:) do: [ :selector | | method lines index |
+    method := RwRelay >> selector.
+    live := method sourceCode withUnixLineEndings.
+    (live includesSubstring: 'guide: #workspace for: call') ifFalse: [
+        entry := (file detect: [ :def | def isMethodDefinition and: [ def selector = selector ] ]) source.
+        lines := entry lines.
+        index := lines findFirst: [ :line | line includesSubstring: 'guide: #workspace for: call' ].
+        anchor := (lines at: index - 1), String lf.
+        (live includesSubstring: anchor) ifTrue: [
+            fragment := anchor, (lines at: index), String lf.
+            RwRelay compile: (live copyReplaceAll: anchor with: fragment) classified: method protocolName ] ] ].
 'Rowboat connector installed'

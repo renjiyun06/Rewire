@@ -230,7 +230,13 @@ RwRowboatSession guide: #handoff for: call
 
 `handoff` 说明交接和回传，`deliveries` 核实派发及可见回复，`history` 查原话和讨论，`messages` 处理额外发帖和话题管理。`files`、`tasks`、`calendar` 分别说明文件、任务和日程，`tools` 说明工具发现、写入回执和外部审批。需要收回结果时，发起方应在交接消息中明确请对方完成后在原讨论点名回传，再交回本轮。只在收到实际结果并核实后汇总。指南本身不会派发请求或创建后台监听。
 
-读取指南直接返回文字，不占用连接器的工具或历史查询。未知名称返回 `invalid`，非 Rowboat 调用、取消或结束后返回 `closed`。指南不能改变访问范围或授予写权限。维护时在 `guideEntries` 登记名称、适用情形和读取方法，用隔离镜像运行 `server/test-rowboat-agent.st`，再按上面的安装方式更新适配器。
+读取指南直接返回文字，不占用连接器的工具或历史查询。未知名称返回 `invalid`，不符合条件的调用、取消或结束后返回 `closed`。指南不能改变访问范围或授予写权限。维护时在 `guideEntries` 登记名称、适用情形和读取方法，用隔离镜像运行 `server/test-rowboat-agent.st`，再按上面的安装方式更新适配器。
+
+### 普通聊天主动使用工作空间
+
+网页和桌面的 `replyTo:` 调用可以使用 `RwRowboatSession guide: #workspace for: call` 查看本轮操作指南。通过 `toolsFor:`、`describe:for:` 和下节的工具接口执行。无需 Rowboat 入站消息。用户在 Rewire 的对话不会作为空间消息转发。凭据留在同机连接器，按会话绑定选择成员。普通聊天和来自 Rowboat 的调用有各自的指南、可用工具和访问范围。
+
+连接器用 `workspacePoll` 领取待办编号，`workspaceClaim` 一次性取得请求，`workspaceCheck` 在写入前复核会话和调用，`workspacePart` 按序交回结果。仅当已领取的 `upload_file` 指定本轮附件或本轮已就绪的回复文件时，`workspaceFile` 才按块提供原文件。操作绑定正在执行的聊天及其租约，不能由其他语义调用或已关闭的聊天代用。取消不会撤回已经提交的空间变更。
 
 ### 会话调用 Rowboat 工具
 

@@ -56,6 +56,7 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: (call textExpected not and: [ call asynchronous ]) value: 'Wrong reply type'.
     guard value: (call message selector = #replyInRowboat: and: [call caller method selector = #answerInSpace:])
         value: 'Call protocol'.
+    guard value: ((RwRowboatSession guide: #workspace for: call) includesSubstring: 'invalid') value: 'Escaped inbound scope'.
     guard value: call session ~~ owner value: 'Public turn used the original Rewire session'.
     guard value: ((STONJSON fromString: call message arguments first) at: 'request') = '请检查这段文字' value: 'Encoding'.
     guard value: (((STONJSON fromString: call message arguments first) at: 'discussion') at: 'title') = 'AI对数学的影响' value: 'Discussion title missing'.
@@ -318,4 +319,89 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
-'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
+[ | begin call action readReceipt submit advertised info file plain big bytes current |
+    begin := [ :parts | | binding input response lease invocation |
+        binding := ((relay webSessionsFor: peer select: sourceKey since: nil sending: nil) at: 'view') at: 'binding'.
+        input := { 'binding' -> binding. 'text' -> '准备'. 'request' -> UUID new asString } asDictionary.
+        parts ifNotNil: [ input at: 'parts' put: parts ].
+        response := parts ifNil: [ relay webSessionsFor: peer select: sourceKey since: nil sending: input ]
+            ifNotNil: [ relay handle: (base copy at: 'op' put: 'browse'; at: 'id' put: sourceKey;
+                at: 'message' put: input; yourself) from: peer ].
+        guard value: (response includesKey: 'view') value: 'Chat admission ', response printString.
+        1 to: 100 do: [ :i | lease ifNil: [
+            lease := relay sessionCritical: [ relay takeFor: owner node nodeId ].
+            lease ifNil: [ (Delay forMilliseconds: 5) wait ] ] ].
+        guard value: lease notNil value: 'Missing chat'.
+        guard value: (report value: lease value: 'started' value: 'private-thread') value: 'Chat start'.
+        invocation := Rewire call: ((lease at: 'call') at: 'id').
+        guard value: (invocation caller method sourceCode includesSubstring: 'guide: #workspace for: call') value: 'No discovery'.
+        guard value: ((RwRowboatSession guide: #workspace for: invocation) includesSubstring: 'prepare_task') value: 'No workspace'.
+        guard value: ((RwRowboatSession guide: #history for: invocation) includesSubstring: 'invalid') value: 'Inbound guide leaked'.
+        job := lease.
+        invocation ].
+    advertised := [ (dispatch value: 'workspacePoll') at: 'requests' ].
+    submit := [ :key :args | STONJSON fromString:
+        (RwRowboatSession toolFor: call named: 'upload_file' arguments: args key: key) ].
+    action := [ :args | | item |
+        guard value: ((submit value: args first value: args second) at: 'state') = 'pending' value: 'No pending action'.
+        guard value: (advertised value size = 1) value: 'No single request'.
+        item := advertised value first.
+        guard value: (item keys asSet = #('id' 'token' 'sessionId') asSet) value: 'Poll leaked arguments'.
+        guard value: ((item at: 'sessionId') = sourceKey and: [ (item at: 'id') = call id ]) value: 'Wrong chat'.
+        request at: 'id' put: call id; at: 'sessionId' put: 'wrong'; at: 'input' put: { 'token' -> (item at: 'token') } asDictionary.
+        guard value: (poll value: 'workspaceClaim') = 'closed' value: 'Wrong session'.
+        request at: 'sessionId' put: sourceKey.
+        guard value: (poll value: 'workspaceCheck') = 'closed' value: 'Unclaimed work'.
+        (request at: 'input') at: 'token' put: 'wrong'.
+        guard value: (poll value: 'workspaceClaim') = 'closed' value: 'Wrong token'.
+        (request at: 'input') at: 'token' put: (item at: 'token').
+        guard value: (((dispatch value: 'workspaceClaim') at: 'toolRequest') at: 'args') = args second value: 'Bad claim'.
+        guard value: (poll value: 'workspaceClaim') = 'closed' value: 'Repeated claim'.
+        guard value: (poll value: 'workspaceCheck') = 'working' value: 'No write check'.
+        guard value: advertised value isEmpty value: 'Claim repeated' ].
+    readReceipt := [ :key :args | | receipt |
+        (request at: 'input') at: 'index' put: 0; at: 'text' put: '{"state":"ready"}'; at: 'last' put: true.
+        receipt := dispatch value: 'workspacePart'.
+        guard value: (receipt at: 'accepted') = 1 value: 'Rejected receipt'.
+        guard value: (poll value: 'workspaceCheck') = 'closed' value: 'Completed workspace action open'.
+        2 timesRepeat: [
+            guard value: ((submit value: key value: args) at: 'state') = 'ready' value: 'Receipt not reused' ].
+        guard value: ((submit value: key value: Dictionary new) at: 'reason') = 'key_reused' value: 'Lost deduplication' ].
+    call := begin value: nil.
+    info := { 'publication' -> 'test-publication' } asDictionary.
+    current := relay sessionCritical: [ relay publishingJobFor: call ].
+    current at: #publications put: { { #key -> 'test-publication'. #bytes -> #[1 2 3 4 5]. #ready -> true.
+        #meta -> { 'size' -> 3 } asDictionary } asDictionary }.
+    action value: { 'published'. info }.
+    (request at: 'input') at: 'offset' put: 0.
+    guard value: ((dispatch value: 'workspaceFile') at: 'data') = 'AQID' value: 'Included preview'.
+    current removeKey: #publications.
+    readReceipt value: 'published' value: info.
+    call return: '已收'.
+    guard value: (report value: job value: 'done' value: 'private-thread') value: 'Chat done'.
+    guard value: (advertised value isEmpty and: [ RwRowboatSession workspaceTools isEmpty ]) value: 'Chat retained'.
+    plain := { 'kind' -> 'text'. 'text' -> '准备' } asDictionary.
+    big := ByteArray new: 393219 withAll: 42.
+    file := { 'kind' -> 'file'. 'name' -> '数据.bin'. 'data' -> (ZnBase64Encoder new encode: big) } asDictionary.
+    call := begin value: { plain. file }.
+    info := { 'part' -> 1 } asDictionary.
+    action value: { 'wrong'. info }.
+    (request at: 'input') at: 'offset' put: 0.
+    guard value: (poll value: 'workspaceFile') = 'invalid' value: 'Read a text part'.
+    readReceipt value: 'wrong' value: info.
+    info := { 'part' -> 2 } asDictionary.
+    action value: { 'attachment'. info }.
+    (request at: 'input') at: 'offset' put: 0.
+    bytes := ZnBase64Encoder new decode: ((dispatch value: 'workspaceFile') at: 'data').
+    guard value: (bytes size = 393216 and: [ bytes = (big first: bytes size) ]) value: 'First chunk'.
+    (request at: 'input') at: 'offset' put: bytes size.
+    guard value: ((dispatch value: 'workspaceFile') at: 'data') = 'Kioq' value: 'Tail'.
+    (request at: 'input') at: 'offset' put: big size.
+    guard value: (poll value: 'workspaceFile') = 'invalid' value: 'Read beyond end'.
+    call cancel.
+    guard value: (poll value: 'workspaceCheck') = 'closed' value: 'Write after cancel'.
+    guard value: (poll value: 'workspaceFile') = 'closed' value: 'Read after cancel'.
+    guard value: (report value: job value: 'done' value: 'private-thread') not value: 'Cancelled chat done'.
+    guard value: (advertised value isEmpty and: [ RwRowboatSession workspaceTools isEmpty ]) value: 'Cancelled chat retained'
+] value.
+'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation, chat workspace, file selection and cancellation'
