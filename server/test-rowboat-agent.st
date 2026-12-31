@@ -262,12 +262,12 @@ Even a stale roster must not let a DM address someone else (2026-12-31)."
     guard value: (poll value: 'release') = 'released' value: 'Reply release' ].
 "The transcription credential must never allow work to be queued, and vice versa.
 Use a deterministic recognizer in this disposable image only (2026-12-30)."
-[ | voice wav sendVoice audio id packet update start |
+[ | voice wav sendVoice audio id packet update start recognize original clock |
     voice := (UUID new asString copyWithout: $-), (UUID new asString copyWithout: $-).
     (Smalltalk imageDirectory / 'web' / 'rowboat-voice.sha256') ensureDelete; writeStreamDo: [ :s |
         s nextPutAll: (SHA256 hashMessage: voice utf8Encoded) hex ].
     RwRelay compile: 'transcribe: blob while: active
-        ^ (active value and: [ (blob at: #bytes) size >= 9644 ]) ifTrue: [ ''语音测试'' ]'.
+        ^ (active value and: [ (blob at: #bytes) size >= 4844 ]) ifTrue: [ ''语音测试'' ]'.
     wav := [ :samples | | bytes |
         bytes := ByteArray new: 44 + (samples * 2).
         bytes replaceFrom: 1 to: 4 with: 'RIFF' asByteArray startingAt: 1.
@@ -291,7 +291,15 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
     start := [ :bytes | sendVoice value: (packet value: bytes value: 0) value: voice ].
     guard value: (send value: 'start' value: voice) statusLine code = 403 value: 'Voice key could queue work'.
     guard value: (sendVoice value: (packet value: (wav value: 4800) value: 0) value: token) statusLine code = 403 value: 'Wrong key accepted'.
-    #(4799 960001) do: [ :n |
+    guard value: relay integrationVoiceMaxMillis = 18000000 value: 'Five hours'.
+    guard value: relay integrationVoiceMaxBytes = 500000000 value: 'File size'.
+    guard value: (sendVoice value: ((packet value: (wav value: 300000) value: 0) at: 'size' put: 500000002; yourself)
+        value: voice) statusLine code = 400 value: 'Oversize reservation'.
+    clock := { #updated -> (Time millisecondClockValue - 3600000). #state -> 'working' } asDictionary.
+    guard value: (RwRowboatSession voiceExpired: clock) not value: 'Early recognition expiry'.
+    clock at: #state put: 'uploading'.
+    guard value: (RwRowboatSession voiceExpired: clock) value: 'Abandoned upload retained'.
+    #(2399 4799) do: [ :n |
         guard value: (start value: (wav value: n)) statusLine code = 400 value: 'Duration' ].
     audio := wav value: 4800.
     audio at: 1 put: 0.
@@ -302,8 +310,8 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
     guard value: (start value: audio) statusLine code = 400 value: 'Repeated block'.
     guard value: ((update value: 'cancel') at: 'state') = 'cancelled' value: 'Cancelled'.
     guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Cancellation cleared'.
-    #(4800 960000) do: [ :n | | result |
-        audio := wav value: n.
+    recognize := [ :recording | | result |
+        audio := recording.
         0 to: audio size - 1 by: 491520 do: [ :offset |
             result := sendVoice value: (packet value: audio value: offset) value: voice.
             guard value: result statusLine code = 200 value: 'Rejected valid voice' ].
@@ -317,6 +325,21 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
         guard value: (result at: 'state') = 'done' value: 'Recognition did not finish'.
         guard value: (result at: 'transcript') = '语音测试' value: 'No transcript'.
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
+    recognize value: (wav value: 4800).
+    recognize value: (wav value: 960000).
+    audio := wav value: 2400.
+    audio unsignedLongAt: 25 put: 8000 bigEndian: false; unsignedLongAt: 29 put: 16000 bigEndian: false.
+    recognize value: audio.
+    "Exercise a different cap without changing the installed policy. A single
+    excess sample would disappear if duration were rounded to milliseconds."
+    original := RwRelay >> #integrationVoiceMaxMillis.
+    [
+        RwRelay compile: 'integrationVoiceMaxMillis ^ 120 * 1000' classified: original protocolName.
+        guard value: relay integrationVoiceMaxBytes = 3840044 value: 'Two-minute WAV size'.
+        recognize value: (wav value: 61 * 16000).
+        recognize value: (wav value: 120 * 16000).
+        guard value: (start value: (wav value: 120 * 16000 + 1)) statusLine code = 400 value: 'Extra sample'
+    ] ensure: [ RwRelay compile: original sourceCode classified: original protocolName ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
 [ | begin call action readReceipt submit advertised info file plain big bytes current |
@@ -404,4 +427,4 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
     guard value: (report value: job value: 'done' value: 'private-thread') not value: 'Cancelled chat done'.
     guard value: (advertised value isEmpty and: [ RwRowboatSession workspaceTools isEmpty ]) value: 'Cancelled chat retained'
 ] value.
-'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation, chat workspace, file selection and cancellation'
+'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, dual-rate voice boundaries, separate credentials and no early invocation, chat workspace, file selection and cancellation'

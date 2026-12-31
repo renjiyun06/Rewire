@@ -544,7 +544,7 @@ RwRowboatSession class >> handle: request from: peer server: server [
 { #category : 'rowboat voice' }
 RwRowboatSession class >> voice: request server: server [
     "The local browser gateway has a transcription-only key. It cannot submit
-    turns. Keep even a full minute below the proxy limit per block (2026-12-30)."
+    turns. Each block remains below the proxy request limit."
     | file token packet id op data chunk result |
     token := request headers at: 'X-Rowboat-Voice'.
     request headers removeKey: 'X-Rowboat-Voice'.
@@ -592,26 +592,25 @@ RwRowboatSession class >> voice: id operation: op chunk: chunk packet: packet [
         ^ { 'state' -> (job at: #state). 'transcript' -> (job removeKey: #text ifAbsent: [ nil ]) } asDictionary ].
     size := packet at: 'size' ifAbsent: [ nil ].
     offset := packet at: 'offset' ifAbsent: [ nil ].
-    (size isInteger and: [ size even and: [ (size between: 9644 and: 1920044) and: [
+    (size isInteger and: [ size even and: [ (size between: 4844 and: Rewire relay integrationVoiceMaxBytes) and: [
         offset isInteger and: [ (offset between: 0 and: size - 1) and: [
         chunk size = (491520 min: size - offset) ] ] ] ] ])
         ifFalse: [ ^ nil ].
     job ifNil: [
         offset = 0 ifFalse: [ ^ nil ].
         jobs size >= 6 ifTrue: [ ^ { 'state' -> 'busy' } asDictionary ].
-        job := { #state -> 'uploading'. #offset -> 0. #bytes -> (ByteArray new: size) } asDictionary.
+        job := { #state -> 'uploading'. #offset -> 0. #updated -> Time millisecondClockValue.
+            #bytes -> (Rewire relay integrationVoiceUpload: size) } asDictionary.
         jobs at: id put: job.
         self expireVoice: id job: job in: jobs ].
     ((job at: #state) = 'uploading' and: [ (job at: #offset) = offset
         and: [ (job at: #bytes) size = size ] ]) ifFalse: [ ^ nil ].
-    wav := job at: #bytes.
-    wav replaceFrom: offset + 1 to: offset + chunk size with: chunk startingAt: 1.
+    wav := Rewire relay appendIntegrationVoice: chunk to: (job at: #bytes) offset: offset.
     offset := offset + chunk size.
-    job at: #offset put: offset.
+    job at: #offset put: offset; at: #updated put: Time millisecondClockValue.
     offset < size ifTrue: [ ^ { 'state' -> 'uploading'. 'next' -> offset } asDictionary ].
     job removeKey: #bytes.
-    [ Rewire relay validateVoice: wav.
-      (wav unsignedLongAt: 25 bigEndian: false) = 16000 ifFalse: [ self error: 'Expected 16 kHz' ] ]
+    [ Rewire relay validateIntegrationVoice: wav ]
         on: Error do: [ :err | jobs removeKey: id. ^ nil ].
     job at: #state put: 'working'.
     self recognizeVoice: wav id: id job: job in: jobs.
@@ -620,10 +619,25 @@ RwRowboatSession class >> voice: id operation: op chunk: chunk packet: packet [
 
 { #category : 'rowboat voice' }
 RwRowboatSession class >> expireVoice: id job: job in: jobs [
-    [ (Delay forSeconds: 175) wait.
-      Rewire relay sessionCritical: [
-        (jobs at: id ifAbsent: [ nil ]) == job ifTrue: [ jobs removeKey: id ] ] ]
+    "Partial uploads and unclaimed results expire after five idle minutes.
+    Long recognition gets its own deadline. A new job can safely reuse an id."
+    [ | waiting |
+      waiting := true.
+      [ waiting ] whileTrue: [
+        (Delay forSeconds: 60) wait.
+        waiting := Rewire relay sessionCritical: [
+            (jobs at: id ifAbsent: [ nil ]) == job and: [
+                (self voiceExpired: job) ifTrue: [ jobs removeKey: id. job removeAll. false ]
+                    ifFalse: [ true ] ] ] ] ]
         forkAt: Processor userBackgroundPriority named: 'Rowboat voice expiry'
+]
+
+{ #category : 'rowboat voice' }
+RwRowboatSession class >> voiceExpired: job [
+    ^ (Time millisecondsSince: (job at: #updated)) >
+        ((job at: #state) = 'working'
+            ifTrue: [ Rewire relay integrationVoiceTimeoutMillis ]
+            ifFalse: [ 300000 ])
 ]
 
 { #category : 'rowboat voice' }
@@ -635,7 +649,8 @@ RwRowboatSession class >> recognizeVoice: wav id: id job: job in: jobs [
           on: Error do: [ :err | nil ].
       Rewire relay sessionCritical: [
           active value ifTrue: [
-              (text isString and: [ (text trimBoth size between: 1 and: 6000)
+              job at: #updated put: Time millisecondClockValue.
+              (text isString and: [ (text trimBoth size between: 1 and: Rewire relay integrationVoiceTextLimit)
                   and: [ text anySatisfy: #isAlphaNumeric ] ])
                   ifTrue: [ job at: #state put: 'done'; at: #text put: text trimBoth ]
                   ifFalse: [ job at: #state put: 'failed' ] ] ] ]

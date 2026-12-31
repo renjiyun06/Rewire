@@ -748,6 +748,57 @@ RwRelay >> initialize [
     self startWatchdog
 ]
 
+{ #category : 'speech' }
+RwRelay >> integrationVoiceMaxBytes [
+    "The independent byte ceiling includes the 44-byte WAV header."
+    ^ 500000000 min: 44 + (self integrationVoiceMaxMillis * 32)
+]
+
+{ #category : 'speech' }
+RwRelay >> integrationVoiceMaxMillis [
+    ^ 5 * 60 * 60 * 1000
+]
+
+{ #category : 'speech' }
+RwRelay >> integrationVoiceTimeoutMillis [
+    "The same processing window as mixed chat, starting after upload."
+    ^ 6 * 60 * 60 * 1000
+]
+
+{ #category : 'speech' }
+RwRelay >> integrationVoiceTextLimit [
+    ^ 200000
+]
+
+{ #category : 'speech' }
+RwRelay >> validateIntegrationVoice: wav [
+    "Validate RIFF, the exact sample count and both mono PCM16 formats
+    with the agent's own validator. Do not round away an excess sample."
+    | millis scale |
+    millis := self validateVoice: wav.
+    scale := (wav unsignedLongAt: 25 bigEndian: false) = 8000 ifTrue: [ 16 ] ifFalse: [ 32 ].
+    ((wav size <= self integrationVoiceMaxBytes) and: [
+        wav size - 44 between: 300 * scale and: self integrationVoiceMaxMillis * scale ])
+        ifFalse: [ self error: 'Invalid integration voice duration' ].
+    ^ millis
+]
+
+{ #category : 'speech' }
+RwRelay >> integrationVoiceUpload: length [
+    (length isInteger and: [ length even and: [ length between: 4844 and: self integrationVoiceMaxBytes ] ])
+        ifFalse: [ self error: 'Invalid voice size' ].
+    ^ RwIntegrationVoiceUpload new expected: length
+]
+
+{ #category : 'speech' }
+RwRelay >> appendIntegrationVoice: chunk to: buffer offset: offset [
+    "An upload started before the hot update may already own a ByteArray."
+    buffer class == ByteArray ifTrue: [
+        buffer replaceFrom: offset + 1 to: offset + chunk size with: chunk startingAt: 1.
+        ^ buffer ].
+    ^ buffer append: chunk offset: offset
+]
+
 { #category : 'session status' }
 RwRelay >> isIdleFor: session [
     "Count the queue and the last worker's shutdown, even if an answer is already available."

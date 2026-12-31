@@ -8,6 +8,8 @@ still connect, including to repair the Web configuration. Do not snapshot."
     ^ self dispatch: request' classified: 'web'.
         Stdio stderr nextPutAll: 'Rewire Web sign-in unavailable. Check the account file, libraries and Web sources.'; lf ].
 (Smalltalk imageDirectory / 'web' / 'rowboat-connector.sha256') isFile ifTrue: [
-    [ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-rowboat.st') contents ]
+    [ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-rowboat.st') contents.
+      [ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'upgrade-site-voice.st') contents ]
+        on: Error do: [ :error | Stdio stderr nextPutAll: 'Review local voice adapters before using long recordings'; lf ] ]
         on: Error do: [ :error | Stdio stderr nextPutAll: 'Rowboat connector unavailable'; lf ] ].
 Rewire start

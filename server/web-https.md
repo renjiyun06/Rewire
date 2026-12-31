@@ -186,7 +186,19 @@ Service Worker 只在浏览器报告离线、直接打开根路径且网络请�
 
 连接器通过 `start`、`poll`、`cancel` 和 `release` 管理有编号的异步语义调用。与普通会话共用执行主机、个人配置和排队编号。每个成员在各个空间、讨论串中分别使用独立线程，不读取或写入原 Rewire 会话的私人聊天记录。最近 512 个上下文可复用。已关闭的调用可凭编号重复查询，直到连接器确认或结果过期。归档、暂停或离线时拒绝新工作。`test-rowboat-agent.st` 在隔离的测试镜像中校验线程、重试和取消。
 
-Rowboat 在消息发送前可以单独请求语音转录。Harbor 使用同机 HTTPS 入口和独立的 `X-Rowboat-Voice` 凭据，服务端核对 `workbench/web/rowboat-voice.sha256`。两种密钥不能互换。每段 300 毫秒至 60 秒，16 kHz 单声道 16 位 PCM WAV。每个任务以随机编号按顺序提交 `chunk`，原始分块最多 491520 字节，最后一块收齐并校验后才由 Pharo 调用讯飞一次。`poll` 领取结果，`cancel` 丢弃任务，未取走的任务在 175 秒后清理。转录不会向会话提交消息。用户在 Rowboat 确认发送后，连接器在 `parts` 中区分手打文字、自动转录和手动校对内容，回放由原聊天管理。
+Rowboat 在消息发送前可以单独请求语音转录。Harbor 使用同机 HTTPS 入口和独立的 `X-Rowboat-Voice` 凭据，服务端核对 `workbench/web/rowboat-voice.sha256`。两种密钥不能互换。每个任务用随机编号按顺序提交 `chunk`，每块原始数据最多 491520 字节。Pharo 在收齐并校验所有分块后才向讯飞提交录音。`poll` 领取结果，`cancel` 取消任务。转录本身不会向会话提交消息。用户确认发送后，连接器在 `parts` 中保留手打文字与语音片段的顺序，回放由原聊天管理。
+
+Excalidraw、Logseq 和 Rowboat 的语音接收规则由 `RwRelay>>validateIntegrationVoice:` 统一校验。每段 300 毫秒至 5 小时，含 WAV 头最多 500,000,000 字节，单声道 PCM16，支持 16 kHz 和 8 kHz。原始 16 kHz 录音超过文件上限时，客户端用 8 kHz 保留整段。5 小时的 8 kHz WAV 为 288,000,044 字节。接收端逐块保留已收到的数据，最后一块到达后才拼成完整 WAV。时长按采样点核对，超出一个采样也会拒绝。
+
+上传过程中每块有效数据刷新 5 分钟空闲计时。转写从上传完成起最多等待 6 小时，结果最多 200,000 字符。Rowboat 未领取的结果超过 5 分钟会被清理。画板和 Logseq 在转写结束后才开始计算交互时间。普通 Rewire 聊天继续使用原有校验。
+
+在已有镜像运行 `server/install-rowboat.st`，再运行 `server/upgrade-site-voice.st`。后者仅处理已安装的画板和 Logseq 扩展，返回更新的方法数，重复运行应为 0。有连接器摘要文件时，`start-with-web-users.st` 会按此顺序加载。站点代码与预期不符时，先核对本机扩展的差异。变更时长要同步录音、网关和消息解析，放宽上限时先更新接收端。
+
+请用无监听、无用户记录的独立测试镜像分别运行以下脚本。它们只使用合成 WAV 和模拟转录。后两项需要先装好画板和 Logseq 扩展。
+
+- `server/test-rowboat-agent.st` 覆盖 Rowboat 鉴权、分块、两种采样率、取消和过期。
+- `server/test-site-voice.st` 用临时上限验证画板和 Logseq 共用的上传校验。
+- `server/test-long-integration-voice.st` 在三条路径上组装 5 小时的完整 WAV，检查超限采样、延迟转写和 15 万字结果。
 
 运行中的 Rowboat 调用可以按需读取文字历史、话题详情、讨论目录和指定消息的派发状态。求值 `RwRowboatSession historyFor: (Rewire call: '本轮编号') query: '{}'` 查询当前话题。首次返回 `pending`，连接器在原有 `poll` 中领取并用 `history` 送回查询结果，再次求值同一表达式读取结果。每次调用只保留一个未读查询，换查询会使上次的回执失效。读完、取消或结束后不能再取该结果。查询不占用求值通道等待网络，也不要求增加端口或在执行节点部署成员密钥。
 

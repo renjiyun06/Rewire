@@ -1,15 +1,23 @@
 "Optional Rowboat adapter. Preserve any site-local handlers such as Logseq
 when enabling the adapter in an already running image (2026-12-30)."
-| root definitions loader file live anchor fragment entry legacy |
+| root definitions loader file live anchor fragment entry legacy install |
 root := Smalltalk imageDirectory parent / 'server' / 'tonel'.
 loader := MCPackageLoader new.
+install := [ :def | | old |
+    old := def actualClass compiledMethodAt: def selector ifAbsent: [ nil ].
+    (old isNil or: [ old sourceCode withUnixLineEndings ~= def source withUnixLineEndings ])
+        ifTrue: [ def actualClass compile: def source classified: def category ] ].
+definitions := TonelParser parseString: (root / 'Rewire-Relay' / 'RwIntegrationVoiceUpload.class.st') contents.
+(Smalltalk globals includesKey: #RwIntegrationVoiceUpload) ifFalse: [ definitions first loadWithLoader: loader ].
+definitions allButFirst do: install.
+file := TonelParser parseString: (root / 'Rewire-Relay' / 'RwRelay.class.st') contents.
+#(integrationVoiceMaxMillis integrationVoiceMaxBytes integrationVoiceTimeoutMillis integrationVoiceTextLimit
+    integrationVoiceUpload: appendIntegrationVoice:to:offset: validateIntegrationVoice:) do: [ :selector |
+    install value: (file detect: [ :def | def isMethodDefinition and: [ def selector = selector ] ]) ].
 #(RwRowboatInvocation RwRowboatSession) do: [ :name |
     definitions := TonelParser parseString: (root / 'Rewire-Codex' / (name asString, '.class.st')) contents.
     (Smalltalk globals includesKey: name) ifFalse: [ definitions first loadWithLoader: loader ].
-    definitions allButFirst do: [ :def | | old |
-        old := def actualClass compiledMethodAt: def selector ifAbsent: [ nil ].
-        (old isNil or: [ old sourceCode withUnixLineEndings ~= def source withUnixLineEndings ])
-            ifTrue: [ def actualClass compile: def source classified: def category ] ] ].
+    definitions allButFirst do: install ].
 "In-place upgrades can still have either of the former planning paths.
 Retire only those adapter methods, leaving site-local extensions alone (2026-12-31)."
 legacy := [ :class :selector :marker | | method |
@@ -30,7 +38,6 @@ live := (RwMcpServer >> #browserRequest:secure:) sourceCode withUnixLineEndings.
     RwMcpServer compile: (live copyReplaceAll: anchor with: fragment, anchor) classified: 'web' ].
 "Keep local extensions to both chat handlers. Insert just the workspace
 discovery comment where earlier images already explain the chat (2026-12-31)."
-file := TonelParser parseString: (root / 'Rewire-Relay' / 'RwRelay.class.st') contents.
 #(answerChat:using: answerMixed:using:) do: [ :selector | | method lines index |
     method := RwRelay >> selector.
     live := method sourceCode withUnixLineEndings.
