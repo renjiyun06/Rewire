@@ -192,6 +192,22 @@ Rowboat 在消息发送前可以单独请求语音转录。Harbor 使用同机 H
 
 连接器每轮附上当前标题、话题类型、点名信息、上下文是否截断和可用查询。群聊仅限本空间，私聊仅限当前对话及应用户要求查询的双方共同加入的共享空间。智能体转交仅限当前话题。原 Rewire 会话、静态目录和已结束的调用均不能通过该入口查询。
 
+### 回复与点名
+
+`replyInRowboat:` 使用专用的 `RwRowboatInvocation`，`textExpected` 为 `false`。每轮用 `return:` 交回带有 `text` 和 `mentionIds` 的字典。普通 Rewire 聊天仍接收字符串。
+
+```smalltalk
+| call |
+call := Rewire call: '本轮编号'.
+call return: { 'text' -> '已核对。'. 'mentionIds' -> #() } asDictionary
+```
+
+需要别人接话时，从本轮实参的 `teammates` 中选取成员的 `id` 组成数组。群聊回传时核对发言者的 `author.id`。正文只写内容，连接器负责生成正式 @。多人按给定顺序去重。私聊、提及姓名和结束讨论都填空数组。轮流讨论时，先核对原请求、已完成的轮次和约定的收尾条件。
+
+缺字段、空正文、成员编号不在本轮可选名单里时，调用仍在进行，可按原编号更正。成功回执为 `true`。连接器通过 `poll` 取回 `text` 和 `mentionIds`，重新核对成员身份，并用 Harbor 的解析器核对最终点名名单。点名结果通过 `deliveries` 验证。
+
+更新或回退时，等进行中的 Rowboat 调用结束，暂停本机连接器，配套切换适配器和连接器版本后恢复连接器。`install-rowboat.st` 会依次加载回复校验类和会话类。更新协作指南无需重启或保存共享镜像。
+
 ### 会话如何找到协作指南
 
 `RwRowboatSession >> answerInSpace:` 的方法注释说明每轮都要遵循的规则。服务端在发起每一次 `replyInRowboat:` 时，把简短的 `rowboatGuides` 目录放进消息实参。新讨论和接续讨论使用相同的入口。无需修改节点约定或安装文件。闲聊直接回答，涉及具体操作时按 `topics` 的场景说明选择指南。

@@ -21,7 +21,10 @@ data := { 'spaceId' -> 'space1'. 'threadRootId' -> 'topic1'. 'agentId' -> 'membe
     'discussion' -> { 'kind' -> 'discussion'. 'title' -> 'AI对数学的影响' } asDictionary.
     'historyViews' -> #('details' 'topics' 'deliveries' 'thread' 'message' 'inspect').
     'rowboatTools' -> { 'count' -> 101 } asDictionary.
-    'teammates' -> #(). 'request' -> '请检查这段文字' } asDictionary.
+    'kind' -> 'shared'. 'teammates' -> {
+        { 'id' -> 'member2'. 'name' -> 'Reviewer' } asDictionary.
+        { 'id' -> 'member3'. 'name' -> 'Reviewer' } asDictionary }.
+    'request' -> '请检查这段文字' } asDictionary.
 request := { 'id' -> 'ABC01'. 'sessionId' -> sourceKey. 'input' -> data } asDictionary.
 send := [ :action :credential | | req |
     req := ZnRequest post: 'https://', RwMcpServer browserAuthority, '/node/sessions'.
@@ -50,7 +53,7 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: (report value: job value: 'started' value: actual) value: 'Start'.
     call := Rewire call: ((job at: 'call') at: 'id').
     guard value: (poll value: 'poll') = 'working' value: 'Status'.
-    guard value: (call textExpected and: [ call asynchronous ]) value: 'Wrong reply type'.
+    guard value: (call textExpected not and: [ call asynchronous ]) value: 'Wrong reply type'.
     guard value: (call message selector = #replyInRowboat: and: [call caller method selector = #answerInSpace:])
         value: 'Call protocol'.
     guard value: ((STONJSON fromString: call message arguments first) at: 'request') = '请检查这段文字' value: 'Encoding'.
@@ -76,7 +79,10 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
             pages add: guide ].
         guard value: pages size = topics size value: 'Duplicate guide'.
         guide := RwRowboatSession guide: #handoff for: call.
-        guard value: ((guide includesSubstring: 'mention') and: [ guide includesSubstring: '不要在本轮等待' ]) value: 'Handoff'.
+        guard value: (#('mentionIds' '轮流讨论' '不要在本轮等待' '#()') allSatisfy: [ :term |
+            guide includesSubstring: term ]) value: 'Handoff'.
+        guard value: ((RwRowboatSession guide: #messages for: call) includesSubstring: 'mentionIds') value: 'Message guide'.
+        guard value: (call caller method sourceCode includesSubstring: 'mentionIds') value: 'Missing reply instruction'.
         guide at: 1 put: $X.
         guard value: (RwRowboatSession guide: #handoff for: call) first ~= $X value: 'Shared guide modified'.
         { #process:. 'toolsFor:'. 'unknown'. nil. 0 } do: [ :bad |
@@ -165,7 +171,20 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
         guard value: (readState value: (RwRowboatSession toolFor: call named: 'post_message'
             arguments: '{"body":"duplicate"}' key: 'post.1')) = 'invalid' value: 'Reassigned key'.
         guard value: ((dispatch value: 'poll') includesKey: 'toolToken') not value: 'Write replay' ] value.
-    guard value: (call return: '测试完成') value: 'No acknowledgment'.
+    [ | reject reply |
+        reject := [ :invalid |
+            guard value: ([ call return: invalid. false ] on: Error do: [ :ex | true ]) value: 'Invalid reply accepted'.
+            guard value: (poll value: 'poll') = 'working' value: 'Validation consumed the turn' ].
+        reject value: '测试完成'.
+        reject value: { 'text' -> '测试完成' } asDictionary.
+        reject value: { 'text' -> ' '. 'mentionIds' -> #() } asDictionary.
+        reject value: { 'text' -> '正文'. 'mentionIds' -> #(). 'alreadyPosted' -> true } asDictionary.
+        { nil. 'member2'. #(1). #('member1'). #('member2' 'unknown'). #('Reviewer') } do: [ :bad |
+            reject value: { 'text' -> '测试完成'. 'mentionIds' -> bad } asDictionary ].
+        reply := { 'text' -> '测试完成'. 'mentionIds' -> #() } asDictionary.
+        guard value: (call return: reply) value: 'No acknowledgment'.
+        guard value: ((dispatch value: 'poll') at: 'mentionIds') = #() value: 'Missing explicit empty list'
+    ] value.
     guard value: ((STONJSON fromString: (RwRowboatSession toolsFor: call)) at: 'state') = 'closed' value: 'Tools after completion'.
     guard value: ((STONJSON fromString: (RwRowboatSession guide: #handoff for: call)) at: 'state') = 'closed' value: 'Guide after completion'.
     guard value: (RwRowboatSession toolResultFor: call) isNil value: 'Result after completion'.
@@ -206,6 +225,31 @@ request at: 'id' put: 'ABC06'.
         value: 'Guide after cancellation'.
     guard value: (report value: job value: 'done' value: 'third') not value: 'Accepted result after cancellation'.
     guard value: (poll value: 'release') = 'released' value: 'Cancelled turn retained' ] value.
+"The same recipient list must survive repeated polls and caller-side changes.
+Even a stale roster must not let a DM address someone else (2026-12-31)."
+#('shared' 'direct') do: [ :kind | | call text ids reply result |
+    data at: 'kind' put: kind.
+    request at: 'id' put: 'targets', kind.
+    guard value: (poll value: 'start') = 'queued' value: 'Structured reply fixture'.
+    job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
+    guard value: (report value: job value: 'started' value: 'third') value: 'Start reply'.
+    call := Rewire call: ((job at: 'call') at: 'id').
+    text := '请核对' copy.
+    ids := { 'member3' copy. 'member2'. 'member3' }.
+    reply := { 'text' -> text. 'mentionIds' -> ids } asDictionary.
+    kind = 'direct' ifTrue: [
+        guard value: ([ call return: reply. false ] on: Error do: [ :ex | true ]) value: 'DM addressed the roster'.
+        reply at: 'mentionIds' put: #() ].
+    guard value: (call return: reply) value: 'Structured answer'.
+    text at: 1 put: $X.
+    ids first at: 1 put: $X.
+    result := dispatch value: 'poll'.
+    guard value: (result at: 'text') = '请核对' value: 'Mutable reply text'.
+    guard value: (result at: 'mentionIds') = (kind = 'direct' ifTrue: [ #() ] ifFalse: [ #('member3' 'member2') ])
+        value: 'Reply recipients'.
+    guard value: (dispatch value: 'poll') = result value: 'Reconnected reply'.
+    guard value: (report value: job value: 'done' value: 'third') value: 'Reply worker end'.
+    guard value: (poll value: 'release') = 'released' value: 'Reply release' ].
 "The transcription credential must never allow work to be queued, and vice versa.
 Use a deterministic recognizer in this disposable image only (2026-12-30)."
 [ | voice wav sendVoice audio id packet update start |
@@ -265,4 +309,4 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
-'PASS isolated Rewire dispatch, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
+'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
