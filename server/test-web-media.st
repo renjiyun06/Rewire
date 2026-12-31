@@ -1,6 +1,7 @@
-"Private relay and sessions. Use the real queue and mixed message worker with a local
-transcription stub and an in-memory receiver. No network or shared session writes."
+"Private relay and sessions with a local transcription stub and a disposable voice directory."
 | rc |
+(Smalltalk imageDirectory parent basename = 'sandbox' and: [
+    RwMcpServer status = 'Rewire MCP stopped' ]) ifFalse: [ self error: 'Sandbox only' ].
 rc := RwRelay newAnonymousSubclass.
 rc compile: 'startWatchdog ^self'.
 rc compile: 'directoryEntries ^ online values asArray'.
@@ -87,6 +88,9 @@ check value:(((row at:'parts') first includesKey:'transcript') not and:[((row at
 parts:=row at:'parts'.
 check value:((parts first at:'millis')=200 and:[(row at:'phase')='processing']) value:'wav'.
 check value:((row includesKey:'_blobs') not and:[(session mediaBytes:(parts first at:'id'))=wav]) value:'media'.
+check value:(((session mediaBlob:(parts first at:'id')) includesKey:#bytes) not) value:'browser voice offloaded'.
+bin:=page value:(base copy at:'op' put:'web-media';at:'asset' put:(parts first at:'id');at:'offset' put:0;yourself).
+check value:((ZnBase64Encoder new decode:(bin at:'data'))=wav) value:'browser voice playback'.
 bin:=page value:(base copy at:'op' put:'web-media';at:'asset' put:(parts last at:'id');at:'offset' put:0;yourself).
 check value:(bin at:'data')='YWJj' value:'download'.
 check value:(record at:#webUploads) isEmpty value:'cleanup'.

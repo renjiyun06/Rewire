@@ -63,6 +63,9 @@ check value:(((STONJSON toString:row) includesSubstring:'你好') not) value:'di
 check value:(((relay publicCallFor: (relay instVarNamed:'jobs') first) at:'summary')=(row at:'question')) value:'safe queue preview'.
 check value:((a attachmentAt:2) = 'abc' asByteArray) value:'file access'.
 asset := ((row at:'parts') third at:'id').
+check value:(((session mediaBlob:asset) includesKey:#bytes) not and:[
+    (session mediaBlob:asset) at:#voiceFile ifPresent:[:key|key=asset] ifAbsent:[false]]) value:'desktop voice offloaded'.
+check value:((a attachmentAt:3) = wav) value:'voice attachment access'.
 get := hello copy at:'op' put:'media'; at:'id' put:id; at:'asset' put:asset; yourself.
 check value:((ZnBase64Encoder new decode:((relay handle:get from:peer) at:'data')) = wav) value:'playback'.
 check value:(((relay handle:get from:'192.168.1.99') at:'ok') not) value:'peer gate'.
@@ -85,7 +88,10 @@ RwRelay compile: 'transcribe: blob while: active self error: ''mock offline''' c
 mixed value:{voice} value:'' value:UUID new asString.
 20 timesRepeat:[session lastCall isDone ifFalse:[(Delay forMilliseconds:10) wait]].
 check value:((session turns last at:'phase') = 'retry' and:[session lastCall isDone]) value:'stop on ASR error'.
-RwRelay compile: 'transcribe: blob while: active ^ ''好''' classified:'speech'.
+RwRelay compile: 'transcribe: blob while: active
+    ((blob includesKey:#bytes) or:[(RwSession mediaContents:blob) size ~= 6444])
+        ifTrue:[self error: ''Expected the original from disk''].
+    ^ ''好''' classified:'speech'.
 retry := hello copy at:'op' put:'retry-speech'; at:'id' put:id;at:'turn' put:session lastCall id;at:'binding' put:(read value at:'binding');yourself.
 check value:((relay handle:retry from:peer) at:'ok') value:'retry'.
 check value:((relay handle:retry from:peer) at:'ok') not value:'stale retry'.
@@ -140,6 +146,7 @@ first := take value. started value:first value:'long'.
 row := session turns last.
 check value: (((row at:'parts') second at:'millis')=300000) value:'five minutes'.
 asset := ((row at:'parts') second at:'id').
+check value:(((session mediaBlob:asset) at:#size)=long size) value:'long audio file'.
 get := hello copy at:'op' put:'media'; at:'id' put:id; at:'asset' put:asset; yourself.
 check value: (((relay handle:get from:peer) at:'ok') not) value:'no huge response'.
 0 to: long size - 1 by: 786432 do: [ :offset | | slice |

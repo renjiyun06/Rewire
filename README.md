@@ -134,6 +134,8 @@ python3 -B server/test-image-storage.py . --test-snapshot
 6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[只读项目目录](server/web-https.md#只读项目目录)、[桌面网页会话分组和拖动排序](server/web-https.md#桌面网页的会话分组)、[手机分组与排序](server/web-https.md#在手机上整理会话和项目)、[手机网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.29.0 起与桌面网页共享[分组和排序](Windows.md#会话分组和排序)。已安装网页分组、归档或置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第七项后再开放服务。
 7. [`server/install-reply-files.st`](server/install-reply-files.st) 加载回复文件的发布、会话内读取和网页预览。已安装第六项的镜像可直接执行此脚本。服务端将正文引用的原件和预览保存在镜像同目录的 `reply-files/`，备份和恢复时请和镜像一并保管，勿放进静态网站或公开目录。
 
+第七项也会加载[聊天录音存储](#聊天录音存储)。已支持回复文件的服务端可以单独运行 [`server/install-voice-files.st`](server/install-voice-files.st)，无需更新代理或网页。旧录音按下文单独迁移。
+
 从 0.28.0 起，Windows 桌面窗口额外依赖 [HTTPS 和 Web 账号](server/web-https.md#web-账号)。已有账号的部署也需加载新版 `server/install-web-users.st`，以支持桌面身份查询。未配置登录服务时，窗口无法登录，后台节点仍能运行。
 
 以上脚本共享最新源码，旧镜像请依次执行完再接入客户端。脚本都不会保存镜像。下面的回环测试使用临时镜像。第二项还需要本机 Pi、Node.js 和构建后的 Linux 代理，模型由本机模拟，无需密钥。
@@ -144,6 +146,7 @@ python3 -B server/test-pi.py /path/to/rewire-agent
 python3 -B server/test-agent-reconnect.py
 python3 -B server/test-session-archive.py
 python3 -B server/test-reply-files.py
+python3 -B server/test-voice-files.py
 python3 -B server/test-session-groups.py
 python3 -B server/test-projects.py
 ```
@@ -243,6 +246,20 @@ Pharo 代码在镜像中维护。运行中的修改立即生效，只有明确�
 公开镜像对应的类源码位于 [`server/tonel/`](server/tonel/)。发布更新时，在新的 Pharo 镜像中加载审阅过的类、网页静态资源和已校验的代理包。不要将运行中的 `workbench/Rewire.image`、`workbench/Rewire.changes`、访问密钥或会话导出复制到公开目录。
 
 代理打包读取 `client/`、`design/` 和 `server/nginx/public/rewire-ca.pem` 中的局域网公开根证书。更换 CA 后需重新构建 Windows 包。安装包不含镜像、会话、账号文件或网关私钥。
+
+### 聊天录音存储
+
+Windows 代理和网页聊天发送的录音保存在镜像旁的私有目录 `voice-files/`。服务端用原有的录音编号命名 WAV 文件。会话保留编号、时长、大小、原始转写和重试所需的订单信息。回放先校验会话访问权限，长录音按需分块读取。普通文件附件、Rowboat、Logseq 和 Excalidraw 的处理方式保持不变。
+
+安装后新录音自动写入。迁移历史录音时，在运行中的镜像执行以下表达式，返回本次成功迁移的段数。迁移包含已归档会话，跳过正在转写的消息。转写结束后可重复执行。
+
+```smalltalk
+Rewire sessions sumNumbers: [ :session | session migrateVoiceFiles ]
+```
+
+服务端逐段写入临时文件，关闭后逐字节校验，再改名并移除历史中的原始字节。遇到相同编号的文件时，只复用内容一致的文件。写盘或校验失败会保留镜像中的原件，可检查服务日志、空间和目录权限后重试。运行 `python3 -B server/test-voice-files.py` 可在独立镜像里验证迁移、回放、转写重试和重启恢复。
+
+**备份和恢复时，镜像、`voice-files/` 和 `reply-files/` 要配套保管。** 这两个目录只供服务账号访问，不能从静态网站提供下载。保存镜像不会打包这些文件，仓库里的加密镜像分卷也不含它们。
 
 ### 恢复加密备份
 

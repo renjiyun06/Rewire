@@ -129,10 +129,14 @@ RwSession >> askAsync: text with: object [
 
 { #category : 'mixed messages' }
 RwSession >> attachmentFor: call at: index [
-    ^ self invocationRelay sessionCritical: [ | row part |
+    | blob |
+    blob := self invocationRelay sessionCritical: [ | row part |
         row := self mixedRow: call id.
         part := (row at: 'parts') at: index.
-        (((row at: '_blobs') at: (part at: 'id')) at: #bytes) copy ]
+        ((row at: '_blobs') at: (part at: 'id')) copy ].
+    "Keep attachments private. A disk read already returns a fresh ByteArray."
+    blob at: #bytes ifPresent: [ :bytes | ^ bytes copy ].
+    ^ self class mediaContents: blob
 ]
 
 { #category : 'session context' }
@@ -421,10 +425,111 @@ RwSession >> lastCall [
 
 { #category : 'mixed messages' }
 RwSession >> mediaBytes: asset [
+    ^ (self mediaBlob: asset) ifNotNil: [ :blob | self class mediaContents: blob ]
+]
+
+{ #category : 'voice files' }
+RwSession >> mediaBlob: asset [
+    "Resolve inside the authorized session. A packet must never choose a path."
     history reverseDo: [ :row |
         (row at: '_blobs' ifAbsent: [nil]) ifNotNil: [ :blobs |
-            blobs at: asset ifPresent: [ :blob | ^ blob at: #bytes ] ] ].
+            blobs at: asset ifPresent: [ :blob | ^ blob ] ] ].
     ^ nil
+]
+
+{ #category : 'voice files' }
+RwSession class >> voiceFile: asset [
+    | dir |
+    (asset isString and: [ asset size = 36 and: [ (UUID fromString: asset) asString = asset ] ])
+        ifFalse: [ self error: 'Invalid voice id' ].
+    dir := Smalltalk imageDirectory / 'voice-files'.
+    dir isSymlink ifTrue: [ self error: 'Unsafe voice directory' ].
+    ^ dir / (asset, '.wav')
+]
+
+{ #category : 'voice files' }
+RwSession class >> verifyVoice: file against: bytes [
+    "Compare the closed file byte for byte without allocating another long recording."
+    file isSymlink ifTrue: [ self error: 'Unsafe voice file' ].
+    file binaryReadStreamDo: [ :input |
+        input size = bytes size ifFalse: [ self error: 'Incorrect voice file length' ].
+        1 to: bytes size by: 1048576 do: [ :start | | end |
+            end := start + 1048575 min: bytes size.
+            (input next: end - start + 1) = (bytes copyFrom: start to: end)
+                ifFalse: [ self error: 'Voice file mismatch' ] ] ]
+]
+
+{ #category : 'voice files' }
+RwSession class >> writeVoice: bytes as: asset [
+    "Never replace an existing recording, including after restoring an older image."
+    | path temp |
+    path := self voiceFile: asset.
+    path parent ensureCreateDirectory.
+    path exists ifTrue: [ ^ self verifyVoice: path against: bytes ].
+    temp := path parent / (UUID new asString, '.part').
+    [ temp binaryWriteStreamDo: [ :out | out nextPutAll: bytes ].
+      self verifyVoice: temp against: bytes.
+      temp copy renameTo: path basename ]
+        ensure: [ temp ensureDelete ]
+]
+
+{ #category : 'voice files' }
+RwSession class >> readMedia: blob offset: offset count: count [
+    "The desktop and Web readers request bounded ranges. Do not cache them in history."
+    | file |
+    blob at: #bytes ifPresent: [ :bytes |
+        (offset = 0 and: [ count = bytes size ]) ifTrue: [ ^ bytes ].
+        ^ bytes copyFrom: offset + 1 to: offset + count ].
+    file := self voiceFile: (blob at: #voiceFile).
+    file isSymlink ifTrue: [ self error: 'Unsafe voice file' ].
+    ^ file binaryReadStreamDo: [ :input | | bytes |
+        input size = (blob at: #size) ifFalse: [ self error: 'Incorrect voice file length' ].
+        input position: offset.
+        bytes := input next: count.
+        bytes size = count ifFalse: [ self error: 'Incomplete voice file' ].
+        bytes ]
+]
+
+{ #category : 'voice files' }
+RwSession class >> mediaContents: blob [
+    "Full audio is only needed for explicit attachment reads or the speech upload."
+    blob at: #bytes ifPresent: [ :bytes | ^ bytes ].
+    ^ self readMedia: blob offset: 0 count: (blob at: #size)
+]
+
+{ #category : 'voice files' }
+RwSession >> storeVoicesIn: row [
+    "Called outside the relay lock by both the mixed-message worker and migration.
+    Keep the original on failure. Never move ordinary files, even a file named voice.wav."
+    | relay moved |
+    relay := self invocationRelay.
+    moved := 0.
+    (row at: 'parts') do: [ :part |
+        (part at: 'kind') = 'voice' ifTrue: [ | asset blob bytes |
+            asset := part at: 'id'.
+            bytes := relay sessionCritical: [
+                blob := (row at: '_blobs') at: asset.
+                blob at: #bytes ifAbsent: [ nil ] ].
+            bytes ifNotNil: [
+                [ bytes size = (part at: 'size') ifFalse: [ self error: 'Voice size mismatch' ].
+                  self class writeVoice: bytes as: asset.
+                  relay sessionCritical: [
+                      ((blob at: #bytes ifAbsent: [ nil ]) == bytes) ifTrue: [
+                          blob at: #voiceFile put: asset; at: #size put: bytes size; removeKey: #bytes.
+                          moved := moved + 1 ] ] ]
+                    on: Error do: [ :error | 'Rewire: voice file unavailable, kept in image' traceCr ] ] ] ].
+    ^ moved
+]
+
+{ #category : 'voice files' }
+RwSession >> migrateVoiceFiles [
+    "Process an independent row list, including archives. Let active transcription
+    finish using its current source. Rerunning this is safe."
+    | rows |
+    rows := self invocationRelay sessionCritical: [
+        history select: [ :row | (row includesKey: '_blobs') and: [
+            (row at: 'phase' ifAbsent: [ nil ]) ~= 'transcribing' ] ] ].
+    ^ rows sumNumbers: [ :row | self storeVoicesIn: row ]
 ]
 
 { #category : 'mixed messages' }

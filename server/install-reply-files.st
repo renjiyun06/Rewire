@@ -1,5 +1,5 @@
 "Run after install-session-archive.st. No class reshaping, snapshot, or restart.
-Install only the reply-file methods and their integration points."
+The two shared media readers are installed together with their voice storage dependencies."
 | root changes old |
 root := Smalltalk imageDirectory parent / 'server' / 'tonel'.
 changes := OrderedCollection new.
@@ -7,7 +7,7 @@ old := OrderedCollection new.
 { RwInvocation -> #().
   RwSession -> #().
   RwRelay -> #(answerChat:using: answerMixed:using: register:agent:from: process:agent:instance:op:peer:
-    update:agent:op: workerDirective: resolve:with:error: media: webMediaSlice:session:).
+    update:agent:op: workerDirective: resolve:with:error:).
   RwHomePage -> #(chatLayout chatScript chatStyles) } do: [ :entry | | cls defs |
     cls := entry key.
     defs := TonelParser parseString: (root / cls package name / (cls name asString, '.class.st')) contents.
@@ -31,4 +31,4 @@ Rewire relay sessionCritical: [
                 ifNil: [ (entry first includesSelector: entry second) ifTrue: [ entry first removeSelector: entry second ] ]
                 ifNotNil: [ :method | entry first compile: method sourceCode classified: method protocol name ] ].
         err pass ] ].
-changes collect: #selector
+(changes collect: #selector), (Smalltalk compiler evaluate: (root parent / 'install-voice-files.st') contents)

@@ -843,19 +843,32 @@ RwRelay >> mainForPeer: peer since: known sending: packet [
 
 { #category : 'mixed messages' }
 RwRelay >> media: data [
-    | session asset bytes offset slice |
+    | session asset blob |
     session := self publishedSessionAt: (data at: 'id' ifAbsent: [ nil ]).
     asset := data at: 'asset' ifAbsent: [ nil ].
     (session isNil or: [ (self validName: asset) not ]) ifTrue: [ ^ self reject: 'missing' ].
-    bytes := session mediaBytes: asset.
-    bytes ifNil: [ ^ (session replyFile: asset offset: 0 limit: 8388608) ifNil: [ self reject: 'missing' ] ].
-    bytes size > 8388608 ifTrue: [
-        offset := data at: 'offset' ifAbsent: [ nil ].
-        (offset isInteger and: [ offset between: 0 and: bytes size - 1 ]) ifFalse: [ ^ self reject: 'invalid-attachment' ].
-        slice := bytes copyFrom: offset + 1 to: (offset + 786432 min: bytes size).
-        ^ { 'ok' -> true. 'size' -> bytes size. 'offset' -> offset.
-            'data' -> (ZnBase64Encoder new encode: slice) } asDictionary ].
-    ^ { 'ok' -> true. 'data' -> (ZnBase64Encoder new encode: bytes) } asDictionary
+    blob := session mediaBlob: asset.
+    blob ifNil: [ ^ (session replyFile: asset offset: 0 limit: 8388608) ifNil: [ self reject: 'missing' ] ].
+    ^ self mediaReply: blob offset: (data at: 'offset' ifAbsent: [ nil ]) desktop: true
+]
+
+{ #category : 'voice files' }
+RwRelay >> mediaReply: blob offset: offset desktop: desktop [
+    "Keep the wire formats, including the unframed small desktop response."
+    | size sliced start count bytes reply |
+    size := blob at: #size ifAbsent: [ (blob at: #bytes) size ].
+    sliced := desktop not or: [ size > 8388608 ].
+    start := sliced ifTrue: [ offset ] ifFalse: [ 0 ].
+    (start isInteger and: [ start between: 0 and: (size - 1 max: 0) ])
+        ifFalse: [ ^ self reject: 'invalid-attachment' ].
+    count := sliced
+        ifTrue: [ (desktop ifTrue: [ 786432 ] ifFalse: [ 393216 ]) min: size - start ]
+        ifFalse: [ size ].
+    bytes := [ RwSession readMedia: blob offset: start count: count ]
+        on: Error do: [ :error | ^ self reject: 'missing' ].
+    reply := { 'ok' -> true. 'data' -> (ZnBase64Encoder new encode: bytes) } asDictionary.
+    sliced ifTrue: [ reply at: 'size' put: size; at: 'offset' put: start ].
+    ^ reply
 ]
 
 { #category : 'mixed messages' }
@@ -1264,6 +1277,7 @@ RwRelay >> runMixed: call row: row [
     | parts active |
     parts := row at: 'parts'.
     active := [ lock critical: [ call isDone not and: [ call cancelRequested not ] ] ].
+    call session storeVoicesIn: row.
     (row at: 'phase') = 'transcribing' ifTrue: [
         parts do: [ :p |
             ((p at: 'kind') = 'voice' and: [ (p includesKey: 'transcript') not ]) ifTrue: [ | transcript |
@@ -1551,7 +1565,7 @@ RwRelay >> transcribe: blob while: active [
     | nonce order result status |
     nonce := blob at: #nonce ifAbsentPut: [ (UUID new asString copyWithout: $-) first: 16 ].
     order := blob at: #order ifAbsentPut: [
-        (self upload: (blob at: #bytes) signature: nonce) at: 'orderId' ].
+        (self upload: (RwSession mediaContents: blob) signature: nonce) at: 'orderId' ].
     "Long orders may take hours. Keep short-file latency low, then back off.
     The order id survives a timeout. Do not automatically repeat uploads."
     1 to: 930 do: [ :attempt |
@@ -2176,17 +2190,13 @@ RwRelay >> webMedia: packet from: peer session: id [
 
 { #category : 'web mixed messages' }
 RwRelay >> webMediaSlice: packet session: session [
-    | asset bytes offset end |
+    | asset blob offset |
     asset := packet at: 'asset' ifAbsent: [ nil ].
     offset := packet at: 'offset' ifAbsent: [ nil ].
     (self validName: asset) ifFalse: [ ^ self reject: 'missing' ].
-    bytes := session mediaBytes: asset.
-    bytes ifNil: [ ^ (session replyFile: asset offset: offset limit: 393216) ifNil: [ self reject: 'missing' ] ].
-    (offset isInteger and: [ offset between: 0 and: (bytes size - 1 max: 0) ])
-        ifFalse: [ ^ self reject: 'invalid-attachment' ].
-    end := offset + 393216 min: bytes size.
-    ^ { 'ok' -> true. 'size' -> bytes size. 'offset' -> offset.
-        'data' -> (ZnBase64Encoder new encode: (bytes copyFrom: offset + 1 to: end)) } asDictionary
+    blob := session mediaBlob: asset.
+    blob ifNil: [ ^ (session replyFile: asset offset: offset limit: 393216) ifNil: [ self reject: 'missing' ] ].
+    ^ self mediaReply: blob offset: offset desktop: false
 ]
 
 { #category : 'web sessions' }
