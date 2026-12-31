@@ -230,6 +230,12 @@ RwRowboatSession guide: #handoff for: call
 
 读取指南直接返回文字，不占用连接器的工具或历史查询。未知名称返回 `invalid`，非 Rowboat 调用、取消或结束后返回 `closed`。指南不能改变访问范围或授予写权限。维护时在 `guideEntries` 登记名称、适用情形和读取方法，用隔离镜像运行 `server/test-rowboat-agent.st`，再按上面的安装方式更新适配器。
 
+### 多人协作
+
+同一条群聊请求同时点名多位 Rewire 成员时，本机连接器先提交一次 `plan`。适配器使用名单中一位成员的独立上下文发起 `planInRowboat:`。调用方 `decideInSpace:` 说明判断规则。该调用没有历史查询和 Rowboat 工具入口，也不接续私聊或成员在当前话题中的对话。
+
+结果字典含 `mode`、`order`、`rounds`。顺序是从 1 开始的全排列。独立作答用 `independent` 一轮，轮流接话用 `discussion` 一至四轮，先各自提交再互评用 `review` 两轮。校验通过后，连接器按安排调用原有的 `replyInRowboat:`，用 `coordination.phase` 区分本次任务，用 `contributions` 携带已发布的发言。适配器拒绝协调中的额外点名。发布回执、超时和恢复规则见 Rowboat 定制分支的 `deploy/rewire/README.md`。
+
 ### 会话调用 Rowboat 工具
 
 在处理中的 Rowboat 调用里，每次先通过本轮编号取得 `call`。用 `RwRowboatSession toolsFor: call` 发现工具，用 `RwRowboatSession describe: 'read_thread' for: call` 查参数。读取当前话题可求值 `RwRowboatSession toolFor: call named: 'read_thread' arguments: '{}'`。历史查询也支持按发言人、实际点名和时间范围组合筛选，以及 `inspect` 单条消息。

@@ -198,6 +198,37 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: owner isIdle value: 'Duplicate job'.
     guard value: owner threadId = 'private-thread' value: 'Private conversation changed' ].
 guard value: (send value: 'start' value: '') statusLine code = 403 value: 'Missing gateway credential accepted'.
+"The decision has no prior thread and cannot launch work, read history or
+mutate the participant list. Polling replays only the decision (2026-12-31)."
+[ | call decision json result |
+    request at: 'id' put: 'Plan01'.
+    request at: 'input' put: (data copy at: 'participants' put: #('A' 'B'); yourself).
+    guard value: (poll value: 'plan') = 'queued' value: 'Plan not queued'.
+    guard value: (poll value: 'plan') = 'queued' value: 'Repeated plan'.
+    job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
+    guard value: ((job at: 'call') at: 'thread') isNil value: 'Planner inherited history'.
+    guard value: (report value: job value: 'started' value: 'planning') value: 'Plan start'.
+    call := Rewire call: ((job at: 'call') at: 'id').
+    guard value: call message selector = #planInRowboat: value: 'Plan selector'.
+    json := STONJSON fromString: call message arguments first.
+    guard value: (json at: 'participants') = #('A' 'B') value: 'Plan roster'.
+    guard value: (json includesKey: 'agentId') not value: 'Planner identity'.
+    guard value: ((STONJSON fromString: (RwRowboatSession toolsFor: call)) at: 'state') = 'closed' value: 'Planner tool'.
+    guard value: ((STONJSON fromString: (RwRowboatSession historyFor: call query: Dictionary new)) at: 'state') = 'unavailable'
+        value: 'Planner history'.
+    decision := { 'mode' -> 'discussion'. 'order' -> #(2 1) copy. 'rounds' -> 2 } asDictionary.
+    { (decision copy at: 'order' put: #(1 1); yourself). (decision copy at: 'order' put: #(1 3); yourself).
+        (decision copy at: 'mode' put: 'independent'; yourself). (decision copy at: 'rounds' put: 5; yourself).
+        (decision copy at: 'mode' put: 'unknown'; yourself). 'ok' } do: [ :bad |
+        guard value: ([ call return: bad. false ] on: Error do: [ :ex | true ]) value: 'Bad plan accepted' ].
+    guard value: (call return: decision) value: 'Plan acknowledgment'.
+    result := dispatch value: 'poll'.
+    (decision at: 'order') at: 1 put: 9.
+    guard value: ((result at: 'plan') at: 'order') = #(2 1) value: 'Lost plan'.
+    guard value: (dispatch value: 'plan') = result value: 'Mutable plan'.
+    guard value: (report value: job value: 'done' value: 'planning') value: 'Plan worker end'.
+    guard value: (poll value: 'release') = 'released' value: 'Plan release'.
+    request at: 'id' put: 'ABC01'; at: 'input' put: data ] value.
 answer value: nil value: 'first'.
 request at: 'id' put: 'ABC02'.
 data at: 'rowboatGuides' put: { 'topics' -> 'stale' } asDictionary.
@@ -227,8 +258,9 @@ request at: 'id' put: 'ABC06'.
     guard value: (poll value: 'release') = 'released' value: 'Cancelled turn retained' ] value.
 "The same recipient list must survive repeated polls and caller-side changes.
 Even a stale roster must not let a DM address someone else (2026-12-31)."
-#('shared' 'direct') do: [ :kind | | call text ids reply result |
-    data at: 'kind' put: kind.
+#('shared' 'direct' 'coordinated') do: [ :kind | | call text ids reply result |
+    data at: 'kind' put: (kind = 'coordinated' ifTrue: [ 'shared' ] ifFalse: [ kind ]).
+    kind = 'coordinated' ifTrue: [ data at: 'coordination' put: { 'phase' -> 'draft' } asDictionary ].
     request at: 'id' put: 'targets', kind.
     guard value: (poll value: 'start') = 'queued' value: 'Structured reply fixture'.
     job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
@@ -237,19 +269,20 @@ Even a stale roster must not let a DM address someone else (2026-12-31)."
     text := '请核对' copy.
     ids := { 'member3' copy. 'member2'. 'member3' }.
     reply := { 'text' -> text. 'mentionIds' -> ids } asDictionary.
-    kind = 'direct' ifTrue: [
-        guard value: ([ call return: reply. false ] on: Error do: [ :ex | true ]) value: 'DM addressed the roster'.
+    kind ~= 'shared' ifTrue: [
+        guard value: ([ call return: reply. false ] on: Error do: [ :ex | true ]) value: 'Unexpected handoff'.
         reply at: 'mentionIds' put: #() ].
     guard value: (call return: reply) value: 'Structured answer'.
     text at: 1 put: $X.
     ids first at: 1 put: $X.
     result := dispatch value: 'poll'.
     guard value: (result at: 'text') = '请核对' value: 'Mutable reply text'.
-    guard value: (result at: 'mentionIds') = (kind = 'direct' ifTrue: [ #() ] ifFalse: [ #('member3' 'member2') ])
+    guard value: (result at: 'mentionIds') = (kind ~= 'shared' ifTrue: [ #() ] ifFalse: [ #('member3' 'member2') ])
         value: 'Reply recipients'.
     guard value: (dispatch value: 'poll') = result value: 'Reconnected reply'.
     guard value: (report value: job value: 'done' value: 'third') value: 'Reply worker end'.
     guard value: (poll value: 'release') = 'released' value: 'Reply release' ].
+data removeKey: 'coordination'.
 "The transcription credential must never allow work to be queued, and vice versa.
 Use a deterministic recognizer in this disposable image only (2026-12-30)."
 [ | voice wav sendVoice audio id packet update start |
@@ -309,4 +342,4 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
-'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
+'PASS isolated Rewire dispatch, read-only decisions, bounded rounds, coordinated and ordinary replies, scoped guides, tools, write deduplication, history, 300 ms to 60 s transcription, separate credentials and no early invocation'
