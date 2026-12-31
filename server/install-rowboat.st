@@ -1,6 +1,6 @@
 "Optional Rowboat adapter. Preserve any site-local handlers such as Logseq
 when enabling the adapter in an already running image (2026-12-30)."
-| root definitions loader file live anchor fragment entry |
+| root definitions loader file live anchor fragment entry legacy |
 root := Smalltalk imageDirectory parent / 'server' / 'tonel'.
 loader := MCPackageLoader new.
 #(RwRowboatInvocation RwRowboatSession) do: [ :name |
@@ -10,6 +10,11 @@ loader := MCPackageLoader new.
         old := def actualClass compiledMethodAt: def selector ifAbsent: [ nil ].
         (old isNil or: [ old sourceCode withUnixLineEndings ~= def source withUnixLineEndings ])
             ifTrue: [ def actualClass compile: def source classified: def category ] ] ].
+"Older running images also have the per-call planner on the topic wrapper.
+Remove only our old entry point after loading its replacement (2026-12-31)."
+legacy := (Smalltalk globals at: #RwRowboatSession) compiledMethodAt: #decideInSpace: ifAbsent: [ nil ].
+(legacy notNil and: [ legacy sourceCode includesSubstring: 'selector: #planInRowboat:' ])
+    ifTrue: [ legacy methodClass removeSelector: legacy selector ].
 live := (RwMcpServer >> #browserRequest:secure:) sourceCode withUnixLineEndings.
 (live includesSubstring: 'rowboat-agent-v1') ifFalse: [
     file := TonelParser parseString: (root / 'Rewire-MCP' / 'RwMcpServer.class.st') contents.
