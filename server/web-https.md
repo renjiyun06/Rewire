@@ -190,9 +190,29 @@ Rowboat 在消息发送前可以单独请求语音转录。Harbor 使用同机 H
 
 运行中的 Rowboat 调用可以按需读取文字历史、话题详情、讨论目录和指定消息的派发状态。求值 `RwRowboatSession historyFor: (Rewire call: '本轮编号') query: '{}'` 查询当前话题。首次返回 `pending`，连接器在原有 `poll` 中领取并用 `history` 送回查询结果，再次求值同一表达式读取结果。每次调用只保留一个未读查询，换查询会使上次的回执失效。读完、取消或结束后不能再取该结果。查询不占用求值通道等待网络，也不要求增加端口或在执行节点部署成员密钥。
 
-查询说明随 `answerInSpace:` 提供给会话。连接器每轮附上当前标题、话题类型、点名信息、上下文是否截断和可用查询。使用 `details` 读取话题详情，`topics` 查找正式讨论标题，`deliveries` 核实单条消息的派发和可见回复。回答状态问题时，只有已关联且仍可见的回复可以按消息编号核对。历史调用可能缺少关联。
+连接器每轮附上当前标题、话题类型、点名信息、上下文是否截断和可用查询。群聊仅限本空间，私聊仅限当前对话及应用户要求查询的双方共同加入的共享空间。智能体转交仅限当前话题。原 Rewire 会话、静态目录和已结束的调用均不能通过该入口查询。
 
-群聊仅限本空间，私聊仅限当前对话及应用户要求查询的双方共同加入的共享空间。智能体转交仅限当前话题。原 Rewire 会话、静态目录和已结束的调用均不能通过该入口查询。
+### 会话如何找到协作指南
+
+`RwRowboatSession >> answerInSpace:` 的方法注释说明每轮都要遵循的规则。服务端在发起每一次 `replyInRowboat:` 时，把简短的 `rowboatGuides` 目录放进消息实参。新讨论和接续讨论使用相同的入口。无需修改节点约定或安装文件。闲聊直接回答，涉及具体操作时按 `topics` 的场景说明选择指南。
+
+在当前 Rowboat 调用中，下面两段分别求值。第一段提取目录，第二段读取交接指南。
+
+```smalltalk
+| call |
+call := Rewire call: '本轮编号'.
+(STONJSON fromString: call message arguments first) at: 'rowboatGuides'
+```
+
+```smalltalk
+| call |
+call := Rewire call: '本轮编号'.
+RwRowboatSession guide: #handoff for: call
+```
+
+`handoff` 说明交接和回传，`deliveries` 核实派发及可见回复，`history` 查原话和讨论，`messages` 处理额外发帖和话题管理。`files`、`tasks`、`calendar` 分别说明文件、任务和日程，`tools` 说明工具发现、写入回执和外部审批。需要收回结果时，发起方应在交接消息中明确请对方完成后在原讨论点名回传，再交回本轮。只在收到实际结果并核实后汇总。指南本身不会派发请求或创建后台监听。
+
+读取指南直接返回文字，不占用连接器的工具或历史查询。未知名称返回 `invalid`，非 Rowboat 调用、取消或结束后返回 `closed`。指南不能改变访问范围或授予写权限。维护时在 `guideEntries` 登记名称、适用情形和读取方法，用隔离镜像运行 `server/test-rowboat-agent.st`，再按上面的安装方式更新适配器。
 
 ### 会话调用 Rowboat 工具
 

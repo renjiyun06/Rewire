@@ -19,7 +19,8 @@ token := (UUID new asString copyWithout: $-), (UUID new asString copyWithout: $-
 sourceKey := owner id asString.
 data := { 'spaceId' -> 'space1'. 'threadRootId' -> 'topic1'. 'agentId' -> 'member1'.
     'discussion' -> { 'kind' -> 'discussion'. 'title' -> 'AI对数学的影响' } asDictionary.
-    'historyViews' -> #('details' 'topics' 'deliveries' 'thread' 'message').
+    'historyViews' -> #('details' 'topics' 'deliveries' 'thread' 'message' 'inspect').
+    'rowboatTools' -> { 'count' -> 101 } asDictionary.
     'teammates' -> #(). 'request' -> '请检查这段文字' } asDictionary.
 request := { 'id' -> 'ABC01'. 'sessionId' -> sourceKey. 'input' -> data } asDictionary.
 send := [ :action :credential | | req |
@@ -54,6 +55,36 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
         value: 'Call protocol'.
     guard value: ((STONJSON fromString: call message arguments first) at: 'request') = '请检查这段文字' value: 'Encoding'.
     guard value: (((STONJSON fromString: call message arguments first) at: 'discussion') at: 'title') = 'AI对数学的影响' value: 'Discussion title missing'.
+    "The same check runs for fresh and resumed threads, including a stale
+    directory supplied on the second start (2026-12-31)."
+    [ | input directory topics pages guide response |
+        input := STONJSON fromString: call message arguments first.
+        directory := input at: 'rowboatGuides'.
+        topics := directory at: 'topics'.
+        guard value: (directory at: 'example') = 'RwRowboatSession guide: #handoff for: call' value: 'Missing guide lookup'.
+        guard value: (call caller method sourceCode includesSubstring: 'rowboatGuides') value: 'No discovery instruction'.
+        guard value: (input at: 'rowboatTools') = (data at: 'rowboatTools') value: 'Changed tool summary'.
+        guard value: (topics keys asSet = #('handoff' 'deliveries' 'history' 'messages' 'files' 'tasks' 'calendar' 'tools') asSet)
+            value: 'Wrong guide directory'.
+        pages := Set new.
+        topics keysAndValuesDo: [ :name :cue |
+            guide := RwRowboatSession guide: name for: call.
+            guard value: (cue isString and: [ cue notEmpty and: [ cue size < 80 ] ]) value: 'Expected a short guide cue'.
+            guard value: (guide isString and: [ guide size > 120 and: [ guide includesSubstring: 'call' ] ]) value: name.
+            guard value: (call message arguments first includesSubstring: guide lines first) not value: 'Full guide in payload'.
+            guard value: (guide = (RwRowboatSession guide: name asSymbol for: call)) value: 'Symbol lookup'.
+            pages add: guide ].
+        guard value: pages size = topics size value: 'Duplicate guide'.
+        guide := RwRowboatSession guide: #handoff for: call.
+        guard value: ((guide includesSubstring: 'mention') and: [ guide includesSubstring: '不要在本轮等待' ]) value: 'Handoff'.
+        guide at: 1 put: $X.
+        guard value: (RwRowboatSession guide: #handoff for: call) first ~= $X value: 'Shared guide modified'.
+        { #process:. 'toolsFor:'. 'unknown'. nil. 0 } do: [ :bad |
+            response := STONJSON fromString: (RwRowboatSession guide: bad for: call).
+            guard value: (response at: 'state') = 'invalid' value: 'Unknown name accepted' ].
+        response := STONJSON fromString: (RwRowboatSession guide: #history for: owner).
+        guard value: (response at: 'state') = 'closed' value: 'Non-invocation accepted'.
+        guard value: ((dispatch value: 'poll') includesKey: 'toolToken') not value: 'Guide started a tool' ] value.
     read := [ :spec | STONJSON fromString: (RwRowboatSession historyFor: call query: spec) ].
     guard value: ((read value: '[]') at: 'state') = 'invalid' value: 'Malformed history'.
     guard value: ((read value: '{}') at: 'state') = 'pending' value: 'History must yield'.
@@ -69,6 +100,7 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
         request at: 'input' put: packet.
         [ guard value: (poll value: 'history') = 'working' value: 'Unexpected read state' ]
             ensure: [ request at: 'input' put: data ] ].
+    guard value: ((RwRowboatSession guide: #history for: call) includesSubstring: 'moreAt') value: 'No guide during history'.
     deliver value: first value: '{"state":"old"}'.
     guard value: ((read value: query) at: 'state') = 'pending' value: 'Stale history'.
     deliver value: latest value: '{"state":"ready","messages":["原话"]}'.
@@ -101,6 +133,7 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
         guard value: (readState value: tools value) = 'pending' value: 'Duplicate queue'.
         guard value: (readState value: write value) = 'busy' value: 'Pending tool replaced'.
         tokenId := (dispatch value: 'poll') at: 'toolToken'.
+        guard value: ((RwRowboatSession guide: #tools for: call) includesSubstring: 'uncertain') value: 'No guide during tool'.
         guard value: ((dispatch value: 'poll') at: 'toolToken') = tokenId value: 'Lost poll'.
         guard value: ((claim value: 'stale') includesKey: 'toolRequest') not value: 'Stale token'.
         guard value: (((claim value: tokenId) at: 'toolRequest') at: 'name') = 'tools' value: 'Claim'.
@@ -134,6 +167,7 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
         guard value: ((dispatch value: 'poll') includesKey: 'toolToken') not value: 'Write replay' ] value.
     guard value: (call return: '测试完成') value: 'No acknowledgment'.
     guard value: ((STONJSON fromString: (RwRowboatSession toolsFor: call)) at: 'state') = 'closed' value: 'Tools after completion'.
+    guard value: ((STONJSON fromString: (RwRowboatSession guide: #handoff for: call)) at: 'state') = 'closed' value: 'Guide after completion'.
     guard value: (RwRowboatSession toolResultFor: call) isNil value: 'Result after completion'.
     guard value: ((dispatch value: 'poll') at: 'alreadyPosted') value: 'Double answer'.
     guard value: ((read value: query) at: 'state') = 'closed' value: 'History after completion'.
@@ -147,7 +181,9 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
 guard value: (send value: 'start' value: '') statusLine code = 403 value: 'Missing gateway credential accepted'.
 answer value: nil value: 'first'.
 request at: 'id' put: 'ABC02'.
+data at: 'rowboatGuides' put: { 'topics' -> 'stale' } asDictionary.
 answer value: 'first' value: 'first'.
+data removeKey: 'rowboatGuides'.
 request at: 'id' put: 'ABC03'.
 data at: 'threadRootId' put: 'topic2'.
 answer value: nil value: 'second'.
@@ -158,6 +194,18 @@ request at: 'id' put: 'ABC05'.
 guard value: (poll value: 'start') = 'queued' value: 'Cancellation fixture'.
 guard value: (poll value: 'cancel') = 'cancelled' value: 'Cancellation failed'.
 guard value: owner turns isEmpty value: 'Wrote private history'.
+request at: 'id' put: 'ABC06'.
+[ | call |
+    guard value: (poll value: 'start') = 'queued' value: 'Running cancellation fixture'.
+    job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
+    guard value: (report value: job value: 'started' value: 'third') value: 'Start before cancellation'.
+    call := Rewire call: ((job at: 'call') at: 'id').
+    guard value: ((RwRowboatSession guide: #tasks for: call) includesSubstring: 'in_review') value: 'Guide before cancel'.
+    guard value: (poll value: 'cancel') = 'cancelled' value: 'Running cancel'.
+    guard value: ((STONJSON fromString: (RwRowboatSession guide: #tasks for: call)) at: 'state') = 'closed'
+        value: 'Guide after cancellation'.
+    guard value: (report value: job value: 'done' value: 'third') not value: 'Accepted result after cancellation'.
+    guard value: (poll value: 'release') = 'released' value: 'Cancelled turn retained' ] value.
 "The transcription credential must never allow work to be queued, and vice versa.
 Use a deterministic recognizer in this disposable image only (2026-12-30)."
 [ | voice wav sendVoice audio id packet update start |
@@ -217,4 +265,4 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
-'PASS isolated Rewire dispatch, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
+'PASS isolated Rewire dispatch, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
