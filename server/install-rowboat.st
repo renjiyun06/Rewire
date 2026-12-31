@@ -10,11 +10,15 @@ loader := MCPackageLoader new.
         old := def actualClass compiledMethodAt: def selector ifAbsent: [ nil ].
         (old isNil or: [ old sourceCode withUnixLineEndings ~= def source withUnixLineEndings ])
             ifTrue: [ def actualClass compile: def source classified: def category ] ] ].
-"Older running images also have the per-call planner on the topic wrapper.
-Remove only our old entry point after loading its replacement (2026-12-31)."
-legacy := (Smalltalk globals at: #RwRowboatSession) compiledMethodAt: #decideInSpace: ifAbsent: [ nil ].
-(legacy notNil and: [ legacy sourceCode includesSubstring: 'selector: #planInRowboat:' ])
-    ifTrue: [ legacy methodClass removeSelector: legacy selector ].
+"In-place upgrades can still have either of the former planning paths.
+Retire only those adapter methods, leaving site-local extensions alone (2026-12-31)."
+legacy := [ :class :selector :marker | | method |
+    method := class compiledMethodAt: selector ifAbsent: [ nil ].
+    (method notNil and: [ method sourceCode includesSubstring: marker ])
+        ifTrue: [ class removeSelector: selector ] ].
+legacy value: (Smalltalk globals at: #RwRowboatSession) value: #decideInSpace: value: 'selector: #planInRowboat:'.
+legacy value: (Smalltalk globals at: #RwRowboatSession) class value: #ask:toPlan: value: 'selector: #planInRowboat:'.
+legacy value: (Smalltalk globals at: #RwRowboatInvocation) value: #checkedPlan: value: 'order 要按发言顺序'.
 live := (RwMcpServer >> #browserRequest:secure:) sourceCode withUnixLineEndings.
 (live includesSubstring: 'rowboat-agent-v1') ifFalse: [
     file := TonelParser parseString: (root / 'Rewire-MCP' / 'RwMcpServer.class.st') contents.

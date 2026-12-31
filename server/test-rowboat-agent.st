@@ -1,5 +1,5 @@
 "Offline only. A simulated object-v1 node receives work without calling a model."
-| machine peer base relay guard owner server token send request dispatch report poll answer plan job data sourceKey |
+| machine peer base relay guard owner server token send request dispatch report poll answer job data sourceKey |
 ((Smalltalk imagePath endsWith: '/sandbox/workbench/Rewire.image') and: [ RwMcpServer status = 'Rewire MCP stopped' ])
     ifFalse: [ self error: 'Isolated image required' ].
 guard := [ :ok :msg | ok ifFalse: [ self error: msg ] ].
@@ -11,6 +11,7 @@ base := { 'op'->'hello'. 'agent'->'A'. 'machine'->machine.
     'instance'->(UUID new asString copyWithout: $-). 'version'->'0.36.2'. 'ready'->true. 'protocol'->'object-v1' } asDictionary.
 guard value: ((relay handle: base from: peer) at: 'ok') value: 'Registration'.
 owner := (relay nodeForAgent: 'A') mainSession.
+owner bindThread: 'private-thread'.
 server := RwMcpServer new.
 token := (UUID new asString copyWithout: $-), (UUID new asString copyWithout: $-).
 (Smalltalk imageDirectory / 'web' / 'rowboat-connector.sha256') writeStreamDo: [ :s |
@@ -53,9 +54,9 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     call := Rewire call: ((job at: 'call') at: 'id').
     guard value: (poll value: 'poll') = 'working' value: 'Status'.
     guard value: (call textExpected not and: [ call asynchronous ]) value: 'Wrong reply type'.
-    guard value: call session ~~ owner value: 'A public answer ran on the host thread'.
     guard value: (call message selector = #replyInRowboat: and: [call caller method selector = #answerInSpace:])
         value: 'Call protocol'.
+    guard value: call session ~~ owner value: 'Public turn used the original Rewire session'.
     guard value: ((STONJSON fromString: call message arguments first) at: 'request') = '请检查这段文字' value: 'Encoding'.
     guard value: (((STONJSON fromString: call message arguments first) at: 'discussion') at: 'title') = 'AI对数学的影响' value: 'Discussion title missing'.
     "The same check runs for fresh and resumed threads, including a stale
@@ -198,47 +199,15 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: owner isIdle value: 'Duplicate job'.
     guard value: owner threadId = 'private-thread' value: 'Private conversation changed' ].
 guard value: (send value: 'start' value: '') statusLine code = 403 value: 'Missing gateway credential accepted'.
-"The first member hosts on its original session, even when it has no
-thread yet. Public replies continue on their topic threads (2026-12-31)."
-plan := [ :identifier :expectedThread | | call decision json result |
-    request at: 'id' put: identifier.
-    request at: 'input' put: (data copy at: 'participants' put: #('A' 'B');
-        at: 'title' put: '协作'; at: 'context' put: { { 'text' -> '前一轮' } asDictionary }; yourself).
-    guard value: (poll value: 'plan') = 'queued' value: 'Plan not queued'.
-    guard value: (poll value: 'plan') = 'queued' value: 'Repeated plan'.
-    job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
-    guard value: ((job at: 'call') at: 'thread') = expectedThread value: 'Wrong host thread'.
-    guard value: (report value: job value: 'started' value: 'private-thread') value: 'Plan start'.
-    call := Rewire call: ((job at: 'call') at: 'id').
-    guard value: call session == owner value: 'Planner received a substitute session'.
-    guard value: owner threadId = 'private-thread' value: 'The first decision did not bind the host'.
-    guard value: call message selector = #planInRowboat: value: 'Plan selector'.
-    json := STONJSON fromString: call message arguments first.
-    guard value: (json at: 'participants') = #('A' 'B') value: 'Plan roster'.
-    guard value: (json keys asSet = #('participants' 'request' 'title' 'context') asSet) value: 'Unexpected planning inputs'.
-    guard value: ((json at: 'context') first at: 'text') = '前一轮' value: 'Missing public context'.
-    guard value: ((STONJSON fromString: (RwRowboatSession toolsFor: call)) at: 'state') = 'closed' value: 'Planner tool'.
-    guard value: ((STONJSON fromString: (RwRowboatSession historyFor: call query: Dictionary new)) at: 'state') = 'unavailable'
-        value: 'Planner history'.
-    decision := { 'mode' -> 'discussion'. 'order' -> #(2 1) copy. 'rounds' -> 2 } asDictionary.
-    { (decision copy at: 'order' put: #(1 1); yourself). (decision copy at: 'order' put: #(1 3); yourself).
-        (decision copy at: 'mode' put: 'independent'; yourself). (decision copy at: 'rounds' put: 5; yourself).
-        (decision copy at: 'mode' put: 'unknown'; yourself).
-        (decision copy at: 'text' put: 'extra prose'; yourself). 'ok' } do: [ :bad |
-        guard value: ([ call return: bad. false ] on: Error do: [ :ex | true ]) value: 'Bad plan accepted' ].
-    guard value: (call return: decision) value: 'Plan acknowledgment'.
-    result := dispatch value: 'poll'.
-    (decision at: 'order') at: 1 put: 9.
-    guard value: ((result at: 'plan') at: 'order') = #(2 1) value: 'Lost plan'.
-    guard value: (dispatch value: 'plan') = result value: 'Mutable plan'.
-    guard value: (report value: job value: 'done' value: 'private-thread') value: 'Plan worker end'.
-    guard value: (poll value: 'release') = 'released' value: 'Plan release'.
-    guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Duplicate work or chat transcript changed'.
-    request at: 'input' put: data ].
-plan value: 'Plan01' value: nil.
-request at: 'id' put: 'ABC01'.
+"An obsolete connector must not be able to start a private host call.
+The first real turn still opens its own topic thread (2026-12-31)."
+request at: 'input' put: (data copy at: 'participants' put: #('A' 'B'); yourself).
+guard value: (poll value: 'plan') = 'invalid' value: 'Unexpected planning operation'.
+guard value: (poll value: 'poll') = 'missing' value: 'Hidden planning request'.
+guard value: (owner isIdle and: [ owner threadId = 'private-thread' and: [ owner turns isEmpty ] ])
+    value: 'Planning touched the original session'.
+request at: 'input' put: data.
 answer value: nil value: 'first'.
-plan value: 'Plan02' value: 'private-thread'.
 request at: 'id' put: 'ABC02'.
 data at: 'rowboatGuides' put: { 'topics' -> 'stale' } asDictionary.
 answer value: 'first' value: 'first'.
@@ -267,9 +236,8 @@ request at: 'id' put: 'ABC06'.
     guard value: (poll value: 'release') = 'released' value: 'Cancelled turn retained' ] value.
 "The same recipient list must survive repeated polls and caller-side changes.
 Even a stale roster must not let a DM address someone else (2026-12-31)."
-#('shared' 'direct' 'coordinated') do: [ :kind | | call text ids reply result |
-    data at: 'kind' put: (kind = 'coordinated' ifTrue: [ 'shared' ] ifFalse: [ kind ]).
-    kind = 'coordinated' ifTrue: [ data at: 'coordination' put: { 'phase' -> 'draft' } asDictionary ].
+#('shared' 'direct') do: [ :kind | | call text ids reply result |
+    data at: 'kind' put: kind.
     request at: 'id' put: 'targets', kind.
     guard value: (poll value: 'start') = 'queued' value: 'Structured reply fixture'.
     job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
@@ -278,20 +246,19 @@ Even a stale roster must not let a DM address someone else (2026-12-31)."
     text := '请核对' copy.
     ids := { 'member3' copy. 'member2'. 'member3' }.
     reply := { 'text' -> text. 'mentionIds' -> ids } asDictionary.
-    kind ~= 'shared' ifTrue: [
-        guard value: ([ call return: reply. false ] on: Error do: [ :ex | true ]) value: 'Unexpected handoff'.
+    kind = 'direct' ifTrue: [
+        guard value: ([ call return: reply. false ] on: Error do: [ :ex | true ]) value: 'DM addressed the roster'.
         reply at: 'mentionIds' put: #() ].
     guard value: (call return: reply) value: 'Structured answer'.
     text at: 1 put: $X.
     ids first at: 1 put: $X.
     result := dispatch value: 'poll'.
     guard value: (result at: 'text') = '请核对' value: 'Mutable reply text'.
-    guard value: (result at: 'mentionIds') = (kind ~= 'shared' ifTrue: [ #() ] ifFalse: [ #('member3' 'member2') ])
+    guard value: (result at: 'mentionIds') = (kind = 'direct' ifTrue: [ #() ] ifFalse: [ #('member3' 'member2') ])
         value: 'Reply recipients'.
     guard value: (dispatch value: 'poll') = result value: 'Reconnected reply'.
     guard value: (report value: job value: 'done' value: 'third') value: 'Reply worker end'.
     guard value: (poll value: 'release') = 'released' value: 'Reply release' ].
-data removeKey: 'coordination'.
 "The transcription credential must never allow work to be queued, and vice versa.
 Use a deterministic recognizer in this disposable image only (2026-12-30)."
 [ | voice wav sendVoice audio id packet update start |
@@ -351,4 +318,4 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
         guard value: ((update value: 'poll') at: 'state') = 'missing' value: 'Transcript retained' ].
     guard value: (owner isIdle and: [ owner turns isEmpty ]) value: 'Transcription triggered a session'
 ] value.
-'PASS original host identity, first and resumed host thread, separate topic replies, read-only decisions, bounded rounds, scoped guides, tools, write deduplication, history, 300 ms to 60 s transcription and separate credentials'
+'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, 300 ms to 60 s transcription, separate credentials and no early invocation'
