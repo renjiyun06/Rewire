@@ -68,9 +68,9 @@ pub(super) fn example(s: &mut Desktop, name: &str) {
         }))
         .unwrap(),
     );
-    s.bind_transcript(None);
+    s.bind_transcript();
     if paused {
-        s.show_transcript(true);
+        s.show_queue();
     }
 }
 

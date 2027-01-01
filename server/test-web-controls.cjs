@@ -27,6 +27,11 @@ const fixture=async narrow=>{
     assert.equal(url,"/node/sessions");assert.equal(init.headers["X-Rewire-View"],"chat-controls-v1");
     const id=init.headers["X-Rewire-Session"];
     const packet=init.body&&JSON.parse(init.body);
+    if(packet?.op==="web-journal"){
+      assert.ok(writable&&!narrow);
+      const projection=packet.projection==="activity"?{projection:"activity",more:false}:{};
+      return {ok:true,json:async()=>({id,ok:true,rows:[],...projection})};
+    }
     if(packet){
       post.push(packet);
       assert.equal(packet.binding,binding(id));
@@ -71,6 +76,14 @@ const fixture=async narrow=>{
     const statusId="phone-processing";
     assert.equal($(statusId).hidden,false);
     click("show-calls");assert.equal($("call-count").textContent,"1");
+    if(!narrow){
+      assert.deepEqual(Array.from($("call-queue").querySelectorAll("[role=tab]"),b=>b.id),
+        ["journal-activity","journal-all","journal-queue"]);
+      assert.equal($("journal-activity").getAttribute("aria-selected"),"true");
+      assert.equal($("queue-rows").hidden,true);
+      click("journal-queue");
+    }
+    assert.equal($("queue-rows").hidden,false);
     assert.equal($("queue-rows").children.length,2);
     assert.match($("queue-rows").textContent,/排队 1.*second/);
     key($("show-calls"),"Escape");assert.equal($("call-queue").hidden,true);
@@ -162,6 +175,11 @@ const fixture=async narrow=>{
     writable=false;await refresh();
     assert.equal($("appearance-save").disabled,true);
     click("appearance-close");
+    click("show-calls");
+    assert.equal($("call-queue").querySelectorAll("[role=tab]").length,0);
+    assert.equal($("show-journal").hidden,true);
+    assert.equal($("queue-rows").hidden,false);
+    click("hide-calls");
     hostMenu();
     assert.deepEqual([...$("group-menu").querySelectorAll("button:not([hidden])")].map(b=>b.dataset.command),["host-status"]);
     hostMenu();
@@ -209,6 +227,19 @@ const fixture=async narrow=>{
     control.busy=false;await refresh();click("reset-options");click("save-options");await tick();
     assert.ok(!$("fast").hidden&&!$("fast-divider").hidden);assert.equal($("fast").textContent,"Fast 关");
     assert.equal(epoch,2);assert.deepEqual(post.at(-1).settings,current);assert.deepEqual(errors,[]);
+    const oc="openrouter/z-ai/glm-5.3:free";
+    execution.options.push({executor:"opencode",id:oc,efforts:["default","low"],fast:false});
+    await refresh();click("model");click("executors");
+    assert.equal($("option-2").textContent,"OpenCode");click("option-2");
+    if(!narrow){assert.equal($("back-options").textContent,"厂商");click("option-0")}
+    assert.equal($("option-0").textContent,narrow?oc:"z-ai/glm-5.3:free");click("option-0");
+    assert.equal($("executors").title,"OpenCode");assert.equal($("models").title,oc);
+    assert.equal($("efforts").title,"默认");assert.equal($("switch-fast"),null);
+    click("save-options");await tick();
+    assert.deepEqual(post.at(-1).settings,{executor:"opencode",model:oc,effort:"default",fast:false});
+    assert.equal($("model-title").textContent,"glm-5.3:free");
+    assert.match($("model").dataset.tip,/^OpenCode，模型 openrouter\/z-ai/);
+    assert.equal(epoch,3);assert.deepEqual(errors,[]);
   }finally{w.close()}
 };
 (async()=>{await fixture(false);await fixture(true);console.log("PASS desktop and mobile chat controls, queue, sidebar, capability changes, draft isolation, late poll and read-only mode")})().catch(e=>{console.error(e);process.exitCode=1});

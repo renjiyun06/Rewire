@@ -1,9 +1,10 @@
+const activityGlyph={read:"file",edit:"edit",search:"search",command:"shell",tool:"tool",note:"note",plan:"plan",context:"context",think:"brain"};
+const activityGroup={read:"读取",edit:"修改文件",search:"搜索",command:"执行命令",tool:"调用工具"};
 // Web clients only receive remote summaries for the selected call.
 function createActivity(){
   const row=el("phone-progress"),toggle=el("phone-progress-toggle"),title=el("phone-headline");
   const clock=el("phone-elapsed"),steps=el("phone-steps"),latest=el("phone-latest");
-  const glyph={read:"file",edit:"edit",search:"search",command:"shell",tool:"tool",note:"note",plan:"plan",context:"context",think:"brain"};
-  const group={read:"读取",edit:"修改文件",search:"搜索",command:"执行命令",tool:"调用工具"};
+  const glyph=activityGlyph,group=activityGroup;
   const expanded=new Set();
   let live=null,buttonKey="",headlineKey="",nextTitle=0,roll,following=true;
 

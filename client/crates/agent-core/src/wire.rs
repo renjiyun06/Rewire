@@ -9,6 +9,8 @@ use std::sync::{
 };
 use std::time::Duration;
 
+#[cfg(any(feature = "desktop", test))]
+pub mod history;
 mod outline;
 pub mod projects;
 pub use outline::{Change, Edge, Folder, FolderTarget, LayoutRequest, Outline};
@@ -47,6 +49,8 @@ pub struct Wire {
     base: String,
     http: ureq::Agent,
     multi: Arc<AtomicBool>,
+    open_code: Arc<AtomicBool>,
+    journal: Arc<AtomicBool>,
 }
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +70,8 @@ impl Call {
 }
 #[derive(Deserialize, Debug, Clone)]
 pub struct Lease {
+    #[serde(default)]
+    pub journal: Option<String>,
     #[serde(default)]
     pub resume: bool,
     // Optional routing metadata, never part of the Codex notification or a receipt.
@@ -148,6 +154,8 @@ pub struct Group {
     pub project_binding: Option<String>,
     #[serde(default, rename = "projectRead")]
     pub project_read: bool,
+    #[serde(default, rename = "projectDownload")]
+    pub project_download: bool,
     #[serde(default)]
     pub outline: Option<Outline>,
     #[serde(default, rename = "agentVersion")]
@@ -614,6 +622,8 @@ impl Wire {
             base: format!("http://{endpoint}"),
             http,
             multi: Arc::new(AtomicBool::new(false)),
+            open_code: Arc::new(AtomicBool::new(false)),
+            journal: Arc::new(AtomicBool::new(false)),
         }
     }
     fn post(&self, path: &str, data: Value, timeout: Duration) -> Result<Value> {
@@ -771,15 +781,34 @@ impl Wire {
         }
         Ok(r)
     }
+    pub fn has_journal(&self) -> bool {
+        self.journal.load(Ordering::Acquire)
+    }
+    pub(crate) fn journal_origin(&self) -> &str {
+        &self.base
+    }
     pub fn multi_executor(&self) -> bool {
         self.multi.load(Ordering::Acquire)
     }
+    pub(crate) fn open_code(&self) -> bool {
+        self.open_code.load(Ordering::Acquire)
+    }
     pub fn register(&self, machine: &str, models: Option<&[Model]>) -> Result<()> {
         // Keep the original catalogue and lease envelope usable by v1 peers.
-        let (codex, pi): (Vec<_>, Vec<_>) = models
-            .unwrap_or_default()
-            .iter()
-            .partition(|m| m.executor == Executor::Codex);
+        let mut codex = Vec::new();
+        let mut pi = Vec::new();
+        let mut open_code = Vec::new();
+        for model in models.unwrap_or_default() {
+            match model.executor {
+                Executor::Codex => codex.push(model),
+                Executor::Pi => pi.push(model),
+                Executor::OpenCode => open_code.push(model),
+            }
+        }
+        ensure!(
+            open_code.is_empty() || self.open_code(),
+            "服务端尚未启用 OpenCode"
+        );
         ensure!(pi.is_empty() || self.multi_executor(), "服务端尚未启用 Pi");
 
         let response = self.op(
@@ -787,17 +816,26 @@ impl Wire {
             json!({"version":VERSION,"machine":machine,"ready":models.is_some(),"protocol":PROTOCOL,
                 "executionVersion":1,"executorVersion":1,"sessionControl":1,
                 "sessionPin":u8::from(cfg!(feature = "desktop")),
-                "sessionGroups":u8::from(cfg!(feature = "desktop")),"activityVersion":1,"hostVersion":1,
+                "sessionGroups":u8::from(cfg!(feature = "desktop")),"activityVersion":1,"journalVersion":1,"hostVersion":1,
                 "replyFilesVersion":1,"publicationRoot":crate::publication::base(),
-                "projectVersion":1,"projectReadVersion":1,"projectGroups":u8::from(cfg!(feature = "desktop")),
-                "models":codex,"piModels":pi}),
+                "projectVersion":1,"projectReadVersion":1,"projectDownloadVersion":1,
+                "projectGroups":u8::from(cfg!(feature = "desktop")),
+                "models":codex,"piModels":pi,"openCodeVersion":1,"openCodeModels":open_code}),
         )?;
         if response["protocol"] != PROTOCOL || response["executionVersion"] != 1 {
             self.leave();
             bail!("请将 Rewire 服务端升级到 v0.9.0 或更高版本");
         }
+        self.journal
+            .store(response["journalVersion"] == 1, Ordering::Release);
         let multi = response["executorVersion"] == 1;
         self.multi.store(multi, Ordering::Release);
+        self.open_code
+            .store(multi && response["openCodeVersion"] == 1, Ordering::Release);
+        ensure!(
+            open_code.is_empty() || self.open_code(),
+            "服务端 OpenCode 协议已变化"
+        );
         ensure!(pi.is_empty() || multi, "服务端执行器协议已变化");
         Ok(())
     }

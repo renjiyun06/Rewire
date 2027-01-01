@@ -9,6 +9,7 @@ use std::{
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 use zeroize::Zeroizing;
 pub mod chats;
+pub mod download;
 
 const CA: &[u8] = include_bytes!("../../../../server/nginx/public/rewire-ca.pem");
 const CHECK: Duration = Duration::from_secs(30);
@@ -22,6 +23,11 @@ pub struct Identity {
 pub enum Command {
     Login(u64, String, SecretString),
     Chat(u64, chats::Query),
+    Download(
+        u64,
+        download::Request,
+        std::sync::mpsc::SyncSender<download::Response>,
+    ),
     Logout,
 }
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -215,6 +221,21 @@ pub fn run(
             let Ok(cmd) = rx.recv() else { break };
             cmd
         };
+        if let Command::Download(attempt, request, sender) = cmd {
+            if let Some((id, active)) = &session
+                && *id == attempt
+                && let Ok(w) = &web
+            {
+                let result = w.download(active, &request);
+                let expired = matches!(result, Err(download::EXPIRED));
+                let _ = sender.send(result);
+                if expired {
+                    session = None;
+                    notify(attempt, Err(Problem::Expired));
+                }
+            }
+            continue;
+        }
         if let Command::Chat(attempt, query) = cmd {
             if let Some((id, active)) = &session
                 && *id == attempt
@@ -307,6 +328,18 @@ mod tests {
         let viewer = w.login("viewer", "访客登录".into()).unwrap();
         let outsider = w.login("peer", "peer-pass".into()).unwrap();
         let uuid = || uuid::Uuid::new_v4().to_string();
+        let overview = Query::Overview {
+            seen: vec![uuid()],
+            check: vec![("unknown".into(), uuid())],
+        };
+        assert!(matches!(
+            w.chat(&owner, &overview),
+            Ok(Reply::Overview(data)) if data.confirmed.is_empty()
+        ));
+        assert!(matches!(
+            w.chat(&viewer, &overview),
+            Err(chats::Error::ReadOnly)
+        ));
         let list = Query::List {
             revision: String::new(),
         };

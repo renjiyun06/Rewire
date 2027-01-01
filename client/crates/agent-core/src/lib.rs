@@ -7,9 +7,11 @@ pub mod execution;
 #[path = "platform/windows_guide.rs"]
 pub mod guide;
 pub mod host;
+mod journal;
 #[cfg(feature = "desktop")]
 pub mod message_time;
 pub mod mcp;
+pub mod opencode;
 pub mod pi;
 mod projects;
 mod publication;

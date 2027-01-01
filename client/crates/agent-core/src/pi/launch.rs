@@ -18,7 +18,7 @@ fn npm_entry(root: &Path) -> PathBuf {
     root.join("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
 }
 
-fn bins() -> Vec<PathBuf> {
+pub(crate) fn bins() -> Vec<PathBuf> {
     let mut bins: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .filter(|d| d.is_absolute())
         .collect();

@@ -9,6 +9,7 @@ mod instance;
 mod lifecycle_tests;
 mod replies;
 mod transcript;
+mod usage;
 
 fn boot() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();

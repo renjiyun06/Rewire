@@ -48,6 +48,7 @@ mod execution_ui;
 mod folders;
 mod host_ui;
 mod login;
+mod overview;
 mod projects;
 mod queue_ui;
 mod recording;
@@ -139,6 +140,7 @@ struct Desktop {
     logo: brand::Mark,
     login: login::Form,
     direct: direct::State,
+    overview: overview::Panel,
     state: State,
     detail: String,
     selected: String,
@@ -192,6 +194,7 @@ impl Desktop {
             logo: brand::Mark::new(icon),
             login: login::Form::default(),
             direct: Default::default(),
+            overview: Default::default(),
             name: TextEdit::new(&cfg.name),
 
             heading: format!("{} · 会话", cfg.name),
@@ -259,10 +262,10 @@ impl Desktop {
             }
             Event::Status(state, detail) => {
                 if matches!(state, State::Offline | State::Stopping | State::Connecting) {
+                    self.overview.disconnected = true;
                     self.activity.bind(None);
                     self.ctl.watch(None);
                     self.show_transcript(false);
-                    self.transcript.thread = None;
                     self.usage = None;
                     self.usage_open = false;
                     if let Some(page) = &mut self.host {
@@ -316,8 +319,17 @@ impl Desktop {
                 self.activity.bind(None);
                 self.ctl.watch(None);
                 self.binding = None;
-                self.bind_transcript(None);
+                self.bind_transcript();
+                if !explicit {
+                    self.overview.disconnected = true;
+                }
                 if explicit && self.sending.is_some() {
+                    if let Some(send) = self.sent.get(&self.selected) {
+                        self.overview
+                            .uncertain
+                            .insert(self.selected.clone(), send.message.request.clone());
+                        self.overview.next = 0.;
+                    }
                     // Polling reconnects automatically. Do not lose the reason
                     // for the failed send when the first healthy poll arrives.
                     self.send_issue = Some(if error.contains("草稿已保留") {
@@ -342,6 +354,7 @@ impl Desktop {
                     return;
                 }
                 let watch = crate::activity::remote::Watch::for_page(&page);
+                self.overview.directory(&self.groups, &page.groups);
                 self.groups = page.groups;
                 self.folders.refresh(&self.groups);
                 self.projects.refresh(&self.groups);
@@ -366,7 +379,7 @@ impl Desktop {
                     self.usage = view.usage;
                     self.stored = view.stored;
                     self.binding = Some(view.binding);
-                    self.bind_transcript(view.local_thread_id);
+                    self.bind_transcript();
                     self.revision = view.revision;
                     self.can_start_context = view.can_start_context;
                     if self.archived() {
@@ -385,6 +398,9 @@ impl Desktop {
                                     .iter()
                                     .any(|t| t.request.as_ref() == Some(request)))
                     });
+                    if confirmed {
+                        self.overview.uncertain.remove(&self.selected);
+                    }
                     if confirmed && let Some(submission) = self.sent.remove(&self.selected) {
                         // A new draft can have exactly the same words as a
                         // previous send whose acknowledgement was delayed.
@@ -396,7 +412,7 @@ impl Desktop {
                         self.send_issue = None;
                     }
                 } else {
-                    self.bind_transcript(None);
+                    self.bind_transcript();
                 }
                 self.activity.bind(watch);
                 activity_ui::subscribe(self);
@@ -457,7 +473,6 @@ impl Desktop {
             self.archive.showing = archived;
             self.archive.issue = None;
             self.show_transcript(false);
-            self.transcript.thread = None;
             // Text typed before the first directory response is for local main.
             if !self.selected.is_empty() {
                 self.media.suspend();
@@ -475,6 +490,7 @@ impl Desktop {
             self.appearance = None;
             self.can_start_context = false;
             self.revision.clear();
+            self.overview.leave();
             self.selected = id.to_owned();
             self.profile = None;
             self.editor = None;
@@ -576,6 +592,7 @@ impl Desktop {
         } else {
             Delivery::Uploading(None)
         });
+        self.overview.uncertain.remove(&self.selected);
         self.sent.insert(
             self.selected.clone(),
             Submission {
@@ -627,6 +644,7 @@ fn more_button(key: String, title: &str, active: bool, visible: bool) -> El {
 }
 
 fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
+    let summary = overview::Summary::new(s);
     let mut list = col().w_full().gap(CHAT_GROUP_GAP);
     for group in &s.groups {
         if s.archive.showing && group.archived_sessions.is_empty() {
@@ -694,6 +712,11 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .child(el().w(SPACE_XS))
                 .child(label("本机", TYPE_NOTE, WEIGHT_NOTE, QUIET));
         }
+        if folded {
+            host = summary
+                .host(&id)
+                .decorate(host.child(space()), &format!("host-{id}"));
+        }
         let grouped = !s.archive.showing && group.outline.is_some();
         let header = folders::host_row(s, group, &title, host, selected_host);
         let header = if grouped {
@@ -710,7 +733,14 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
         for entry in folders::rows(group, s.archive.showing, &s.folders.folded, current) {
             let session = match entry.kind {
                 folders::Row::Folder(folder) => {
-                    section = section.child(folders::folder_row(s, group, folder, &entry, width));
+                    section = section.child(folders::folder_row(
+                        s,
+                        group,
+                        folder,
+                        &entry,
+                        width,
+                        summary.folder(&id, &folder.id),
+                    ));
                     continue;
                 }
                 folders::Row::Files(project) => {
@@ -727,11 +757,16 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .is_some_and(|d| !d.edit.text.trim().is_empty() || d.media.inserting());
             let pinned = !grouped && session.pin_order > 0;
             let indent = folders::indent(entry.depth, width);
+            let flags = summary.session(&id);
             let name = label(
                 &session.name,
                 TYPE_UI,
-                if chosen { WEIGHT_SELECTED } else { WEIGHT_UI },
-                if chosen { INK } else { SUB },
+                if chosen || flags.unread {
+                    WEIGHT_SELECTED
+                } else {
+                    WEIGHT_UI
+                },
+                if chosen || flags.unread { INK } else { SUB },
             )
             .help_when_truncated(&session.name)
             .min_w(0.)
@@ -776,7 +811,16 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .h(CHAT_NAV_HEIGHT)
                 .items_center()
                 .pl(folders::ICON_INSET + indent)
-                .gap(SPACE_SM)
+                .pr(SPACE_XS)
+                .gap(
+                    if width - indent < 180.
+                        && (session.busy || session.pending || session.waiting > 0)
+                    {
+                        SPACE_XS
+                    } else {
+                        SPACE_SM
+                    },
+                )
                 .radius(RADIUS_ROW)
                 .child(session_editor::glyph(
                     s,
@@ -805,14 +849,15 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 if session.waiting > 0 {
                     tag.push_str(&format!(" {}", session.waiting));
                 }
-                item = item.child(label(tag, TYPE_NOTE, WEIGHT_NOTE, SUB));
-            } else if session.busy || session.pending {
                 item = item.child(
-                    spinner(TYPE_UI, SUB)
-                        .key(format!("session-spinner-{id}"))
-                        .help("正在处理"),
+                    label(&tag, TYPE_NOTE, WEIGHT_NOTE, SUB)
+                        .min_w(0.)
+                        .shrink()
+                        .max_lines(1)
+                        .help_when_truncated(&tag),
                 );
             }
+            item = flags.decorate(item, &format!("session-{id}"));
             let item = item.on_press(move |s: &mut Desktop, tx: &mut Tx| {
                 s.navigate(Destination::Session(id.clone()), tx)
             });
@@ -863,12 +908,12 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 .child(s.logo.wordmark()),
         );
     if s.login.name().is_some() {
-        rail = rail.child(direct::section(s, width, true));
+        rail = rail.child(overview::bar(s, &summary, width));
     }
     if s.archive.showing {
         rail = rail.child(row().w_full().child(archive_ui::navigation(s, true)));
     }
-    rail.child(
+    let rail = rail.child(
         col()
             .key(if s.archive.showing {
                 "archived-list"
@@ -882,8 +927,13 @@ fn sidebar(s: &Desktop, scale: f32, width: f32) -> El {
                 stick_bottom: false,
             })
             .child(list),
-    )
-    .child(archive_ui::footer(s))
+    );
+    let rail = if let Some(status) = projects::status(s) {
+        rail.child(status)
+    } else {
+        rail
+    };
+    rail.child(archive_ui::footer(s))
 }
 // A single in-app tooltip style for the caption, toolbar and model picker.
 // Rune handles pointer rest, focus, screen-edge clamping and reduced motion.
@@ -1176,7 +1226,7 @@ fn chat(s: &Desktop, scale: f32, height: f32) -> El {
                     .selection_color(c(COLOR_SELECTION));
                 dated_message(key, body, &turn.answered_at, false)
             };
-            pair = pair.child(reply);
+            pair = pair.child(overview::observe(reply, turn));
         }
         content = content.child(pair);
         if turn.context_after {
@@ -1261,9 +1311,9 @@ fn titlebar(s: &Desktop) -> El {
         .hover(c(COLOR_HOVER))
         .child(icon(glyph, CHAT_CAPTION_ICON).color(c(COLOR_SOFT_ICON)))
         .on_press(caption::toggle_sidebar);
-    let toggle = if s.sidebar_collapsed && s.direct.unread() {
-        toggle.label("展开侧边栏，有未读聊天").child(
-            el().key("dm-unread")
+    let toggle = if s.sidebar_collapsed && s.overview.has_updates() {
+        toggle.label("展开侧边栏，有会话待查看").child(
+            el().key("overview-collapsed-mark")
                 .pin(Some(4.), Some(3.), None, None)
                 .size(6., 6.)
                 .radius(3.)
@@ -1365,6 +1415,7 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
     if !s.ctl.authorized() {
         return login::view(s, cx);
     }
+    overview::focus(s, cx.window_focused());
     let scale = cx.env().scale;
     let window_width = cx.window_size().0;
     let width = s.sidebar_size.visible(window_width);
@@ -1454,6 +1505,21 @@ fn view(s: &Desktop, cx: &mut Cx<Desktop>) -> El {
         .fill(c(WHITE))
         .child(titlebar(s))
         .child(content);
+    let root = if s.sidebar_collapsed
+        && let Some(status) = projects::status(s)
+    {
+        root.child(
+            status
+                .w(232.)
+                .pin(None, None, Some(SPACE_MD), Some(SPACE_MD))
+                .border(CONTROL_STROKE, c(LINE)),
+        )
+    } else {
+        root
+    };
+    if s.overview.open {
+        return root.child(overview::panel(s, cx.window_size().1));
+    }
     if s.departure.is_some() {
         return root.child(local_ui::prompt(s));
     }
@@ -1582,11 +1648,12 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
         min_size: Some((740., 535.)),
         poll: Some(|s, now, tx| {
             let brand = s.logo.poll(now, tx);
-            direct::poll(s, now, tx);
             if !s.ctl.authorized() {
+                direct::poll(s, now, tx);
                 s.files = Default::default();
                 return s.login.poll(now, tx) || brand;
             }
+            overview::poll(s, now, tx);
             let activity = activity_ui::poll(s, now, tx);
             let media = composer::poll(s, tx);
             let project = projects::poll(s, tx);
@@ -1616,6 +1683,7 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
         .on_close_request(|s, _| s.close_request())
         .on_close(|s, _| {
             s.direct.hide();
+            s.overview.hide();
             if let Some(page) = &mut s.host {
                 page.data = None;
             }
@@ -1744,6 +1812,7 @@ pub fn run(cfg: Config, machine: String, mut owner: Instance, background: bool) 
                     }
                     let saved = matches!(event, Event::Saved(_, None));
                     s.receive_directory(event, tx);
+                    overview::reveal(s, tx);
                     if s.media.inserting() {
                         tx.request_poll();
                     }
@@ -1810,6 +1879,7 @@ mod tests {
             projects: vec![],
             project_binding: None,
             project_read: false,
+            project_download: false,
             outline: None,
             agent: "本机A".into(),
             agent_version: Some(VERSION.into()),
@@ -1839,6 +1909,7 @@ mod tests {
                 projects: vec![],
                 project_binding: None,
                 project_read: false,
+                project_download: false,
                 outline: None,
                 agent: "远端B".into(),
                 agent_version: Some("0.23.3".into()),
@@ -2850,12 +2921,13 @@ mod tests {
         s.draft = TextEdit::new("下一条");
         let mut rt = Runtime::new(s, view, (770., 595.), Env::new(true, 1.));
         settle(&mut rt);
-        // Remote sessions can still see their own queue but never local activity.
+        // Both remote and local sessions default to the projected activity.
         press(&mut rt, "transcript-grip");
         assert!(rt.state.transcript.open && rt.state.can_send());
         assert!(activity_tests::rect(&rt, "tab-queue").is_some());
-        assert!(activity_tests::rect(&rt, "tab-activity").is_none());
-        assert!(rt.state.transcript.thread.is_none());
+        assert!(activity_tests::rect(&rt, "tab-activity").is_some());
+        assert!(activity_tests::rect(&rt, "tab-journal").is_some());
+        press(&mut rt, "tab-queue");
         for id in ["call-A", "call-B"] {
             assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(id)));
         }

@@ -1,6 +1,6 @@
 //! OpenRouter via the locally installed Pi RPC runtime.
 //! We don't pass credentials, chat history or file paths to the relay.
-mod launch;
+pub(crate) mod launch;
 mod rpc;
 
 use crate::{
@@ -329,7 +329,18 @@ impl Session {
                     ack = true;
                 }
                 Some("response") => bail!("Pi 收到未知响应"),
-                Some("message_end") => failed = v["stop"] == "error",
+                Some("message_end") => {
+                    failed = v["stop"] == "error";
+                    if let Some(text) = v["visible"].as_str().filter(|s| !s.is_empty()) {
+                        crate::journal::event(
+                            if v["stop"] == "stop" { "final" } else { "note" },
+                            if failed { "failed" } else { "done" },
+                            text,
+                            0,
+                            None,
+                        );
+                    }
+                }
                 Some("agent_settled") => settled = Some(v["aborted"] == true),
                 Some("tool_execution_start" | "tool_execution_end") => {
                     if let Some(r) = report {

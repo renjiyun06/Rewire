@@ -31,7 +31,12 @@ impl Rpc {
                         Some("notify"|"setStatus"|"setWidget"|"setTitle"|"set_editor_text")) => continue,
                     Some("response"|"agent_settled"|"extension_ui_request")=>v,
                     Some("tool_execution_start"|"tool_execution_end")=>json!({"type":v["type"],"toolCallId":v["toolCallId"],"toolName":v["toolName"],"isError":v["isError"]}),
-                    Some("message_end") if v["message"]["role"]=="assistant"=>json!({"type":"message_end","stop":v["message"]["stopReason"]}),
+                    Some("message_end") if v["message"]["role"]=="assistant"=>{
+                    let text=v["message"]["content"].as_array().into_iter().flatten()
+                        .filter(|part|part["type"]=="text").filter_map(|p|p["text"].as_str())
+                        .collect::<Vec<_>>().join("\n");
+                    json!({"type":"message_end","stop":v["message"]["stopReason"],"visible":text})
+                },
                     _=>continue,
                 };
                 if send.send(event).is_err(){break}

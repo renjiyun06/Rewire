@@ -27,6 +27,9 @@ impl Editor {
     }
 }
 fn title(s: &str) -> String {
+    if s == "default" {
+        return "默认".into();
+    }
     if s == "xhigh" {
         return "XHigh".into();
     }
@@ -80,10 +83,13 @@ fn busy(s: &Desktop) -> bool {
     s.pending || s.control.as_ref().is_none_or(|c| c.busy)
 }
 // Only shorten labels. Configuration and model selection keep the full ID.
-fn pi_label(id: &str) -> &str {
+fn model_label(kind: Executor, id: &str) -> &str {
+    if kind == Executor::OpenCode {
+        return id;
+    }
     id.strip_prefix("openrouter/").unwrap_or(id)
 }
-fn pi_model_name(id: &str) -> &str {
+fn short_model(id: &str) -> &str {
     id.rsplit('/').next().unwrap_or(id)
 }
 fn publisher(id: &str) -> &str {
@@ -125,16 +131,20 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
             .help_side(rune::Side::Left);
     };
     let cur = &p.current;
-    let pi = cur.executor == Executor::Pi;
-    let model = if pi {
-        pi_model_name(&cur.model).to_owned()
+    let external = cur.executor != Executor::Codex;
+    let model = if external {
+        short_model(&cur.model).to_owned()
     } else {
         title(&cur.model)
     };
     let effort = title(&cur.effort);
     let expanded = s.editor.is_some();
-    let info = if pi {
-        format!("Pi，模型 {}，思考强度 {effort}", pi_label(&cur.model))
+    let info = if external {
+        format!(
+            "{}，模型 {}，思考强度 {effort}",
+            cur.executor.name(),
+            model_label(cur.executor, &cur.model)
+        )
     } else {
         format!(
             "Codex，模型 {model}，思考强度 {effort}，Fast {}",
@@ -161,12 +171,12 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
     if !expanded {
         chip = chip.help(info).help_side(rune::Side::Bottom);
     }
-    let short = if pi {
+    let short = if external {
         model.as_str()
     } else {
         model.strip_prefix("GPT-").unwrap_or(&model)
     };
-    let shown = if compact && !pi {
+    let shown = if compact && !external {
         short.split_whitespace().next().unwrap_or(short)
     } else {
         short
@@ -196,7 +206,7 @@ pub(super) fn trigger(s: &Desktop, compact: bool) -> El {
         );
     chip = chip.child(model_group);
     let mut tail = row().items_center().gap(SPACE_XS);
-    if !pi {
+    if !external {
         chip = chip.child(
             el().key("status-divider")
                 .size(CONTROL_STROKE, 12.)
@@ -366,7 +376,7 @@ fn fast_switch(enabled: bool, supported: bool) -> El {
 
 pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
     let draft = &e.draft;
-    let pi = draft.executor == Executor::Pi;
+    let external = draft.executor != Executor::Codex;
     let switching = draft.executor != e.base.current.executor;
     let has_choice = e.base.options.iter().any(|m| m.executor != draft.executor);
     let is_busy = busy(s);
@@ -411,7 +421,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
         let mut list = col().w_full();
         let count = if e.page == Page::Executors {
             let mut count = 0;
-            for kind in [Executor::Codex, Executor::Pi] {
+            for kind in [Executor::Codex, Executor::Pi, Executor::OpenCode] {
                 if !e.base.options.iter().any(|m| m.executor == kind) {
                     continue;
                 }
@@ -433,12 +443,18 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
                                     Settings {
                                         executor: kind,
                                         model: String::new(),
+                                        effort: if kind == Executor::OpenCode {
+                                            "default"
+                                        } else {
+                                            "high"
+                                        }
+                                        .into(),
                                         ..Default::default()
                                     }
                                 };
                             }
                             edit.page = if edit.draft.model.is_empty() {
-                                if kind == Executor::Pi {
+                                if kind != Executor::Codex {
                                     Page::Publishers
                                 } else {
                                     Page::Models
@@ -459,7 +475,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
                 let vendor = v.to_string();
                 list = list.child(choice(
                     format!("publisher-{v}"),
-                    if *v == "openrouter" {
+                    if *v == "openrouter" && draft.executor == Executor::Pi {
                         "路由".into()
                     } else {
                         title(v)
@@ -478,13 +494,19 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             vendors.len()
         } else if e.page == Page::Models {
             let mut count = 0;
-            for m in options().filter(|m| !pi || Some(publisher(&m.id)) == e.publisher.as_deref()) {
+            for m in
+                options().filter(|m| !external || Some(publisher(&m.id)) == e.publisher.as_deref())
+            {
                 count += 1;
                 let target = m.clone();
                 list = list.child(choice(
                     format!("model-{}", m.id),
-                    if pi {
-                        pi_model_name(&m.id).into()
+                    if draft.executor == Executor::OpenCode {
+                        m.id.split_once('/')
+                            .map_or(m.id.as_str(), |(_, id)| id)
+                            .into()
+                    } else if external {
+                        short_model(&m.id).into()
                     } else {
                         title(&m.id)
                     },
@@ -541,7 +563,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             .child(label(count.to_string(), TYPE_NOTE, WEIGHT_NOTE, QUIET))
             .on_press(|s: &mut Desktop| {
                 if let Some(e) = &mut s.editor {
-                    e.page = if e.page == Page::Models && e.draft.executor == Executor::Pi {
+                    e.page = if e.page == Page::Models && e.draft.executor != Executor::Codex {
                         Page::Publishers
                     } else {
                         Page::Overview
@@ -651,12 +673,16 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             "模型",
             if draft.model.is_empty() {
                 "请选择模型".into()
-            } else if pi {
-                pi_label(&draft.model).to_owned()
+            } else if external {
+                model_label(draft.executor, &draft.model).to_owned()
             } else {
                 title(&draft.model)
             },
-            if pi { Page::Publishers } else { Page::Models },
+            if external {
+                Page::Publishers
+            } else {
+                Page::Models
+            },
             options().next().is_some(),
         ))
         .child(row_link(
@@ -667,7 +693,7 @@ pub(super) fn panel(s: &Desktop, e: &Editor) -> El {
             Page::Efforts,
             selected_model.is_some(),
         ));
-    if !pi {
+    if !external {
         pane = pane.child(fast_switch(draft.fast, can_fast));
     }
     pane = pane

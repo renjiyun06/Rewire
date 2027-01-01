@@ -84,6 +84,9 @@ impl Desktop {
     // Keep the moved row visible in long lists. A passive refresh from another
     // client must never take over local scrolling.
     pub(super) fn receive_directory(&mut self, event: Event, tx: &mut Tx) {
+        if let Event::Transcript(generation, _) = &event {
+            self.transcript.hold_page(*generation, tx);
+        }
         let explicit = matches!(event, Event::Chat(_, _, true));
         let reveal = explicit.then(|| self.archive.pending_pin.take()).flatten();
         let changed = matches!(&event, Event::Chat(page, _, true)
@@ -273,7 +276,13 @@ pub(super) fn session_row(
     let fill = c(if chosen { CHAT_NAV_FILL } else { SIDEBAR });
     let hover = c(if chosen { CHAT_NAV_FILL } else { COLOR_HOVER });
     let Some(request) = RowMenu::for_session(group, session) else {
-        return item.w_full().pr(SPACE_MD).fill(fill).hover(hover);
+        return row()
+            .w_full()
+            .pr(CONTROL_SMALL + SPACE_XS)
+            .radius(RADIUS_ROW)
+            .fill(fill)
+            .hover(hover)
+            .child(item.grow(1.));
     };
     let active = s.archive.menu.as_ref() == Some(&request);
     let id = session.id.as_str();
@@ -289,26 +298,15 @@ pub(super) fn session_row(
             inside && tx.focus_visible(),
         );
     };
-    let mut more = more_button(key(id), &session.name, active, visible)
+    let more = more_button(key(id), &session.name, active, visible)
         .on_focus_change(focus.clone())
         .on_press(move |s: &mut Desktop| {
             if !s.working {
                 s.archive.menu = Some(request.clone());
             }
         });
-    // Keep the button in the tab order and at its normal hit position, but
-    // take it out of the row layout while hidden so all statuses align.
-    let item = if visible {
-        item.grow(1.).pr(SPACE_XS)
-    } else {
-        more = more.pin(
-            None,
-            Some((CHAT_NAV_HEIGHT - CONTROL_SMALL) / 2.),
-            Some(SPACE_XS),
-            None,
-        );
-        item.grow(1.).pr(SPACE_MD - SPACE_XS)
-    };
+    // A hidden menu still owns its column, including on unselected rows.
+    let item = item.grow(1.);
     let hover_id = id.to_owned();
     row()
         .key(format!("session-row-{id}"))

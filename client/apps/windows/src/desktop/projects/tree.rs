@@ -96,6 +96,26 @@ fn directory(s: &Desktop, g: &Group, width: f32, mut section: El, b: &Branch, p:
         } else {
             let link = *kind == Kind::Link;
             let file = b.child(name);
+            let route = external::route(name);
+            let local = route.filter(|_| g.local);
+            let download = !g.local && g.project_download;
+            let preview = !link
+                && g.project_read
+                && (download || local.is_some())
+                && route != Some(external::Open::Direct);
+            let description = if download {
+                format!("下载原件 · {name}")
+            } else if let Some(how) = local {
+                let lower = name.to_ascii_lowercase();
+                let mode = if lower.ends_with(".ppsx") || lower.ends_with(".pps") {
+                    "用本机应用放映只读副本"
+                } else {
+                    how.label()
+                };
+                format!("{mode} · {name}")
+            } else {
+                format!("预览 {name}")
+            };
             let chosen = !link && s.projects.file.as_ref().is_some_and(|v| v.file == file);
             let mut leaf = row()
                 .h(CHAT_NAV_HEIGHT)
@@ -121,27 +141,59 @@ fn directory(s: &Desktop, g: &Group, width: f32, mut section: El, b: &Branch, p:
                     .max_lines(1)
                     .help(if link {
                         format!("{name} · 链接或特殊文件，无法展开")
+                    } else if local.is_some() || download {
+                        description.clone()
                     } else {
                         name.clone()
                     }),
                 );
             if !link {
+                let target = file.clone();
                 leaf = leaf
                     .key(format!("file-{}", file.key()))
                     .role("button")
-                    .label(format!("预览 {name}"))
+                    .label(description)
                     .a11y_selected(chosen)
                     .focusable(true)
                     .radius(RADIUS_ROW)
                     .cursor(rune::Cursor::Pointer)
                     .on_press(move |s: &mut Desktop, tx: &mut Tx| {
-                        s.navigate(Destination::File(file.clone()), tx)
+                        if download {
+                            download::choose(s, tx, target.clone())
+                        } else if let Some(how) = local {
+                            external::open(s, tx, target.clone(), how)
+                        } else {
+                            s.navigate(Destination::File(target.clone()), tx)
+                        }
                     });
                 leaf = if chosen {
                     leaf.fill(c(TINT))
                 } else {
                     leaf.hover(c(COLOR_HOVER))
                 };
+            }
+            if preview {
+                let eye = row()
+                    .key(format!("preview-{}", file.key()))
+                    .role("button")
+                    .label(format!("预览 {name}"))
+                    .help("只读预览")
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .size(CONTROL_SMALL, CONTROL_SMALL)
+                    .center()
+                    .radius(RADIUS_ROW)
+                    .hover(c(TINT))
+                    .child(icon(&SHOW_PASSWORD, TYPE_UI).color(c(QUIET)))
+                    .on_press(move |s: &mut Desktop, tx: &mut Tx| {
+                        s.navigate(Destination::File(file.clone()), tx)
+                    });
+                leaf = row()
+                    .w_full()
+                    .pr(SPACE_XS)
+                    .items_center()
+                    .child(leaf.min_w(0.).shrink())
+                    .child(eye);
             }
             section = section.child(leaf);
         }

@@ -3,7 +3,7 @@
     "agent": "A",
     "port": 47663,
     "download": {
-        "version": "0.36.2",
-        "sha256": "d22abe4bdf590aeaa248c11cee5b93d0cde171890798896100bc96aa8a8246f1"
+        "version": "0.43.0",
+        "sha256": "bdaf867ac969564917ebee157ba6fc4dc5bc6292c31e8ef468a4e4efea24366c"
     }
 }

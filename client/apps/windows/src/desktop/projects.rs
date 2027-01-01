@@ -6,7 +6,9 @@ use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Duration,
 };
+mod download;
 mod edit;
+mod external;
 mod viewer;
 pub(super) use viewer::open as open_file;
 #[cfg(test)]
@@ -18,6 +20,8 @@ pub(super) use tree::append_files;
 #[derive(Default)]
 pub(super) struct State {
     editor: Option<Editor>,
+    external: Option<external::Job>,
+    download: Option<download::Job>,
     pub(super) file: Option<viewer::Viewer>,
     branches: HashMap<Branch, Read>,
 }
@@ -60,8 +64,19 @@ impl State {
     }
     pub(super) fn close_file(&mut self) {
         self.file = None;
+        self.external = None;
     }
     pub(super) fn refresh(&mut self, groups: &[Group]) {
+        if let Some(job) = &mut self.download {
+            job.refresh(groups);
+        }
+        if self
+            .external
+            .as_ref()
+            .is_some_and(|job| !job.current(groups))
+        {
+            self.external = None;
+        }
         if self.file.as_ref().is_some_and(|f| !f.current(groups)) {
             self.close_file();
         }
@@ -288,8 +303,17 @@ fn expand(s: &mut Desktop, tx: &mut Tx, branch: &Branch, offset: usize) {
     read.error = None;
 }
 
+pub(super) fn status(s: &Desktop) -> Option<El> {
+    match (external::status(s), download::status(s)) {
+        (Some(a), Some(b)) => Some(col().w_full().child(a).child(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 pub(super) fn poll(s: &mut Desktop, tx: &mut Tx) -> bool {
     let mut changed = viewer::poll(s, tx);
+    changed |= external::poll(s, tx);
+    changed |= download::poll(s, tx);
     let mut pending = false;
     for r in s.projects.branches.values_mut() {
         if let Some(result) = r.receive() {

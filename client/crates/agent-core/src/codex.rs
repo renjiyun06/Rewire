@@ -237,6 +237,7 @@ impl Turn {
             {
                 if let Some(t) = p["item"]["text"].as_str().filter(|t| !t.is_empty()) {
                     if p["item"]["phase"] == "final_answer" {
+                        crate::journal::event("final", "done", t, 0, None);
                         self.final_text = Some(t.to_owned());
                     }
                 }

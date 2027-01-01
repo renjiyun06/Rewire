@@ -305,7 +305,7 @@ impl Control {
             self.replies.stop();
         }
         #[cfg(feature = "desktop")]
-        self.transcript.start(notify.clone());
+        self.transcript.start(notify.clone(), Arc::downgrade(self));
         let (reader, events) = (self.clone(), notify.clone());
         thread::spawn(move || reader.watch_loop(events));
         let (hosts, events) = (self.clone(), notify.clone());
@@ -351,7 +351,7 @@ impl Control {
         let mut usage = None;
         let mut local_usage = None;
         #[cfg(feature = "desktop")]
-        let mut reader = crate::transcript::UsageTail::default();
+        let mut reader = crate::usage::UsageTail::default();
         let mut binding = String::new();
         let mut last_error = String::new();
         while !self.closing() {

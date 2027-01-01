@@ -188,7 +188,7 @@ fn activity_shows_only_matching_local_turns() {
 }
 
 #[test]
-fn forwarded_activity_uses_the_same_strip_but_not_the_local_transcript() {
+fn forwarded_activity_offers_both_session_history_views() {
     let (mut s, _rx) = fixture();
     let page = |stream: &str| {
         let Event::Chat(mut page, _, _) = update(Some("b"), true) else {
@@ -231,7 +231,8 @@ fn forwarded_activity_uses_the_same_strip_but_not_the_local_transcript() {
     assert!(rect(&rt, "activity-step-sample-3").is_some());
     press(&mut rt, "transcript-grip");
     assert!(rect(&rt, "tab-queue").is_some());
-    assert!(rect(&rt, "tab-activity").is_none());
+    assert!(rect(&rt, "tab-activity").is_some());
+    assert!(rect(&rt, "tab-journal").is_some());
     rt.state.receive(Event::Chat(page("resumed"), None, true));
     rt.state.receive(Event::Remote(key, Some(t.clone())));
     assert!(activity_ui::live(&rt.state).is_none());

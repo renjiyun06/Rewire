@@ -142,8 +142,8 @@ impl Server {
     }
 
     // Pi performs these substitutions in its own process. Only resolve them
-    // in memory for Codex, never in settings.json or in the Pi project file.
-    fn expand(value: &str) -> Option<String> {
+    // in memory for Codex and OpenCode, never in settings.json or in the Pi project file.
+    pub(crate) fn expand(value: &str) -> Option<String> {
         let mut out = String::new();
         let mut tail = value;
         while let Some((left, rest)) = tail.split_once("${") {

@@ -119,7 +119,8 @@ function createSessionGroups(){
         toggle.dataset.tip=child.name+(project?" · "+project.path:"");
         toggle.setAttribute("aria-label",toggle.dataset.tip);
         if(!expanded&&body.querySelector("[aria-current]"))head.classList.add("has-current");
-        if(!expanded&&body.querySelector(".spinner"))toggle.append(actionIcon("spinner","spinner"));
+        if(overview)overview.branch(toggle,owner,child.id);
+        else if(!expanded&&body.querySelector(".spinner"))toggle.append(actionIcon("spinner","spinner"));
         if(project)projects.files(group,project,body);
         else if(!body.childElementCount){
           const empty=label("p",canWrite&&!phone?"拖入会话或点 ⋯":"暂无会话","group-empty");

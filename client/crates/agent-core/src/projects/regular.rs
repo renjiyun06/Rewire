@@ -6,7 +6,7 @@ use std::{
     io::Read,
 };
 
-pub(crate) fn read_regular(dir: &Directory, name: &str, limit: usize) -> Result<Vec<u8>> {
+pub(super) fn open_regular(dir: &Directory, name: &str) -> Result<File> {
     if !component(name) {
         return Err(DENIED);
     }
@@ -26,10 +26,15 @@ pub(crate) fn read_regular(dir: &Directory, name: &str, limit: usize) -> Result<
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = opts.open(path).map_err(io_reason)?;
-    let meta = file.metadata().map_err(io_reason)?;
-    if !meta.is_file() || !single_file(&file) {
+    if !file.metadata().map_err(io_reason)?.is_file() || !single_file(&file) {
         return Err(DENIED);
     }
+    Ok(file)
+}
+
+pub(crate) fn read_regular(dir: &Directory, name: &str, limit: usize) -> Result<Vec<u8>> {
+    let file = open_regular(dir, name)?;
+    let meta = file.metadata().map_err(io_reason)?;
     if meta.len() > limit as u64 {
         return Err("file-size");
     }
@@ -49,12 +54,12 @@ pub(crate) fn read_regular(dir: &Directory, name: &str, limit: usize) -> Result<
 }
 
 #[cfg(target_os = "linux")]
-fn single_file(file: &File) -> bool {
+pub(super) fn single_file(file: &File) -> bool {
     use std::os::unix::fs::MetadataExt;
     file.metadata().is_ok_and(|m| m.nlink() == 1)
 }
 #[cfg(windows)]
-fn single_file(file: &File) -> bool {
+pub(super) fn single_file(file: &File) -> bool {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::*;
     // SAFETY: file owns a live handle. The API initializes info before success.

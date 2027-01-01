@@ -51,6 +51,9 @@ pub(super) fn target<'a>(files: &'a [ReplyFile], url: &str) -> Option<&'a ReplyF
 }
 
 impl State {
+    pub(super) fn viewing(&self) -> bool {
+        self.viewer.is_some()
+    }
     pub(super) fn thumbnail(&self, id: &str) -> Option<Image> {
         self.cache.iter().find(|(key, _)| key == id)?.1.clone()
     }

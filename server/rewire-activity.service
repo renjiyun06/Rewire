@@ -1,0 +1,14 @@
+[Unit]
+Description=Rewire activity history (private local mailbox)
+
+[Service]
+Type=simple
+UMask=0077
+ExecStart=/usr/bin/python3 -B %h/Rewire/server/activity_journal.py %h/Rewire/workbench/activity-v1
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

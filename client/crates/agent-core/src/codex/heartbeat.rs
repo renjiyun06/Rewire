@@ -139,6 +139,9 @@ impl<'a> Heartbeat<'a> {
         match reply {
             Ok(value) => {
                 self.schedule.remaining(now)?;
+                if self.retrying() {
+                    crate::journal::event("transport", "done", "心跳已恢复", 0, None);
+                }
                 self.confirmed();
                 self.uploads.observe(&value, self.wire, self.lease);
                 Ok(Some(value))
@@ -146,12 +149,21 @@ impl<'a> Heartbeat<'a> {
             Err(e) if wire::transport_lost(&e) => {
                 self.schedule.remaining(now)?;
                 if !self.retrying() {
+                    crate::journal::event("transport", "running", "心跳断开，正在重连", 0, None);
                     (self.report)(false);
                 }
                 self.schedule.missed(now);
                 Ok(None)
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                let reason = if e.to_string().contains("HTTP 503") {
+                    "心跳被拒 · HTTP 503"
+                } else {
+                    "心跳未获确认"
+                };
+                crate::journal::event("transport", "failed", reason, 0, None);
+                Err(e)
+            }
         }
     }
 

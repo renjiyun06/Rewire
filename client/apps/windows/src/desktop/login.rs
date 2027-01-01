@@ -78,6 +78,7 @@ impl Form {
 
 fn conceal(s: &mut Desktop) {
     s.direct = Default::default();
+    s.overview = Default::default();
     s.ctl.panel_access(false);
     s.menu = None;
     s.archive.menu = None;
@@ -119,6 +120,7 @@ pub(super) fn receive(
     match result {
         Ok(user) => {
             s.direct = Default::default();
+            s.overview = Default::default();
             let owner = user.owner;
             s.login.user = Some(user);
             s.login.username = TextEdit::new("");

@@ -20,7 +20,7 @@ load := [ :behavior :selectors | | cls path methods |
             selected add: def ] ] ].
 load value: RwSession value: #(executorKind resetExecutionContext contextBinding: beginNewContext
     bindThread: executionSettings:ifVersion:).
-load value: RwRelay value: #(validPiModelId: validPiCatalog: validSettings: permitsSettings:on:
+load value: RwRelay value: #(validOpenCodeModelId: validOpenCodeCatalog: validPiModelId: validPiCatalog: validSettings: permitsSettings:on:
     storeExecution:for:on: withExecution:viewer: withExecution: browse:record:
     desktopAppearance:record: desktopControl:record: desktopContext:record:
     configure:record: chatControlsFor:select:since:sending: takeFor: register:agent:from:).

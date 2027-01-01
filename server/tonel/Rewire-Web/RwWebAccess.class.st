@@ -136,14 +136,19 @@ RwWebAccess >> account: request key: key peer: peer server: server [
         (headers at: 'X-Rewire' ifAbsent: [ nil ]) = 'web-account' and: [
         (headers at: 'Sec-Fetch-Site' ifAbsent: [ 'same-origin' ]) = 'same-origin' and: [
         request hasEntity and: [ request contentType notNil and: [
-        (request contentType matches: ZnMimeType applicationJson) and: [ request contents size <= 2048 ] ] ] ] ] ])
+        (request contentType matches: ZnMimeType applicationJson) and: [ request contents size <= 16384 ] ] ] ] ] ])
         ifFalse: [ ^ server reply: nil status: 403 ].
     data := [ STONJSON fromString: request contents ] on: Error do: [ :err | nil ].
     data isDictionary ifFalse: [ ^ server reply: nil status: 400 ].
+    (data at: 'op' ifAbsent: [nil]) = 'project-download' ifTrue: [
+        ^ self download: data key: key peer: peer server: server ].
+    request contents size > 2048 ifTrue: [ ^ server reply: nil status: 403 ].
     (data at: 'op' ifAbsent: [nil]) = 'logout' ifTrue: [
         ^ self replaceKey: key with: nil server: server ].
     "The Windows panel has a private HTTPS cookie. Resolve its role on the
     server. Neither the node registration nor a client-supplied name counts."
+    (data at: 'op' ifAbsent: [nil]) = 'overview' ifTrue: [
+        ^ self overview: data key: key server: server ].
     (data at: 'op' ifAbsent: [nil]) = 'identity' ifTrue: [
         account := self userFor: key.
         account ifNil: [ ^ server reply: nil status: 401 ].
@@ -202,6 +207,8 @@ RwWebAccess >> authorize: request secure: secure peer: peer server: server [
         ^ result ].
     key := self keyFor: request.
     page ifTrue: [
+        (self sharedRequest: request key: key peer: peer server: server)
+            ifNotNil: [ :response | ^ response ].
         (request method = #POST and: [
             (request headers at: 'X-Rewire' ifAbsent: [nil]) = 'web-chats' ]) ifTrue: [
             ^ (self class propertyAt: #chats ifAbsent: [ ^ server reply: nil status: 503 ])
@@ -214,4 +221,112 @@ RwWebAccess >> authorize: request secure: secure peer: peer server: server [
     result := server reply: nil status: (user ifNil: [401] ifNotNil: [403]).
     result headers at: 'X-Rewire-Login' put: 'required'.
     ^ result
+]
+
+{ #category : 'sessions' }
+RwWebAccess >> initializeOverview [
+    "Only seed on first install. Keep pending results across logins, hot
+    installs and client restarts. A call in flight is not a past result."
+    Rewire relay sessionCritical: [
+        (self class propertyAt: #sessionReads ifAbsent: [ self class propertyAt: #sessionReads put: Dictionary new ])
+            at: owner name ifAbsentPut: [ | index |
+                index := Dictionary new.
+                Rewire relay directoryEntries do: [ :entry |
+                    (entry at: #node) sessions do: [ :session | | seen |
+                        seen := Set new.
+                        (session overviewExcept: seen) do: [ :item | seen add: (item at: 'id') ].
+                        index at: session id asString put: { session revision. seen. #() } ] ].
+                index ] ]
+]
+
+{ #category : 'projects' }
+RwWebAccess >> download: data key: key peer: peer server: server [
+    "Only a signed-in owner on a permitted device can fetch original bytes.
+    Recheck the cookie after the wait. No attachment or chat is created."
+    | user target wait result relay |
+    user := self userFor: key.
+    user ifNil: [ ^ server reply: nil status: 401 ].
+    user == owner ifFalse: [ ^ server reply: nil status: 403 ].
+    target := data removeKey: 'owner' ifAbsent: [ ^ server reply: nil status: 400 ].
+    relay := Rewire relay.
+    wait := relay sessionCritical: [
+        (relay writableWebPeer: peer) ifFalse: [ ^ server reply: nil status: 403 ].
+        relay requestProject: data owner: target viewer: nil peer: peer ].
+    result := relay waitForProject: wait.
+    (self userFor: key) == user ifFalse: [ ^ server reply: nil status: 401 ].
+    ^ server reply: result status: ((result at: 'ok') ifTrue: [200] ifFalse: [409])
+]
+
+{ #category : 'sessions' }
+RwWebAccess >> overview: data key: key server: server [
+    "Use the same authenticated, same-origin account route on desktop and
+    phone. Never grant this capability to a participant of a direct chat."
+    | user seen checks result confirmed |
+    user := self userFor: key.
+    (user isNil or: [ user name ~= (data at: 'account' ifAbsent: [nil]) ])
+        ifTrue: [ ^ server reply: nil status: 401 ].
+    user == owner ifFalse: [ ^ server reply: nil status: 403 ].
+    seen := data at: 'seen' ifAbsent: [#()].
+    checks := data at: 'check' ifAbsent: [#()].
+    ((seen isArray and: [ seen size <= 24 and: [ seen allSatisfy: #isString ] ]) and: [
+        checks isArray and: [ checks size <= 8 and: [ checks allSatisfy: [ :pair |
+            pair isArray and: [ pair size = 2 and: [ pair allSatisfy: #isString ] ] ] ] ] ])
+        ifFalse: [ ^ server reply: nil status: 400 ].
+    result := Dictionary new.
+    confirmed := OrderedCollection new.
+    Rewire relay sessionCritical: [ | index |
+        index := (self class propertyAt: #sessionReads) at: user name.
+        Rewire relay directoryEntries do: [ :entry |
+            (entry at: #node) sessions do: [ :session | | id memo |
+                id := session id asString.
+                checks do: [ :pair |
+                    (pair first = id and: [session hasRequest: pair second])
+                        ifTrue: [ confirmed add: pair second ] ].
+                "Each memo holds the revision, acknowledged ids, and outstanding
+                result metadata. No message bodies or files leave the transcript."
+                memo := index at: id ifAbsentPut: [ { nil. Set new. #() } ].
+                memo first = session revision ifFalse: [
+                    memo at: 3 put: (session overviewExcept: memo second).
+                    memo at: 1 put: session revision ].
+                (memo third notEmpty and: [seen notEmpty]) ifTrue: [
+                    memo at: 3 put: (memo third reject: [ :item | | uid |
+                        uid := item at: 'id'.
+                        (seen includes: uid) ifTrue: [ memo second add: uid. true ] ifFalse: [false] ]) ].
+                (session isArchived not and: [memo third notEmpty]) ifTrue: [
+                    result at: id put: memo third ] ] ] ].
+    (data at: 'ackOnly' ifAbsent: [false]) == true ifTrue: [ ^ server reply: nil status: 204 ].
+    ^ server reply: { 'unread' -> result. 'confirmed' -> confirmed asArray } asDictionary status: 200
+]
+
+{ #category : 'shared files' }
+RwWebAccess >> sharedRequest: request key: key peer: peer server: server [
+    "Called on the authenticated TLS bridge after Host, peer and Origin checks.
+    The worker POST is cookie-free and can only consume a file-specific grant."
+    | headers mode user file data |
+    headers := request headers.
+    mode := headers at: 'X-Rewire' ifAbsent: [ nil ].
+    file := request uri queryAt: 'shared-file' ifAbsent: [ nil ].
+    (mode = 'shared-pickup-v1') ifTrue: [
+        (request method = #POST and: [ (headers includesKey: 'Origin') not and: [
+            request hasEntity and: [ request contentType notNil and: [
+            (request contentType matches: ZnMimeType applicationJson) and: [ request contents size <= 1024 ] ] ] ] ])
+                ifFalse: [ ^ server reply: nil status: 403 ].
+        data := [ STONJSON fromString: request contents ] on: Error do: [ :e | nil ].
+        (data isDictionary and: [ Rewire relay consumeSharedTicket: data from: peer ])
+            ifFalse: [ ^ server reply: nil status: 403 ].
+        ^ RwSharedFiles current download: (data at: 'id') server: server ].
+    (mode = 'shared-files-v1' or: [ file notNil ]) ifFalse: [ ^ nil ].
+    user := self userFor: key.
+    user ifNil: [ ^ server reply: nil status: 401 ].
+    (user == owner and: [ (headers at: 'Sec-Fetch-Site' ifAbsent: [ 'same-origin' ]) = 'same-origin' ])
+        ifFalse: [ ^ server reply: nil status: 403 ].
+    (Rewire relay webChatScope = 'lan' or: [ Rewire relay allowsExecutionFrom: peer ])
+        ifFalse: [ ^ server reply: nil status: 403 ].
+    file ifNotNil: [
+        request method = #GET ifFalse: [ ^ server reply: nil status: 405 ].
+        ^ RwSharedFiles current download: file server: server ].
+    (request method = #POST and: [
+        (headers at: 'Origin' ifAbsent: [nil]) = ('https://', server class browserAuthority) ])
+        ifFalse: [ ^ server reply: nil status: 403 ].
+    ^ RwSharedFiles current handle: request server: server
 ]

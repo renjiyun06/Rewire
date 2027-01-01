@@ -1,5 +1,7 @@
 """Use the disposable loopback harness. --browser adds HTTPS and real Chromium/WebKit."""
 from http.client import HTTPConnection
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,7 +31,7 @@ def run(port):
                               source_address=(f"127.0.0.{peer}",0))
         try:
             conn.request("GET" if body is None else "POST", path,
-                         json.dumps(body) if body is not None else None, h)
+                         body if isinstance(body, bytes) else json.dumps(body) if body is not None else None, h)
             res = conn.getresponse()
             raw = res.read()
             assert res.status == status, (path, res.status, status)
@@ -130,12 +132,51 @@ def run(port):
     cur = dict(view, Cookie=cookie)
     result = json.loads(request("/node/sessions", headers=cur)[1])
     assert result["view"]["id"] == sid and b"PrivateRoom" in json.dumps(result).encode()
+    # The desktop and phone have separate cookies for the same workspace.
+    phone = login("demo", "demo-pass")
+    def overview(cookie, status=200, **values):
+        _, body = request("/", dict(op="overview", account="demo", **values),
+                          dict(auth, Cookie=cookie), status)
+        return json.loads(body) if body else None
+
+    assert overview(cookie) == {"unread": {}, "confirmed": []}
+    overview(cookie, 400, seen="bad")
+    overview(cookie, 400, check=[["incomplete"]])
+    request("/", dict(op="overview", account="viewer"), dict(auth, Cookie=cookie), 401)
+    request("/", dict(op="overview", account="demo"), dict(auth, Cookie=cookie, Origin="https://invalid.example"), 403)
+    thread = secrets.token_hex(16)
+    ids = []
+    for i in range(2):
+        nonce = str(uuid.uuid4())
+        result = json.loads(request("/node/sessions", headers=cur)[1])
+        request("/node/sessions", dict(binding=result["view"]["binding"],request=nonce,text="check"),cur)
+        lease = agent("take")
+        token = dict(id=lease["call"]["id"],lease=lease["lease"])
+        assert agent("started", **token, thread=thread, turn="test")["ok"]
+        assert overview(cookie, check=[[sid, nonce], [sid, "other"]])["confirmed"] == [nonce]
+        ids.append(token["id"])
+        ending = "return: 'secret body'" if i==0 else "failWith: 'example failure'"
+        assert evaluate(f"(Rewire call: '{ids[-1]}') {ending}") == "true"
+        assert agent("done", **token)["ok"]
+    notes = overview(cookie)["unread"][sid]
+    assert [n["id"] for n in notes] == ids and [n["failed"] for n in notes] == [False,True]
+    assert all(set(item)=={"id","at","failed"} for item in notes)
+    assert evaluate(hot + " isEmpty") == "true"
+    overview(phone, 204, seen=[ids[1]], ackOnly=True)
+    assert overview(cookie)["unread"][sid] == notes[:1]
+    assert overview(phone, seen=[ids[1]])["unread"][sid] == notes[:1]
+    assert overview(cookie, seen=[ids[0]])["unread"] == {}
+    assert overview(phone)["unread"] == {}
+    result = json.loads(request("/node/sessions", headers=cur)[1])
+    print("PASS desktop/phone visible results, failure, stale receipt, send reconciliation", flush=True)
     request("/node/sessions", dict(op="pause", binding=result["view"]["binding"],
             controlVersion=result["view"]["control"]["version"]), cur)
     assert agent("browse", id=sid)["view"]["control"]["paused"]
     print("PASS owner login, same-origin, node list, pause and desktop sync", flush=True)
     other = login("viewer", "访客登录", old=cookie)
     identity(cookie, 401)
+    overview(cookie, 401)
+    request("/", dict(op="overview", account="viewer"), dict(auth, Cookie=other), 403)
     assert identity(other) == {"name":"viewer", "owner":False}
     request("/node/sessions", headers=cur, status=401)
     _, page = request("/", headers={"Cookie": other})
@@ -160,12 +201,72 @@ def run(port):
     assert evaluate(load) == "Web accounts active"
     print("PASS rate limiting and repeat installation", flush=True)
     check_chats(request, login, origin, evaluate, load)
-    if "--browser" in sys.argv or os.getenv("REWIRE_DESKTOP_TEST"):
+    if "--shared-files" in sys.argv:
+        runpy.run_path(str(ROOT / "server/test-shared-files.py"))["check"](
+            request, login, origin, evaluate, home)
+    if binary := os.getenv("REWIRE_PROJECT_NODE"):
+        assert agent("leave").get("ok") or agent("browse").get("reason") == "register"
+        check_download(home, port, binary, request, login, origin, view, auth)
+    if "--browser" in sys.argv or "--shared-browser" in sys.argv or os.getenv("REWIRE_DESKTOP_TEST"):
         # A phone with a single node immediately opens its main session.
         request("/agent", dict(op="hello", agent="Laptop", instance=secrets.token_hex(16),
                           machine=secrets.token_hex(32), ready=True, version="0.24.1",
                           protocol="object-v1"), secure=False, peer=2)
         browser(home, port, key)
+
+
+def check_download(home, port, binary, request, login, origin, view, auth):
+    root = home / "项目文件"
+    root.mkdir()
+    data = bytes(range(256)) * 4096 + b"\x00\xff"
+    name = "会议 资料.xlsx"
+    (root / name).write_bytes(data)
+    (root / "zero").touch()
+    (root / "outside").symlink_to(home)
+    header = dict(auth, Cookie=login("demo", "demo-pass"))
+    guest = dict(auth, Cookie=login("viewer", "访客登录"))
+    node = subprocess.Popen([binary, "projects::tests::project_node", "--ignored", "--exact"],
+                            env=dict(os.environ, REWIRE_PROJECT_TEST_PORT=str(port), REWIRE_PROJECT_ROOTS=str(root)))
+    try:
+        headers = dict(view, Cookie=header["Cookie"])
+        headers.pop("X-Rewire-Session")
+        for _ in range(100):
+            groups = json.loads(request("/node/sessions", headers=headers)[1])["groups"]
+            group = next((g for g in groups if g["agent"] == "ProjectNode" and "projectBinding" in g), None)
+            if group:
+                break
+            time.sleep(.05)
+        assert group and group["projectDownload"]
+        owner, binding = group["sessions"][0]["id"], group["projectBinding"]
+        headers["X-Rewire-Session"] = owner
+        create = dict(op="project-create", binding=binding, path=str(root), icon="book", name="下载测试")
+        project = json.loads(request("/node/sessions", create, headers)[1])["project"]["id"]
+        packet = dict(op="project-download", owner=owner, project=project, binding=binding, parts=[name], offset=0)
+        request("/", packet, auth, 401)
+        request("/", packet, guest, 403)
+        request("/", packet, dict(header, Origin="https://invalid.example"), 403)
+        def read(status=200, **changes):
+            return json.loads(request("/", dict(packet, **changes), header, status)[1])
+        for change in [dict(parts=[]), dict(parts=["..", name]), dict(path=str(root)),
+                       dict(offset=-1), dict(offset=3), dict(binding="stale"), dict(parts=["outside", name])]:
+            assert not read(409, **change)["ok"]
+        assert read(parts=["zero"])["page"]["data"] == ""
+        pages = [read(offset=i)["page"] for i in range(3)]
+        assert len({p["version"] for p in pages}) == 1
+        blocks = [base64.b64decode(p["data"], validate=True) for p in pages]
+        for i, (block, page) in enumerate(zip(blocks, pages)):
+            assert page["size"] == len(data) and page["offset"] == i
+            assert hashlib.sha256(block).hexdigest() == page["digest"]
+        assert b"".join(blocks) == data
+        (root / name).write_bytes(data[::-1])
+        assert read()["page"]["version"] != pages[0]["version"]
+        (home / "test-download.json").write_text(json.dumps(packet))
+        print("PASS authenticated original download, binary blocks, empty files, changes, scope and denied paths", flush=True)
+        if os.getenv("REWIRE_DESKTOP_TEST"):
+            browser(home, port, (home / "nginx/tls/relay.key").read_text(), download=True)
+    finally:
+        node.terminate()
+        node.wait(timeout=5)
 
 
 def check_chats(request, login, origin, evaluate, load):
@@ -230,10 +331,10 @@ def check_chats(request, login, origin, evaluate, load):
     print("PASS private user chats, scope, multiple topics, retries, unread, journal, pagination", flush=True)
 
 
-def browser(home, port, key):
+def browser(home, port, key, download=False):
     nginx = ROOT / "nginx/sbin/nginx"
     work = home / "nginx"
-    (work / "logs").mkdir()
+    (work / "logs").mkdir(exist_ok=True)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
                     "-addext", "basicConstraints=critical,CA:FALSE", "-days", "1", "-keyout", "server.key",
@@ -266,10 +367,14 @@ http {{
     proxy = subprocess.Popen([nginx, "-p", str(work)+"/", "-c", "nginx.conf"], cwd=work)
     try:
         if exe := os.getenv("REWIRE_DESKTOP_TEST"):
-            subprocess.run([exe, "--ignored", "--exact", "account::tests::loopback_identity"],
+            test = "account::download::tests::loopback_download" if download else "account::tests::loopback_identity"
+            subprocess.run([exe, "--ignored", "--exact", test],
                            env={**os.environ, "REWIRE_TEST_PORT": str(port+1),
+                                "REWIRE_DOWNLOAD_PACKET": (home / "test-download.json").read_text() if download else "",
                                 "REWIRE_TEST_CA": (work/"server.crt").read_text()}, check=True)
-        if "--browser" in sys.argv:
+        if not download and "--shared-browser" in sys.argv:
+            subprocess.run(["node", str(ROOT / "server/test-shared-files.cjs"), str(port+1)], check=True)
+        if not download and "--browser" in sys.argv:
             subprocess.run(["node", str(ROOT / "server/test-web-users.cjs"), str(port+1)], check=True)
     finally:
         proxy.terminate()

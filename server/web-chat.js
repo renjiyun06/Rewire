@@ -55,6 +55,8 @@ el("context-confirm").addEventListener("click",()=>{
 const storageKey="rewire.tab.session.v1";
 // Remember only the selected id across a refresh. Text lives in this page, per session.
 const drafts=new Map(),unconfirmed=new Map(),labels=new Map();
+const missingSend="尚未查到发送记录。重发相同内容会沿用原请求编号。";
+const uncertainSend="发送结果暂未确认，正在核对记录。";
 let id="",view=null,groups=[],target=null,posting=false,issue="",cycle=0,poll;
 let autoChoose=true,signature="",pickerAction=null;
 let direct=null,showChats=false;
@@ -519,15 +521,17 @@ function keepBottom(change){
   change();
   if(pinned)list.scrollTop=list.scrollHeight;
 }
-function expandQueue(open){
+function expandQueue(open,tab){
   open=!!(open&&view?.control);
   keepBottom(()=>{
     if(open)progress.collapse();
     queue.hidden=!open;
     showCalls.setAttribute("aria-expanded",String(open));
-    showCalls.setAttribute("aria-label",open?"收起调用队列":"展开调用队列");
-    showCalls.dataset.tip=open?"收起调用队列":"调用队列";
-    if(open)drawQueue();
+    const hasTabs=queue.classList.contains("with-history"),panel=hasTabs?"会话详情":"调用队列";
+    showCalls.setAttribute("aria-label",(open?"收起":"展开")+panel);
+    showCalls.dataset.tip=open?"收起"+panel:hasTabs?"活动、时间线和调用队列":panel;
+    if(hasTabs)journal.drawer(open,tab);
+    else if(open)drawQueue();
   });
 }
 function grip(button,direction,action){
@@ -545,9 +549,12 @@ function grip(button,direction,action){
     }
   });
   button.addEventListener("lostpointercapture",()=>{start=null});
-  button.addEventListener("click",e=>{if(!dragged||!e.detail)action();dragged=false});
+  button.addEventListener("click",e=>{if(!dragged||!e.detail)action(e);dragged=false});
 }
-grip(showCalls,-1,()=>expandQueue(queue.hidden));
+grip(showCalls,-1,e=>{
+  expandQueue(queue.hidden);
+  if(!e.detail&&!queue.hidden)queue.querySelector('[role="tab"][aria-selected="true"]')?.focus({preventScroll:true});
+});
 function collapseQueue(){
   expandQueue(false);
   showCalls.focus({preventScroll:true});
@@ -591,7 +598,7 @@ function callItem(call,caption,current=false){
   return item;
 }
 function drawQueue(){
-  if(queue.hidden||!view?.control)return;
+  if(queue.hidden||queueRows.hidden||!view?.control)return;
   const c=view.control,stamp=JSON.stringify([id,c,view.binding,canWrite,posting,target?.group.ready]);
   if(stamp===lastQueue){
     for(const time of queueRows.querySelectorAll(".call-age"))time.textContent=elapsed(+time.dataset.at);
@@ -645,11 +652,12 @@ function sessionControls(){
 const model=el("model"),usage=el("usage"),modelPanel=el("model-panel"),usagePanel=el("usage-panel");
 let editor=null;
 const executorOf=setting=>setting.executor||"codex";
-const executorName=value=>value==="pi"?"Pi":"Codex";
-const piLabel=id=>id.replace(/^openrouter\//,"");
-const piModelName=id=>id.split("/").at(-1);
+const executorName=value=>value==="opencode"?"OpenCode":value==="pi"?"Pi":"Codex";
+const modelLabel=(kind,id)=>kind==="opencode"?id:id.replace(/^openrouter\//,"");
+const shortModel=id=>id.split("/").at(-1);
 const publisher=id=>id.includes("/")?id.split("/")[0]:"其他";
 function pretty(name){
+  if(name==="default")return "默认";
   if(name==="xhigh")return "XHigh";
   if(name.startsWith("gpt-")){
     const [version,...suffix]=name.slice(4).split("-");
@@ -690,17 +698,17 @@ function syncPanels(){
   el("used-count").textContent=u?u.used.toLocaleString("en-US"):"—";
   el("window-count").textContent=u?u.window.toLocaleString("en-US"):"—";
   if(p){
-    const cur=p.current,pi=executorOf(cur)==="pi",name=pi?piModelName(cur.model):pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
-    const short=pi?name:name.replace(/^GPT-/,"");
+    const cur=p.current,kind=executorOf(cur),external=kind!=="codex",name=external?shortModel(cur.model):pretty(cur.model),effort=pretty(cur.effort),fast=cur.fast?"开":"关";
+    const short=external?name:name.replace(/^GPT-/,"");
     const title=el("model-title");
     title.textContent=short;
-    if(pi)delete title.dataset.short;
+    if(external)delete title.dataset.short;
     else title.dataset.short=short.split(" ")[0];
     el("effort").textContent=effort;
-    el("fast-divider").hidden=el("fast").hidden=pi;
-    el("fast").textContent=pi?"":"Fast "+fast;
+    el("fast-divider").hidden=el("fast").hidden=external;
+    el("fast").textContent=external?"":"Fast "+fast;
     model.classList.toggle("accelerated",cur.fast);
-    model.dataset.tip=pi?"Pi，模型 "+piLabel(cur.model)+"，思考强度 "+effort:"Codex，模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
+    model.dataset.tip=external?executorName(kind)+"，模型 "+modelLabel(kind,cur.model)+"，思考强度 "+effort:"Codex，模型 "+name+"，思考强度 "+effort+"，Fast "+fast;
     model.setAttribute("aria-label","会话设置，"+model.dataset.tip);
     model.disabled=!!posting;
   }
@@ -723,10 +731,10 @@ function panelButton(key,text,action){
 function drawModel(focus){
   const {draft:d,page}=editor,p=view.execution;
   const editable=canWrite&&target.group.ready&&p.options.length>0;
-  const kind=executorOf(d),pi=kind==="pi",switching=kind!==executorOf(p.current);
+  const kind=executorOf(d),external=kind!=="codex",switching=kind!==executorOf(p.current);
   const options=p.options.filter(o=>executorOf(o)===kind);
   const selected=options.find(item=>item.id===d.model);
-  const grouped=pi&&!handset;
+  const grouped=external&&!handset;
   const valid=selected?.efforts.includes(d.effort)&&(!d.fast||selected.fast)&&!(switching&&editor.busy);
   const body=document.createDocumentFragment();
   const focused=focus||document.activeElement?.id;
@@ -746,16 +754,16 @@ function drawModel(focus){
       const nodes=[];
       choices.forEach((choice,i)=>{
         if(models&&grouped&&publisher(choice)!==editor.publisher)return;
-        const title=executors?executorName(choice):vendors?(choice==="openrouter"?"路由":pretty(choice)):
-          pi&&models?(grouped?piModelName(choice):piLabel(choice)):pretty(choice);
+        const title=executors?executorName(choice):vendors?(choice==="openrouter"&&kind==="pi"?"路由":pretty(choice)):
+          external&&models?(grouped?(kind==="opencode"?choice.slice(choice.indexOf("/")+1):shortModel(choice)):modelLabel(kind,choice)):pretty(choice);
         if(query&&!choice.toLowerCase().includes(query)&&!title.toLowerCase().includes(query))return;
         const button=panelButton("option-"+i,title,()=>{
           if(vendors){editor.publisher=choice;return go("models","back-options")}
           if(executors&&choice!==kind){
             if(editor.busy)return;
             editor.draft=choice===executorOf(p.current)?{...p.current}:
-              {...(choice==="pi"?{executor:"pi"}:{}),model:"",effort:"high",fast:false};
-            if(!editor.draft.model)return go(choice==="pi"&&!handset?"publishers":"models","back-options");
+              {...(choice!=="codex"?{executor:choice}:{}),model:"",effort:choice==="opencode"?"default":"high",fast:false};
+            if(!editor.draft.model)return go(choice!=="codex"&&!handset?"publishers":"models","back-options");
           }else if(models){
             const option=options[i];
             d.model=option.id;
@@ -773,7 +781,7 @@ function drawModel(focus){
       items.replaceChildren(...(nodes.length?nodes:[label("p",vendors?"没有匹配的厂商":"没有匹配的模型","option-note")]));
       items.scrollTop=0;
     };
-    if(pi&&(models||vendors)){
+    if(external&&(models||vendors)){
       const search=document.createElement("input");
       search.type="search";search.id="model-search";search.placeholder=vendors?"搜索厂商":grouped?"搜索模型":"搜索模型或厂商";
       search.setAttribute("aria-label",search.placeholder);
@@ -784,7 +792,7 @@ function drawModel(focus){
   }else{
     const hasChoice=p.options.some(o=>executorOf(o)!==kind);
     const rows=[["executors","executor","执行器",executorName(kind)],
-      ["models","model","模型",d.model?(pi?piLabel(d.model):pretty(d.model)):"请选择模型"],
+      ["models","model","模型",d.model?(external?modelLabel(kind,d.model):pretty(d.model)):"请选择模型"],
       ["efforts","effort","思考强度",selected?pretty(d.effort):"—"]];
     for(const [key,glyph,caption,value] of rows){
       const button=panelButton(key,caption,()=>go(grouped&&key==="models"?"publishers":key,"back-options"));
@@ -794,7 +802,7 @@ function drawModel(focus){
       button.disabled=!editable||(key==="efforts"&&!selected)||(key==="executors"&&(editor.busy||!hasChoice));
       body.append(button);
     }
-    if(!pi){
+    if(!external){
       const fast=panelButton("switch-fast","Fast",()=>{d.fast=!d.fast;drawModel()});
       fast.setAttribute("role","switch");fast.setAttribute("aria-checked",String(d.fast));
       fast.disabled=!editable||!selected?.fast;
@@ -860,6 +868,7 @@ function sendIndicator(sending){
   send.setAttribute("aria-label",sending?"发送中":"发送");
 }
 function updateControls(){
+  journal.update();
   const archived=isArchived();
   room.classList.toggle("archived",archived);
   el("archive-bar").hidden=!archived;
@@ -1074,7 +1083,65 @@ function bubble(author,body,kind,ts,parts,bind,files){
   }
   return block;
 }
+// A foreground Web/phone reader acknowledges only the answers actually on screen.
+// Rendering, an open picker, an obscured tab or revisiting a question alone do not count.
+const readAccount=document.body.dataset.webUser;
+const readHere=new Set(),onScreen=new Set(),waitingRead=new Set();
+let readTimer,postingRead=false;
+function scheduleReads(){
+  clearTimeout(readTimer);
+  if(readAccount&&document.visibilityState==="visible"&&document.hasFocus())
+    readTimer=setTimeout(collectReads,450);
+}
+function collectReads(){
+  if(document.visibilityState!=="visible"||!document.hasFocus()||overview?.opened())return;
+  const box=list.getBoundingClientRect();
+  for(const answer of onScreen){
+    const call=answer.dataset.result;
+    if(!call||readHere.has(call))continue;
+    const rect=answer.getBoundingClientRect(),top=Math.max(rect.top,box.top,0);
+    const height=Math.min(rect.bottom,box.bottom,innerHeight)-top;
+    if(height<=0||height<Math.min(rect.height,box.height,innerHeight)/2)continue;
+    const hit=document.elementFromPoint(rect.left+rect.width/2,top+height/2);
+    if(hit&&answer.contains(hit))waitingRead.add(call);
+  }
+  postReads();
+}
+async function postReads(){
+  if(postingRead||!waitingRead.size)return;
+  postingRead=true;
+  const seen=Array.from(waitingRead).slice(0,20);
+  try{
+    const response=await fetch("/",{method:"POST",credentials:"same-origin",
+      headers:{"Content-Type":"application/json","X-Rewire":"web-account"},
+      body:JSON.stringify({op:"overview",account:readAccount,seen,ackOnly:true})});
+    if(response.status===204){
+      for(const call of seen){readHere.add(call);waitingRead.delete(call)}
+      if(overview)drawPicker();
+    }else if(response.status<500){waitingRead.clear()}
+  }catch{}finally{
+    postingRead=false;
+    if(waitingRead.size)setTimeout(postReads,waitingRead.has(seen[0])?5000:100);
+  }
+}
+const readObserver=readAccount&&typeof IntersectionObserver!=="undefined"?
+  new IntersectionObserver(entries=>{
+    for(const e of entries){
+      if(e.isIntersecting&&e.target.isConnected)onScreen.add(e.target);
+      else onScreen.delete(e.target);
+    }
+    scheduleReads();
+  },{root:list}):null;
+if(readObserver){
+  window.addEventListener("focus",scheduleReads);
+  document.addEventListener("visibilitychange",scheduleReads);
+  list.addEventListener("scroll",scheduleReads,{passive:true});
+  window.addEventListener("resize",scheduleReads);
+  document.addEventListener("click",scheduleReads);
+  document.addEventListener("keyup",scheduleReads);
+}
 function render(turns,force){
+  readObserver?.disconnect();onScreen.clear();
   const wasNearEnd=force||list.scrollHeight-list.scrollTop-list.clientHeight<95;
   const oldTop=list.scrollTop;
   const rows=document.createDocumentFragment();
@@ -1088,7 +1155,12 @@ function render(turns,force){
       const time=mine.querySelector("time")||mine.appendChild(label("span","","cancel-info"));
       time.append(label("span","已取消","cancelled"));
     }else if(["completed","failed"].includes(t.state)){
-      rows.append(bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt,null,null,t.replyFiles));
+      const reply=bubble("Rewire",t.answer||"没有收到文字回复。",t.state==="completed"?"":"failed",t.answeredAt,null,null,t.replyFiles);
+      rows.append(reply);
+      if(readObserver&&t.id&&!readHere.has(t.id)){
+        reply.dataset.result=t.id;
+        readObserver.observe(reply);
+      }
     }
     if(t.contextAfter===true)rows.append(label("div","新上下文从这里开始","context-after"));
   }
@@ -1130,10 +1202,14 @@ function headerAgent(group){
   return !handset&&unique?group.agent:agentTitle(group);
 }
 /* @SESSION_GROUPS@ */
+/* @SESSION_OVERVIEW@ */
+/* @SHARED_FILES@ */
 /* @FILE_VIEWER@ */
 /* @PROJECTS@ */
 const projects=createProjects();
 const grouping=createSessionGroups();
+const overview=!phone&&readAccount?createSessionOverview():null;
+if(overview)mountSharedFiles();
 // Fold the whole host, preserving all nested project and folder choices.
 const foldedHosts=new Set(),hostFoldsKey="rewire.collapsedHosts.v1";
 try{
@@ -1165,7 +1241,7 @@ function hostDisclosure(block,owner,name){
 function drawPicker(){
   // Preserve the native drag source across status-only poll responses.
   if(grouping.dragging())return;
-  const stamp=JSON.stringify([groups,id,canWrite,inArchive,!!direct?.active()]);
+  const stamp=JSON.stringify([groups,id,canWrite,inArchive,!!direct?.active(),overview?.update()]);
   if(stamp===signature)return;
   signature=stamp;
   projects.reconcile();
@@ -1203,7 +1279,10 @@ function drawPicker(){
     const heading=fold||(owner?label("button","","host-link"):by);
     heading.append(actionIcon(group.local&&!phone?"monitor":"laptop"),label("span",group.agent,"node-name"));
     if(tag)heading.append(label("small",tag,fold&&group.local?"local-tag":""));
-    if(fold)by.append(fold,grouping.moreButton(group));
+    if(fold){
+      overview?.branch(fold,owner,"");
+      by.append(fold,grouping.moreButton(group));
+    }
     else if(owner){
       heading.type="button";heading.dataset.host=owner;
       heading.setAttribute("aria-label","查看主机状态 · "+name);
@@ -1249,7 +1328,8 @@ function drawPicker(){
       if(item.paused||!group.ready||item.online===false||item.waiting){
         const tag=item.paused?"暂停":!group.ready||item.online===false?"离线":"排队";
         button.append(label("small",tag+(item.waiting?" "+item.waiting:"")));
-      }else if(item.busy||item.pending)button.append(actionIcon("spinner","spinner"));
+      }else if(!overview&&(item.busy||item.pending))button.append(actionIcon("spinner","spinner"));
+      if(!inArchive)overview?.decorate(button,item.id);
       if(hasActions(item,group)){
         const row=label("div","","session-row"+(item.id===id&&!direct?.active()?" selected":""));
         const more=label("button","","session-more");
@@ -1296,6 +1376,7 @@ function positionList(){
 }
 const rail=el("rail-width");
 function toggle(open,event){
+  overview?.close();
   hideActions();hideAppMenu();grouping.hideMenu();
   mobile?.close();closePanel();
   pickerAction=open?(handset&&event?.detail>0?"scroll":"focus"):null;
@@ -1397,7 +1478,7 @@ rail.addEventListener("keydown",e=>{
 });
 if(!handset)narrow.addEventListener("change",()=>toggle(false));
 window.addEventListener("resize",()=>layout());
-function choose(key,close=true){
+function choose(key,close=true,viaOverview=false){
   if(close)projects.preview.close();
   if(close)direct?.leave();
   if(!handset)hostPage.close();
@@ -1405,8 +1486,11 @@ function choose(key,close=true){
   if(close){
     if(singleColumn())closePicker();else toggle(false);
   }
-  grouping.reveal(find(key)?.group,key);
-  if(id===key&&view){drawPicker();return}
+  if(!viaOverview){
+    overview?.cancelJump();
+    grouping.reveal(find(key)?.group,key);
+  }
+  if(id===key&&view){drawPicker();overview?.reveal();return}
   setChoice(key);
   target=find(id);
   drawPicker();
@@ -1430,6 +1514,7 @@ picker.addEventListener("click",e=>{
 function apply(data){
   const wasArchived=isArchived();
   groups=data.groups;
+  overview?.directory();
   // Preserve an explicit target even if it has gone offline.
   if(!id&&autoChoose){
     const preferred=(phone?null:groups.find(g=>g.local))||(groups.length===1?groups[0]:null);
@@ -1474,8 +1559,8 @@ function apply(data){
       input.value="";media.clear();drafts.delete(id);size();
     }
     unconfirmed.delete(id);issue="";
-  }else if(pending&&view.turns){
-    issue="尚未查到发送记录。重发相同内容会沿用原请求编号。";
+  }else if(pending&&view.turns&&!pending.checked&&!pending.confirmed){
+    issue=missingSend;
   }
   const status=isArchived()?"已归档":!group.ready?"未就绪":view.pending?"处理中":"已就绪";
   heading(entry.name,headerAgent(group),view.control||status==="已就绪"?"":status);
@@ -1485,6 +1570,7 @@ function apply(data){
   if(isArchived())welcome("暂无消息","此会话已归档。");
   else welcome(group.ready?"开始新对话":"会话离线",group.ready?"":"仍可查看记录和编辑草稿，重新上线后即可发送。");
   controls();
+  overview?.reveal();
 }
 // A connection is shared by the directory, independent of the active session.
 // Only a transition to an available agent can start a pulse. Keep the static SVG
@@ -1670,7 +1756,7 @@ async function sync(packet,owner,parts){
     if(seq!==cycle)return;
     if(groupingEdit){grouping.failed("操作结果暂未确认，请先核对分组。");return}
     if(organizing){notice("结果暂未确认，请核对会话列表");return}
-    if(!packet)connection(false);
+    if(!packet){connection(false);overview?.offline()}
     if(creating&&editing){
       editing.error="尚未确认创建结果，请先核对会话列表。";
       return;
@@ -1680,7 +1766,7 @@ async function sync(packet,owner,parts){
     else if(changing)issue="开启结果暂未确认，请查看会话末尾的分隔提示。";
     else if(cancelling)issue="取消结果暂未确认，请核对当前调用。";
     else if(controlling)issue="操作结果暂未确认，请核对会话状态。";
-    else if(packet)issue="发送结果暂未确认，正在核对记录。";
+    else if(packet)issue=uncertainSend;
     view=null;
     heading(title.textContent,"服务暂不可用，正在重试");
     el("room-status").textContent="";
@@ -1690,6 +1776,7 @@ async function sync(packet,owner,parts){
     clearTimeout(timeout);
     if(seq===cycle){
       posting=false;controls();
+      if(overview)drawPicker();
       if(packet&&!organizing&&!controlling&&!cancelling&&!styling&&!configuring&&!appearance.open&&view&&target?.group.ready&&!matchMedia("(pointer: coarse)").matches)input.focus({preventScroll:true});
       if(!document.hidden)poll=setTimeout(()=>sync(),organizing?0:view?.pending||packet||view?.control?.currentCall?1100:3000);
     }
@@ -1705,6 +1792,7 @@ function submit(){
     unconfirmed.set(id,pending);
   }
   pending.draft=draft;
+  if(overview)pending.checked=false;
   const packet={request:pending.request,text,binding:view.binding};
   if(draft?.parts)packet.op="web-send";
   sync(packet,null,draft?.parts);
@@ -1973,15 +2061,19 @@ function setupPhone(){
 }
 /* @PHONE_MEDIA@ */
 /* @PHONE_ACTIVITY@ */
+/* @JOURNAL@ */
 /* @PHONE_HOST@ */
 /* @PHONE_HOME@ */
+const journal=createJournal();
 const progress=createActivity();
 const media=createMedia();
 media.box.addEventListener("keydown",sendOnEnter);
 const hostPage=createHostPage();
 const mobile=handset?setupPhone():null;
 const home=handset?createPhoneHome():null;
-if(window.mountRewireChats){
+// Match the Windows owner workspace, even in a narrow desktop window.
+// Only mobile owners mount private chats here. Members use web-account.js.
+if(phone&&window.mountRewireChats){
   let position;
   direct=window.mountRewireChats({
     handset,

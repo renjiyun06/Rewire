@@ -86,8 +86,8 @@ fn read(rt: &mut Runtime<Desktop>, rx: &Receiver<Command>) {
 }
 
 #[test]
-fn hosts_and_chats_fold_independently_of_messages_and_drafts() {
-    let (mut rt, rx) = user(true);
+fn owner_sees_the_overview_instead_of_direct_chats_and_preserves_drafts() {
+    let (mut rt, _rx) = user(true);
     assert!(has(&rt, "item-a"));
     press(&mut rt, "host-fold-a");
     assert!(!has(&rt, "item-a") && has(&rt, "host-more-a"));
@@ -97,18 +97,10 @@ fn hosts_and_chats_fold_independently_of_messages_and_drafts() {
     assert!(has(&rt, "host-page") && !has(&rt, "item-a"));
     press(&mut rt, "host-fold-a");
     assert!(has(&rt, "host-page") && has(&rt, "item-a"));
-    read(&mut rt, &rx);
-    press(&mut rt, "dm-text-one");
-    key(&mut rt, Key::Text("那就两点见。".into()));
-    press(&mut rt, "dm-fold");
-    press(&mut rt, "host-fold-a");
-    assert!(has(&rt, "dm-pane") && !has(&rt, "dm-row-one") && !has(&rt, "item-a"));
-    assert_eq!(rt.state.direct.draft().edit.text, "那就两点见。");
-    press(&mut rt, "dm-fold");
-    press(&mut rt, "dm-row-two");
-    assert!(rt.state.direct.draft().edit.text.is_empty());
-    press(&mut rt, "dm-row-one");
-    assert_eq!(rt.state.direct.draft().edit.text, "那就两点见。");
+    assert!(has(&rt, "overview") && !has(&rt, "dm-section") && !has(&rt, "dm-new"));
+    press(&mut rt, "toggle-sidebar");
+    assert!(!has(&rt, "dm-unread"));
+    press(&mut rt, "toggle-sidebar");
     press(&mut rt, "item-b");
     assert!(rt.state.direct.current().is_none());
     assert_eq!(rt.state.drafts["a"].edit.text, "会话草稿");
@@ -207,16 +199,14 @@ fn retry_has_one_nonce_and_a_late_receipt_keeps_later_edits() {
 #[ignore = "renders isolated desktop fixtures"]
 fn preview_account_chat() {
     let mode = std::env::var("DM_PREVIEW").unwrap_or_default();
-    let (mut rt, rx) = user(!mode.contains("member"));
+    let (mut rt, rx) = user(false);
     read(&mut rt, &rx);
     rt.state.direct.drafts.get_mut("one").unwrap().edit = TextEdit::new("那我们两点见。");
     if mode.contains("dialog") {
         press(&mut rt, "dm-new");
         press(&mut rt, "dm-peer");
     }
-    if mode.contains("fold") {
-        press(&mut rt, "host-fold-a");
-    }
+
     let small = mode.contains("small");
     let size = if small { (740., 535.) } else { (1060., 680.) };
     let spec = AppSpec::<Desktop> {
@@ -255,7 +245,7 @@ fn preview_account_chat() {
 // window, older reading position or different topic must not send a receipt.
 #[test]
 fn reads_follow_the_visible_tail_and_history_pages_stay_ordered() {
-    let (mut rt, rx) = user(true);
+    let (mut rt, rx) = user(false);
     rt.state.direct.inbox.threads[0].unread = 2;
     rt.state.direct.inbox.threads[0].count = 52;
     rt.update(|s, tx| poll(s, 10., tx));
@@ -318,8 +308,7 @@ fn reads_follow_the_visible_tail_and_history_pages_stay_ordered() {
         Ok(Command::Chat(_, Query::Read { through: 52, .. }))
     ));
     assert!(rx.try_recv().is_err());
-    press(&mut rt, "toggle-sidebar");
-    assert!(has(&rt, "dm-unread"));
+    assert!(!has(&rt, "overview"));
 }
 
 #[test]

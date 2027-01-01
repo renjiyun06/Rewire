@@ -242,7 +242,7 @@ fn clock(ms: u64) -> String {
         mmss
     }
 }
-fn glyph(kind: Kind) -> &'static Icon {
+pub(super) fn glyph(kind: Kind) -> &'static Icon {
     match kind {
         Kind::Note => &NOTE,
         Kind::Plan => &PLAN,
@@ -255,13 +255,13 @@ fn glyph(kind: Kind) -> &'static Icon {
         Kind::Think => &BRAIN,
     }
 }
-fn group_name(kind: Kind, n: usize) -> String {
+pub(super) fn group_title(kind: Kind) -> &'static str {
     match kind {
-        Kind::Read => format!("读取 {n} 次"),
-        Kind::Edit => format!("修改文件 {n} 次"),
-        Kind::Tool => format!("调用工具 {n} 次"),
-        Kind::Search => format!("搜索 {n} 次"),
-        Kind::Command => format!("执行命令 {n} 次"),
+        Kind::Read => "读取",
+        Kind::Edit => "修改文件",
+        Kind::Tool => "调用工具",
+        Kind::Search => "搜索",
+        Kind::Command => "执行命令",
         _ => unreachable!(),
     }
 }
@@ -366,7 +366,7 @@ fn details(s: &Desktop, t: &Timeline, rows_limit: usize) -> El {
         }
         let group = (t.call.clone(), step.seq);
         let opened = s.activity.groups.contains(&group);
-        let name = group_name(step.kind, span.len());
+        let name = format!("{} {} 次", group_title(step.kind), span.len());
         let elapsed = span
             .clone()
             .map(|i| t.steps[i].duration(t.elapsed))

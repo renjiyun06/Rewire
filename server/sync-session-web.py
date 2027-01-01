@@ -174,6 +174,12 @@ for selector, asset in (("script", "web-home.js"), ("chatLayout", "web-chat.html
         outline = (root / "web-session-groups.js").read_text(encoding="utf-8").rstrip()
         assert text.count("/* @SESSION_GROUPS@ */") == 1 and "</script" not in outline.lower()
         text = text.replace("/* @SESSION_GROUPS@ */", outline)
+        overview = (root / "web-overview.js").read_text(encoding="utf-8").rstrip()
+        assert text.count("/* @SESSION_OVERVIEW@ */") == 1 and "</script" not in overview.lower()
+        text = text.replace("/* @SESSION_OVERVIEW@ */", overview)
+        shared = (root / "web-shared-files.js").read_text(encoding="utf-8").rstrip()
+        assert text.count("/* @SHARED_FILES@ */") == 1 and "</script" not in shared.lower()
+        text = text.replace("/* @SHARED_FILES@ */", shared)
         viewer = (root / "web-file-viewer.js").read_text(encoding="utf-8").rstrip()
         highlighter = root / "vendor/highlight-11.13.0"
         notice = (highlighter / "LICENSE").read_text(encoding="utf-8")
@@ -185,6 +191,9 @@ for selector, asset in (("script", "web-home.js"), ("chatLayout", "web-chat.html
         projects = (root / "web-projects.js").read_text(encoding="utf-8").rstrip()
         assert text.count("/* @PROJECTS@ */") == 1 and "</script" not in projects.lower()
         text = text.replace("/* @PROJECTS@ */", projects)
+        journal = (root/"web-journal.js").read_text(encoding="utf-8").rstrip()
+        assert text.count("/* @JOURNAL@ */") == 1 and "</script" not in journal.lower()
+        text = text.replace("/* @JOURNAL@ */", journal)
         for name in ("media", "activity", "host", "home"):
             phone = (root/f"web-phone-{name}.js").read_text(encoding="utf-8").rstrip()
             marker = f"/* @PHONE_{name.upper()}@ */"

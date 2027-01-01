@@ -10,6 +10,7 @@ pub(super) enum Destination {
     Host(String),
     File(projects::Branch),
     Session(String),
+    Overview(String, Option<String>),
     New(CreateTarget),
     Tray,
     Logout,
@@ -92,8 +93,23 @@ impl Desktop {
             Destination::Host(id) => host_ui::open(self, &id),
             Destination::File(file) => projects::open_file(self, tx, file),
             Destination::Chat => {}
+            Destination::Overview(id, target) => {
+                // This shortcut must not change the original tree's scroll or folds.
+                if !self.working
+                    && locate(&self.groups, &id).is_some_and(|(_, row)| row.archived_at.is_none())
+                {
+                    self.archive.showing = false;
+                    self.open(&id);
+                    self.overview.jump = target;
+                    overview::reveal(self, tx);
+                }
+            }
             Destination::Session(id) => {
+                let jump = self.selected != id;
                 self.open(&id);
+                if jump && self.selected == id && !self.archived() {
+                    self.overview.jump = self.overview.first_unread(&id);
+                }
                 if let Some((group, _)) = locate(&self.groups, &id)
                     && !self.archive.showing
                 {

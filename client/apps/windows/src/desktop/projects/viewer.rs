@@ -7,6 +7,8 @@ use rune_kit_core::{CodeView, Kit, syntax::lang_for_path};
 pub(in crate::desktop) struct Viewer {
     pub(super) file: Branch,
     folder: String,
+    local: bool,
+    downloadable: bool,
     body: Body,
     source: bool,
 }
@@ -22,8 +24,9 @@ enum PreviewBody {
 
 impl Viewer {
     pub(super) fn current(&self, groups: &[Group]) -> bool {
-        current(groups, &self.file.owner, &self.file.binding)
-            .is_some_and(|g| g.projects.iter().any(|p| p.id == self.file.project))
+        current(groups, &self.file.owner, &self.file.binding).is_some_and(|g| {
+            g.local == self.local && g.projects.iter().any(|p| p.id == self.file.project)
+        })
     }
 }
 
@@ -38,6 +41,8 @@ pub(in crate::desktop) fn open(s: &mut Desktop, tx: &mut Tx, file: Branch) {
     let Some((_, parents)) = file.parts.split_last() else {
         return;
     };
+    let local = g.local;
+    let downloadable = !local && g.project_download;
     let folder = std::iter::once(project.name.as_str())
         .chain(parents.iter().map(String::as_str))
         .collect::<Vec<_>>()
@@ -49,6 +54,8 @@ pub(in crate::desktop) fn open(s: &mut Desktop, tx: &mut Tx, file: Branch) {
     s.projects.file = Some(Viewer {
         file,
         folder,
+        local,
+        downloadable,
         body,
         source: false,
     });
@@ -176,6 +183,15 @@ fn mode(source: bool, selected: bool) -> El {
 }
 
 impl Viewer {
+    fn external(&self) -> Option<external::Open> {
+        if !self.local {
+            return None;
+        }
+        external::route(self.name()).or_else(|| {
+            matches!(self.body, Body::Ready(PreviewBody::Text(_))).then_some(external::Open::Editor)
+        })
+    }
+
     fn name(&self) -> &str {
         self.file.parts.last().expect("file path includes a name")
     }
@@ -228,6 +244,25 @@ impl Viewer {
                     .child(mode(true, self.source)),
             );
         }
+        if let Some(how) = self.external() {
+            let file = self.file.clone();
+            bar = bar.child(action(
+                "file-open-local",
+                &MONITOR,
+                how.label(),
+                true,
+                move |s, tx| external::open(s, tx, file.clone(), how),
+            ));
+        } else if self.downloadable {
+            let file = self.file.clone();
+            bar = bar.child(action(
+                "file-download",
+                &DOWNLOAD,
+                "下载远程原件",
+                true,
+                move |s, tx| download::choose(s, tx, file.clone()),
+            ));
+        }
         bar.child(action(
             "file-refresh",
             &RESET,
@@ -254,13 +289,21 @@ impl Viewer {
                 .gap(SPACE_SM)
                 .child(spinner(18., SUB))
                 .child(note("正在读取…")),
-            Body::Failed(error) => stage
-                .key("file-error")
-                .center()
-                .gap(SPACE_MD)
-                .px(SPACE_LG)
-                .child(note(error))
-                .child(button("file-retry", "重试", false, refresh)),
+            Body::Failed(error) => {
+                let mut stage = stage.key("file-error").center().gap(SPACE_MD).px(SPACE_LG);
+                if self.downloadable {
+                    stage = stage.child(note("可点右上角的下载按钮保存原件。"));
+                } else if !self.local
+                    && external::route(self.name()) == Some(external::Open::Direct)
+                {
+                    stage = stage.child(note(
+                        "如需下载原件，请更新服务端和项目所在电脑的代理至 v0.39.0 或更高版本。",
+                    ));
+                }
+                stage
+                    .child(note(error))
+                    .child(button("file-retry", "重试", false, refresh))
+            }
             Body::Ready(PreviewBody::Image(image)) => {
                 stage.key("file-image").fill(c(SIDEBAR)).child(
                     el().w_full()
@@ -352,6 +395,8 @@ export function displayTitle(item: Document) {
     Viewer {
         file,
         folder: folder.into(),
+        local: false,
+        downloadable: false,
         body: Body::Ready(PreviewBody::Text(text.into())),
         source: false,
     }

@@ -20,12 +20,15 @@ fn sample(n: usize) -> Snapshot {
         (0..n)
             .map(|i| {
                 Arc::new(Entry {
+                    seq: i as u64,
                     at: MessageTime::from_seconds(1798105124 + i as i64 * 60),
                     kind: Kind::Commentary,
                     text: format!("第 {i} 条中间回复"),
                 })
             })
             .collect(),
+        None,
+        false,
     )
 }
 fn drag(rt: &mut Runtime<Desktop>, dy: f32) {
@@ -71,7 +74,7 @@ fn native_drawer_gestures_keep_draft_and_live_strip() {
                 && strip[1] + strip[3] <= field[1]
         );
         assert!(rect(&rt, "trace-message-87").is_some());
-        assert!(rect(&rt, "trace-message-0").is_none());
+        assert!(rect(&rt, "trace-earlier").is_none());
         press(&mut rt, "activity-toggle");
         assert!(rect(&rt, "activity-list-sample").is_some());
         assert!(rect(&rt, "transcript-panel").unwrap()[3] > 78.);
@@ -92,32 +95,280 @@ fn native_drawer_gestures_keep_draft_and_live_strip() {
     }
 }
 #[test]
-fn old_reads_cannot_repopulate_reset_remote_or_closed_panels() {
+fn history_survives_context_changes_but_not_session_changes_or_closing() {
     let (mut s, _) = fixture();
     s.receive(bound(Some(ID)));
     s.show_transcript(true);
     let old = s.transcript.generation;
     s.receive(Event::Transcript(old, sample(2)));
-    assert!(s.transcript.snapshot.is_some());
     s.receive(bound(None));
-    assert!(s.transcript.open && s.transcript.snapshot.is_none() && s.transcript.thread.is_none());
-    s.receive(Event::Transcript(old, sample(4)));
-    assert!(s.transcript.snapshot.is_none());
+    assert!(s.transcript.open && s.transcript.snapshot.is_some());
     s.receive(bound(Some("01a29999-1122-7777-9999-000000000099")));
-    assert_ne!(s.transcript.generation, old);
-    s.receive(Event::Transcript(old, sample(5)));
-    assert!(s.transcript.snapshot.is_none());
-    let latest = s.transcript.generation;
-    s.receive(Event::Transcript(latest, sample(1)));
+    assert_eq!(s.transcript.generation, old);
     assert!(s.transcript.snapshot.is_some());
     s.receive(update(Some("b"), true));
-    s.show_transcript(true);
-    s.receive(Event::Transcript(latest, sample(4)));
-    assert!(s.transcript.thread.is_none() && !s.transcript.open && s.transcript.snapshot.is_none());
-    s.receive(bound(Some(ID)));
-    s.show_transcript(true);
-    s.enter_settings();
     assert!(!s.transcript.open && s.transcript.snapshot.is_none());
+    s.show_transcript(true);
+    let remote = s.transcript.generation;
+    assert_ne!(remote, old);
+    s.receive(Event::Transcript(old, sample(4)));
+    assert!(s.transcript.snapshot.is_none());
+    s.receive(Event::Transcript(remote, exchange()));
+    assert!(s.transcript.open && s.transcript.snapshot.is_some());
+    s.enter_settings();
+    s.receive(Event::Transcript(remote, sample(3)));
+    assert!(!s.transcript.open && s.transcript.snapshot.is_none());
+}
+
+fn messages(start: u64, count: u64) -> Snapshot {
+    Snapshot::Messages(
+        (start..start + count)
+            .map(|seq| {
+                Arc::new(Entry {
+                    seq,
+                    at: MessageTime::from_seconds(1798105124 + seq as i64),
+                    kind: Kind::Commentary,
+                    text: format!("进度消息 {seq}"),
+                })
+            })
+            .collect(),
+        (start > 1).then_some(start),
+        false,
+    )
+}
+
+#[test]
+fn remote_activity_pages_and_timeline_reject_stale_reads() {
+    let (mut s, _) = fixture();
+    s.receive(update(Some("b"), true));
+    s.show_transcript(true);
+    let start = s.transcript.generation;
+    s.receive(Event::Transcript(start, messages(61, 60)));
+    let mut rt = Runtime::new(s, view, (940., 680.), Env::new(true, 1.));
+    settle(&mut rt);
+    let key = format!("transcript-scroll-{start}");
+    let [x, _, w, _] = rect(&rt, &key).unwrap();
+    assert!(rect(&rt, "trace-earlier").is_none() && rect(&rt, "trace-latest").is_none());
+    rt.update({
+        let key = key.clone();
+        move |_, tx| tx.scroll_to_instant(key, 0., 0.)
+    });
+    settle(&mut rt);
+    let earlier = rt.state.transcript.generation;
+    assert_ne!(earlier, start);
+    let y = rect(&rt, "trace-message-61").unwrap()[1];
+    let jump = rect(&rt, "trace-latest").unwrap();
+    assert!(
+        (jump[0] + jump[2] / 2. - x - w / 2.).abs() < 2.,
+        "{jump:?} {x} {w}"
+    );
+    rt.update(move |s, tx| {
+        s.receive_directory(Event::Transcript(start, messages(121, 1)), tx);
+        s.receive_directory(Event::Transcript(earlier, messages(1, 60)), tx);
+    });
+    settle(&mut rt);
+    assert!(rect(&rt, "trace-message-1").is_some());
+    assert!(rect(&rt, "trace-message-121").is_none());
+    let moved = rect(&rt, "trace-message-61").unwrap()[1];
+    assert!(
+        (moved - y).abs() < 2.,
+        "prepended page moved row from {y} to {moved}"
+    );
+    rt.update({
+        let key = key.clone();
+        move |_, tx| tx.scroll_to_bottom_instant(key)
+    });
+    settle(&mut rt);
+    let latest = rt.state.transcript.generation;
+    assert_ne!(latest, earlier);
+    assert!(rect(&rt, "trace-latest").is_none());
+    rt.update(move |s, _| s.receive(Event::Transcript(latest, messages(121, 2))));
+    settle(&mut rt);
+    let scroll = rect(&rt, &key).unwrap();
+    let last = rect(&rt, "trace-message-122").unwrap();
+    assert!(last[1] >= scroll[1] && last[1] + last[3] <= scroll[1] + scroll[3]);
+    rt.update(move |_, tx| tx.scroll_to_instant(key, 0., 0.));
+    settle(&mut rt);
+    press(&mut rt, "trace-latest");
+    assert!(rect(&rt, "trace-latest").is_none());
+    press(&mut rt, "tab-journal");
+    rt.update(move |s, _| {
+        s.receive(Event::Transcript(latest, sample(3)));
+        s.receive(Event::Transcript(s.transcript.generation, sample(4)));
+        assert!(s.transcript.snapshot.is_none());
+    });
+}
+
+fn journal_row(
+    seq: u64,
+    kind: &str,
+    step: u64,
+    run: &str,
+    status: &str,
+    name: &str,
+    ms: Option<u64>,
+) -> Arc<crate::transcript::Record> {
+    let row = serde_json::from_value(serde_json::json!({
+        "seq":seq,"at":1798105124000_u64+seq*1000,"kind":kind,"status":status,"call":ID,
+        "run":run,"text":name,"details":{"step":step,"durationMs":ms}
+    }))
+    .unwrap();
+    Arc::new(crate::transcript::Record::new(Arc::new(row)))
+}
+
+#[test]
+fn native_timeline_pairs_overlapping_tools_and_keeps_errors_and_runs_separate() {
+    let (mut s, _) = fixture();
+    s.receive(update(Some("b"), true));
+    s.show_transcript(true);
+    let mut rt = Runtime::new(s, view, (940., 830.), Env::new(true, 1.));
+    settle(&mut rt);
+    press(&mut rt, "tab-journal");
+    let generation = rt.state.transcript.generation;
+    let rows = vec![
+        journal_row(1, "tool", 1, "a", "running", "核对 · 开始", None),
+        journal_row(2, "tool", 2, "a", "running", "读取 · 开始", None),
+        journal_row(3, "tool", 2, "a", "done", "读取 · 完成 · 20 ms", Some(20)),
+        journal_row(4, "tool", 1, "a", "done", "核对 · 完成 · 30 ms", Some(30)),
+        journal_row(5, "tool", 3, "a", "failed", "读取 · 失败", Some(110)),
+        journal_row(6, "tool", 4, "a", "done", "导出", Some(50)),
+        journal_row(7, "tool", 1, "b", "done", "检查", Some(200)),
+        journal_row(8, "command", 2, "b", "running", "执行命令 · 开始", None),
+    ];
+    rt.update(move |s, _| {
+        s.receive(Event::Transcript(
+            generation,
+            Snapshot::Journal(rows, false),
+        ))
+    });
+    settle(&mut rt);
+    for key in [
+        "journal-batch-1",
+        "journal-5",
+        "journal-6",
+        "journal-7",
+        "journal-live-8",
+    ] {
+        assert!(rect(&rt, key).is_some(), "{key}");
+    }
+    assert!(rect(&rt, "journal-2").is_none());
+    let labels = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.text.clone())
+        .collect::<Vec<_>>();
+    for expected in ["调用工具", "2 次", "50 ms", "失败", "进行中"] {
+        assert!(labels.iter().any(|s| s == expected), "{expected}");
+    }
+    press(&mut rt, "journal-batch-1");
+    assert!(rect(&rt, "journal-2").is_some());
+    assert!(rect(&rt, "journal-3").is_none() && rect(&rt, "journal-4").is_none());
+    press(&mut rt, "journal-1");
+    assert!(rect(&rt, "journal-event-1").is_some() && rect(&rt, "journal-event-4").is_some());
+    assert!(rect(&rt, "journal-event-3").is_none());
+    let k = format!("transcript-scroll-{generation}");
+    rt.update(move |_, tx| tx.scroll_to_bottom_instant(k));
+    settle(&mut rt);
+    let done = journal_row(
+        9,
+        "command",
+        2,
+        "b",
+        "done",
+        "执行命令 · 完成 · 1234 ms",
+        Some(1234),
+    );
+    rt.update(move |s, _| {
+        s.receive(Event::Transcript(
+            s.transcript.generation,
+            Snapshot::Journal(vec![done], false),
+        ))
+    });
+    settle(&mut rt);
+    assert!(rect(&rt, "journal-live-8").is_none() && rect(&rt, "journal-9").is_none());
+    assert!(rect(&rt, "journal-event-4").is_some());
+}
+
+#[test]
+fn timeline_prepend_pairs_the_previous_start_without_losing_the_reader() {
+    let (mut s, _) = fixture();
+    s.receive(update(Some("b"), true));
+    s.show_transcript(true);
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+    settle(&mut rt);
+    press(&mut rt, "tab-journal");
+    let generation = rt.state.transcript.generation;
+    let rows = (62..=121)
+        .map(|n| {
+            journal_row(
+                n,
+                if n % 2 == 0 { "tool" } else { "read" },
+                n,
+                "r",
+                "done",
+                "核对",
+                Some(20),
+            )
+        })
+        .collect();
+    rt.update(move |s, _| {
+        s.receive(Event::Transcript(
+            generation,
+            Snapshot::Journal(rows, false),
+        ))
+    });
+    settle(&mut rt);
+    let key = format!("transcript-scroll-{generation}");
+    rt.update({
+        let key = key.clone();
+        move |_, tx| tx.scroll_to_instant(key, 0., 0.)
+    });
+    settle(&mut rt);
+    let y = rect(&rt, "journal-63").unwrap()[1];
+    assert!(rect(&rt, "trace-latest").is_some());
+    let mut prior: Vec<_> = (2..=60)
+        .map(|n| {
+            journal_row(
+                n,
+                if n % 2 == 0 { "read" } else { "search" },
+                n,
+                "r",
+                "done",
+                "搜索",
+                Some(13),
+            )
+        })
+        .collect();
+    prior.push(journal_row(
+        61,
+        "tool",
+        62,
+        "r",
+        "running",
+        "核对 · 开始",
+        None,
+    ));
+    rt.update(move |s, tx| {
+        s.receive_directory(
+            Event::Transcript(s.transcript.generation, Snapshot::Journal(prior, false)),
+            tx,
+        )
+    });
+    settle(&mut rt);
+    assert!(rect(&rt, "journal-61").is_some() && rect(&rt, "journal-62").is_none());
+    assert!((y - rect(&rt, "journal-63").unwrap()[1]).abs() < 2.);
+    rt.update(move |_, tx| tx.scroll_to_bottom_instant(key));
+    settle(&mut rt);
+    assert!(rect(&rt, "trace-latest").is_none());
+    let next = journal_row(122, "command", 122, "r", "running", "检查", None);
+    rt.update(move |s, _| {
+        s.receive(Event::Transcript(
+            s.transcript.generation,
+            Snapshot::Journal(vec![next], false),
+        ))
+    });
+    settle(&mut rt);
+    assert!(rect(&rt, "journal-live-122").is_some());
 }
 
 fn queued_local() -> Event {
@@ -152,12 +403,15 @@ fn exchange() -> Snapshot {
             .enumerate()
             .map(|(i, (kind, text))| {
                 Arc::new(Entry {
+                    seq: i as u64,
                     kind,
                     text,
                     at: MessageTime::from_seconds(1798105124 + i as i64 * 60),
                 })
             })
             .collect(),
+        None,
+        false,
     )
 }
 
@@ -205,7 +459,7 @@ fn activity_reads_like_chat_without_phase_labels_or_duplicate_answers() {
 fn chat_and_non_chat_notifications_show_only_their_request_ids() {
     use crate::wire::Call;
     const OTHER: &str = "01a29999-1111-7777-9999-000000000088";
-    let notice = |id: &str| {
+    let notice = |id: &str, seq: u64| {
         let call = Call {
             id: id.into(),
             thread: Some("existing-thread".into()),
@@ -215,6 +469,7 @@ fn chat_and_non_chat_notifications_show_only_their_request_ids() {
         let text = call.notification();
         assert_eq!(text, format!("Rewire call: {id}"));
         Arc::new(Entry {
+            seq,
             at: MessageTime::default(),
             kind: Kind::Input,
             text,
@@ -225,15 +480,20 @@ fn chat_and_non_chat_notifications_show_only_their_request_ids() {
     assert_eq!(s.turns[0].id, ID);
     assert_eq!(s.turns[0].question, "你好");
     s.show_transcript(true);
-    let snapshot = Snapshot::Messages(vec![
-        notice(ID),
-        notice(OTHER),
-        Arc::new(Entry {
-            at: MessageTime::default(),
-            kind: Kind::Input,
-            text: "继续".into(),
-        }),
-    ]);
+    let snapshot = Snapshot::Messages(
+        vec![
+            notice(ID, 0),
+            notice(OTHER, 1),
+            Arc::new(Entry {
+                seq: 2,
+                at: MessageTime::default(),
+                kind: Kind::Input,
+                text: "继续".into(),
+            }),
+        ],
+        None,
+        false,
+    );
     s.receive(Event::Transcript(s.transcript.generation, snapshot));
     let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
     for matched in [true, false] {
@@ -271,8 +531,9 @@ fn empty_queue_matches_activity_and_yields_to_either_kind_of_call() {
         let (mut s, _rx) = fixture();
         s.receive(queued_local());
         s.turns.clear();
-        s.bind_transcript(None);
+        s.bind_transcript();
         s.show_transcript(true);
+        s.receive(Event::Transcript(s.transcript.generation, sample(0)));
         let mut rt = Runtime::new(s, view, size, Env::new(true, scale));
         settle(&mut rt);
         let center = |rt: &Runtime<Desktop>, text: &str| {
@@ -284,7 +545,7 @@ fn empty_queue_matches_activity_and_yields_to_either_kind_of_call() {
                     (x + w / 2., y + h / 2.)
                 })
         };
-        let activity = center(&rt, "新上下文还没有活动，下一次调用后会显示在这里。").unwrap();
+        let activity = center(&rt, "还没有活动消息，新调用会显示在这里。").unwrap();
         press(&mut rt, "tab-queue");
         for (current, waiting, paused) in [
             (false, false, false),
@@ -343,7 +604,7 @@ fn switching_drawer_tabs_keeps_editor_in_place_and_rejects_late_activity() {
                 .iter()
                 .any(|e| e.key.as_deref() == Some("queue-count") && e.text.as_deref() == Some("2"))
         );
-        assert_eq!(rt.state.transcript.thread.as_deref(), Some(ID));
+        assert!(rect(&rt, "tab-journal").is_some());
         assert!(rt.elements().iter().all(|e| {
             e.help.as_deref() != Some(ID)
                 && e.text
@@ -575,8 +836,10 @@ fn markdown_activity_and_replies_share_rendering_but_input_is_literal() {
         (Kind::Reply, "## 完成"),
     ]
     .into_iter()
-    .map(|(kind, text)| {
+    .enumerate()
+    .map(|(i, (kind, text))| {
         Arc::new(Entry {
+            seq: i as u64,
             kind,
             text: text.into(),
             at: MessageTime::from_seconds(1798105124),
@@ -585,7 +848,7 @@ fn markdown_activity_and_replies_share_rendering_but_input_is_literal() {
     .collect();
     s.receive(Event::Transcript(
         s.transcript.generation,
-        Snapshot::Messages(rows),
+        Snapshot::Messages(rows, None, false),
     ));
     let mut rt = Runtime::new(s, view, (940., 680.), Env::new(true, 1.5));
     settle(&mut rt);

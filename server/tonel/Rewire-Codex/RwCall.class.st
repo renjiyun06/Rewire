@@ -120,6 +120,7 @@ RwCall >> finish: aState answer: text error: description [
  answer := text.
  failure := description.
  state := aState.
+ (RwRelay respondsTo: #journalFinished:) ifTrue: [ RwRelay journalFinished: self ].
  session callChanged: self.
  self refresh
 ]
@@ -235,6 +236,7 @@ RwCall >> toolCalls [
 RwCall >> transition: aState [
  self isDone ifTrue:[^ self].
  state := aState.
+ (RwRelay respondsTo: #journalTransition:) ifTrue: [ RwRelay journalTransition: self ].
  session callChanged: self.
  self refresh
 ]

@@ -54,10 +54,11 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     call := Rewire call: ((job at: 'call') at: 'id').
     guard value: (poll value: 'poll') = 'working' value: 'Status'.
     guard value: (call textExpected not and: [ call asynchronous ]) value: 'Wrong reply type'.
-    guard value: (call message selector = #replyInRowboat: and: [call caller method selector = #answerInSpace:])
+    guard value: (call message selector = #replyInRowboat: and: [call caller method selector = #answerInSpace:for:])
         value: 'Call protocol'.
     guard value: ((RwRowboatSession guide: #workspace for: call) includesSubstring: 'invalid') value: 'Escaped inbound scope'.
-    guard value: call session ~~ owner value: 'Public turn used the original Rewire session'.
+    guard value: call session == owner value: 'Rowboat created a second session'.
+    guard value: (call session threadId = actual and: [owner lastCall == call]) value: 'Wrong thread owner'.
     guard value: ((STONJSON fromString: call message arguments first) at: 'request') = '请检查这段文字' value: 'Encoding'.
     guard value: (((STONJSON fromString: call message arguments first) at: 'discussion') at: 'title') = 'AI对数学的影响' value: 'Discussion title missing'.
     "The same check runs for fresh and resumed threads, including a stale
@@ -84,6 +85,9 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
         guard value: (#('mentionIds' '轮流讨论' '不要在本轮等待' '#()') allSatisfy: [ :term |
             guide includesSubstring: term ]) value: 'Handoff'.
         guard value: ((RwRowboatSession guide: #messages for: call) includesSubstring: 'mentionIds') value: 'Message guide'.
+        guard value: ((RwRowboatSession guide: #tools for: call) includesSubstring: 'includeOwner') value: 'Owner join option'.
+        guard value: ((RwRowboatSession guide: #tasks for: call) includesSubstring: 'trashedAt') value: 'Task Trash guide'.
+        guard value: ((RwRowboatSession guide: #files for: call) includesSubstring: 'restore_asset') value: 'File Trash guide'.
         guard value: (call caller method sourceCode includesSubstring: 'mentionIds') value: 'Missing reply instruction'.
         guide at: 1 put: $X.
         guard value: (RwRowboatSession guide: #handoff for: call) first ~= $X value: 'Shared guide modified'.
@@ -198,27 +202,28 @@ answer := [ :expected :actual | | call read query packet first latest deliver |
     guard value: (poll value: 'start') = 'done' value: 'Repeated submission'.
     guard value: (poll value: 'release') = 'released' value: 'Release'.
     guard value: owner isIdle value: 'Duplicate job'.
-    guard value: owner threadId = 'private-thread' value: 'Private conversation changed' ].
+    guard value: owner threadId = actual value: 'Binding lost after release' ].
 guard value: (send value: 'start' value: '') statusLine code = 403 value: 'Missing gateway credential accepted'.
-"An obsolete connector must not be able to start a private host call.
-The first real turn still opens its own topic thread (2026-12-31)."
+"An obsolete connector must not be able to start a private host call."
 request at: 'input' put: (data copy at: 'participants' put: #('A' 'B'); yourself).
 guard value: (poll value: 'plan') = 'invalid' value: 'Unexpected planning operation'.
 guard value: (poll value: 'poll') = 'missing' value: 'Hidden planning request'.
 guard value: (owner isIdle and: [ owner threadId = 'private-thread' and: [ owner turns isEmpty ] ])
     value: 'Planning touched the original session'.
 request at: 'input' put: data.
-answer value: nil value: 'first'.
+answer value: 'private-thread' value: 'private-thread'.
 request at: 'id' put: 'ABC02'.
 data at: 'rowboatGuides' put: { 'topics' -> 'stale' } asDictionary.
-answer value: 'first' value: 'first'.
+answer value: 'private-thread' value: 'private-thread'.
 data removeKey: 'rowboatGuides'.
 request at: 'id' put: 'ABC03'.
 data at: 'threadRootId' put: 'topic2'.
-answer value: nil value: 'second'.
+answer value: 'private-thread' value: 'private-thread'.
 request at: 'id' put: 'ABC04'.
 data at: 'spaceId' put: 'space2'.
-answer value: nil value: 'third'.
+data at: 'agentId' put: 'another-member'.
+answer value: 'private-thread' value: 'private-thread'.
+data at: 'agentId' put: 'member1'.
 request at: 'id' put: 'ABC05'.
 guard value: (poll value: 'start') = 'queued' value: 'Cancellation fixture'.
 guard value: (poll value: 'cancel') = 'cancelled' value: 'Cancellation failed'.
@@ -227,13 +232,13 @@ request at: 'id' put: 'ABC06'.
 [ | call |
     guard value: (poll value: 'start') = 'queued' value: 'Running cancellation fixture'.
     job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
-    guard value: (report value: job value: 'started' value: 'third') value: 'Start before cancellation'.
+    guard value: (report value: job value: 'started' value: 'private-thread') value: 'Start before cancellation'.
     call := Rewire call: ((job at: 'call') at: 'id').
     guard value: ((RwRowboatSession guide: #tasks for: call) includesSubstring: 'in_review') value: 'Guide before cancel'.
     guard value: (poll value: 'cancel') = 'cancelled' value: 'Running cancel'.
     guard value: ((STONJSON fromString: (RwRowboatSession guide: #tasks for: call)) at: 'state') = 'closed'
         value: 'Guide after cancellation'.
-    guard value: (report value: job value: 'done' value: 'third') not value: 'Accepted result after cancellation'.
+    guard value: (report value: job value: 'done' value: 'private-thread') not value: 'Accepted result after cancellation'.
     guard value: (poll value: 'release') = 'released' value: 'Cancelled turn retained' ] value.
 "The same recipient list must survive repeated polls and caller-side changes.
 Even a stale roster must not let a DM address someone else (2026-12-31)."
@@ -242,7 +247,8 @@ Even a stale roster must not let a DM address someone else (2026-12-31)."
     request at: 'id' put: 'targets', kind.
     guard value: (poll value: 'start') = 'queued' value: 'Structured reply fixture'.
     job := relay sessionCritical: [ relay takeFor: owner node nodeId ].
-    guard value: (report value: job value: 'started' value: 'third') value: 'Start reply'.
+    guard value: ((job at: 'call') at: 'thread') = owner threadId value: 'DM or shared session forked'.
+    guard value: (report value: job value: 'started' value: 'private-thread') value: 'Start reply'.
     call := Rewire call: ((job at: 'call') at: 'id').
     text := '请核对' copy.
     ids := { 'member3' copy. 'member2'. 'member3' }.
@@ -258,7 +264,7 @@ Even a stale roster must not let a DM address someone else (2026-12-31)."
     guard value: (result at: 'mentionIds') = (kind = 'direct' ifTrue: [ #() ] ifFalse: [ #('member3' 'member2') ])
         value: 'Reply recipients'.
     guard value: (dispatch value: 'poll') = result value: 'Reconnected reply'.
-    guard value: (report value: job value: 'done' value: 'third') value: 'Reply worker end'.
+    guard value: (report value: job value: 'done' value: 'private-thread') value: 'Reply worker end'.
     guard value: (poll value: 'release') = 'released' value: 'Reply release' ].
 "The transcription credential must never allow work to be queued, and vice versa.
 Use a deterministic recognizer in this disposable image only (2026-12-30)."
@@ -355,10 +361,15 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
             lease := relay sessionCritical: [ relay takeFor: owner node nodeId ].
             lease ifNil: [ (Delay forMilliseconds: 5) wait ] ] ].
         guard value: lease notNil value: 'Missing chat'.
+        guard value: ((lease at: 'call') at: 'thread') = 'private-thread' value: 'Chat lost Rowboat binding'.
         guard value: (report value: lease value: 'started' value: 'private-thread') value: 'Chat start'.
         invocation := Rewire call: ((lease at: 'call') at: 'id').
         guard value: (invocation caller method sourceCode includesSubstring: 'guide: #workspace for: call') value: 'No discovery'.
         guard value: ((RwRowboatSession guide: #workspace for: invocation) includesSubstring: 'prepare_task') value: 'No workspace'.
+        guard value: (#('create_space' 'private' 'visibility' 'result.created' 'matches') allSatisfy: [ :term |
+            (RwRowboatSession guide: #workspace for: invocation) includesSubstring: term ]) value: 'Missing space creation guide'.
+        guard value: (#('trashedAt' 'includeDeleted' 'delete_asset' 'restore_asset') allSatisfy: [ :term |
+            (RwRowboatSession guide: #workspace for: invocation) includesSubstring: term ]) value: 'Missing Trash operations'.
         guard value: ((RwRowboatSession guide: #history for: invocation) includesSubstring: 'invalid') value: 'Inbound guide leaked'.
         job := lease.
         invocation ].
@@ -427,4 +438,19 @@ Use a deterministic recognizer in this disposable image only (2026-12-30)."
     guard value: (report value: job value: 'done' value: 'private-thread') not value: 'Cancelled chat done'.
     guard value: (advertised value isEmpty and: [ RwRowboatSession workspaceTools isEmpty ]) value: 'Cancelled chat retained'
 ] value.
-'PASS isolated Rewire dispatch, structured replies and recipients, 8 scoped guides for new and resumed turns, native tools, claim and write deduplication, scoped history and discussion queries, dual-rate voice boundaries, separate credentials and no early invocation, chat workspace, file selection and cancellation'
+"A click resets all entry points. The first call after it can be an old topic."
+[ | view before |
+    view := (relay webSessionsFor: peer select: sourceKey since: nil sending: nil) at: 'view'.
+    relay webSessionsFor: peer select: sourceKey since: nil sending:
+        { 'op' -> 'new-context'. 'binding' -> (view at: 'binding'). 'revision' -> (view at: 'revision') } asDictionary.
+    guard value: owner threadId isNil value: 'User context change failed'.
+    before := owner turns.
+    data at: 'kind' put: 'shared'; at: 'spaceId' put: 'space1'; at: 'threadRootId' put: 'topic1'.
+    request := { 'id' -> 'ABC07'. 'sessionId' -> sourceKey. 'input' -> data } asDictionary.
+    answer value: nil value: 'fresh-thread'.
+    request at: 'id' put: 'ABC08'.
+    data at: 'threadRootId' put: 'topic2'.
+    answer value: 'fresh-thread' value: 'fresh-thread'.
+    guard value: owner turns = before value: 'Rowboat added private chat rows'
+] value.
+'PASS one Rewire thread across topics, chats and spaces, explicit reset, structured replies, scoped guides, tools, history, voice, workspace, files and cancellation'

@@ -10,6 +10,11 @@ install := [ :def | | old |
 definitions := TonelParser parseString: (root / 'Rewire-Relay' / 'RwIntegrationVoiceUpload.class.st') contents.
 (Smalltalk globals includesKey: #RwIntegrationVoiceUpload) ifFalse: [ definitions first loadWithLoader: loader ].
 definitions allButFirst do: install.
+"Older submit: implementations record every call in the private chat.
+Leave sites that already separate program invocations untouched."
+((RwRelay >> #submit:) sendsSelector: #noteInvocation:) ifFalse: [
+    file := TonelParser parseString: (root / 'Rewire-Codex' / 'RwSession.class.st') contents.
+    install value: (file detect: [ :def | def isMethodDefinition and: [ def selector = #remember:request: ] ]) ].
 file := TonelParser parseString: (root / 'Rewire-Relay' / 'RwRelay.class.st') contents.
 #(integrationVoiceMaxMillis integrationVoiceMaxBytes integrationVoiceTimeoutMillis integrationVoiceTextLimit
     integrationVoiceUpload: appendIntegrationVoice:to:offset: validateIntegrationVoice:) do: [ :selector |
@@ -27,6 +32,10 @@ legacy := [ :class :selector :marker | | method |
 legacy value: (Smalltalk globals at: #RwRowboatSession) value: #decideInSpace: value: 'selector: #planInRowboat:'.
 legacy value: (Smalltalk globals at: #RwRowboatSession) class value: #ask:toPlan: value: 'selector: #planInRowboat:'.
 legacy value: (Smalltalk globals at: #RwRowboatInvocation) value: #checkedPlan: value: 'order 要按发言顺序'.
+"Do not reshape a running image or delete previously bound topic objects.
+Retire the old entry points once process: dispatches to the published session."
+legacy value: (Smalltalk globals at: #RwRowboatSession) value: #on: value: 'sourceSession := aSession'.
+legacy value: (Smalltalk globals at: #RwRowboatSession) value: #answerInSpace: value: 'RwRowboatInvocation for: self'.
 live := (RwMcpServer >> #browserRequest:secure:) sourceCode withUnixLineEndings.
 (live includesSubstring: 'rowboat-agent-v1') ifFalse: [
     file := TonelParser parseString: (root / 'Rewire-MCP' / 'RwMcpServer.class.st') contents.

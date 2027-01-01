@@ -233,7 +233,6 @@ impl<'a> Row<'a> {
 pub(super) struct Entry<'a> {
     pub(super) kind: Row<'a>,
     pub(super) depth: usize,
-    busy: bool,
     current: bool,
 }
 pub(super) fn indent(depth: usize, width: f32) -> f32 {
@@ -283,7 +282,6 @@ pub(super) fn rows<'a>(
     let flat = |s| Entry {
         kind: Row::Session(s),
         depth: 0,
-        busy: false,
         current: false,
     };
     if archive {
@@ -328,7 +326,7 @@ pub(super) fn rows<'a>(
         .entry("")
         .or_default()
         .extend(o.folders.iter().filter(|f| f.project).map(Row::Folder));
-    // Propagate selection and running tasks to folded ancestors before pruning hidden rows.
+    // Propagate selection to folded ancestors before pruning hidden rows.
     let mut result: Vec<Entry> = Vec::new();
     let mut stack: Vec<_> = branches
         .remove("")
@@ -360,13 +358,11 @@ pub(super) fn rows<'a>(
         result.push(Entry {
             kind,
             depth,
-            busy: matches!(kind, Row::Session(s) if g.ready && !s.paused && s.waiting == 0 && (s.busy || s.pending)),
             current: current == Some(kind.id()),
         });
     }
     for (i, parent) in parents.into_iter().enumerate().rev() {
         if let Some(index) = parent {
-            result[index].busy |= result[i].busy;
             result[index].current |= result[i].current;
         }
     }

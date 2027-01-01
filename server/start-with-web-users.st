@@ -12,4 +12,7 @@ still connect, including to repair the Web configuration. Do not snapshot."
       [ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'upgrade-site-voice.st') contents ]
         on: Error do: [ :error | Stdio stderr nextPutAll: 'Review local voice adapters before using long recordings'; lf ] ]
         on: Error do: [ :error | Stdio stderr nextPutAll: 'Rowboat connector unavailable'; lf ] ].
+(Smalltalk globals includesKey: #WmSessionBridge) ifTrue: [
+    [ Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'upgrade-world-monitor.st') contents ]
+        on: Error do: [ :error | Stdio stderr nextPutAll: 'Review local World Monitor session dispatch'; lf ] ].
 Rewire start

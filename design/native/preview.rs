@@ -318,8 +318,8 @@ fn render_reference(name: &str, size: (f32, f32), scale: &str, collapsed: bool, 
             }))
             .unwrap(),
         );
-        s.bind_transcript(None);
-        s.show_transcript(true);
+        s.bind_transcript();
+        s.show_queue();
         s.draft = TextEdit::new("整理成一份简报");
     }
     if name.starts_with("activity-") {

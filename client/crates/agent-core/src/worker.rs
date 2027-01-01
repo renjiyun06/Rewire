@@ -4,7 +4,7 @@ use crate::{
     codex,
     config::Config,
     execution::{Executor, Model},
-    pi,
+    opencode, pi,
     wire::{Revoked, Wire},
 };
 use anyhow::{Context, Result};
@@ -87,6 +87,7 @@ pub struct Worker {
     stop: AtomicBool,
     config: Mutex<Config>,
     pi: pi::Pool,
+    open_code: opencode::Pool,
 }
 impl Worker {
     pub fn new(cfg: Config) -> Self {
@@ -94,6 +95,7 @@ impl Worker {
             stop: false.into(),
             config: Mutex::new(cfg),
             pi: pi::Pool::default(),
+            open_code: opencode::Pool::default(),
         }
     }
     pub fn config(&self) -> Config {
@@ -128,6 +130,7 @@ impl Worker {
             if loaded != cfg.mcp {
                 harness = codex::Harness::default();
                 self.pi.clear();
+                self.open_code.clear();
                 loaded = cfg.mcp.clone();
             }
             let wire = Wire::at(&cfg.name, endpoint);
@@ -180,6 +183,7 @@ impl Worker {
         delay: &mut u32,
         mut probe: impl FnMut() -> Result<(codex::Client, Vec<Model>)>,
     ) -> Result<()> {
+        let _journal_sender = crate::journal::start(&cfg.workspace, wire);
         let activity = Mutex::new(Activity::default());
         let recheck = AtomicBool::new(false);
         let monitor = crate::host::Monitor::start(wire.clone(), cfg.workspace.clone());
@@ -191,7 +195,29 @@ impl Worker {
                 "已跳过 MCP 服务 {key}，请核对本机环境变量"
             )));
         }
-        let pi_options = if wire.multi_executor() {
+        let open_code_options = if wire.open_code() {
+            match opencode::catalog(&cfg.workspace, &self.stop) {
+                Ok(options) => {
+                    for (name, svc) in cfg.mcp.iter() {
+                        if svc.cwd.is_some() {
+                            notify(Event::Problem(format!(
+                                "OpenCode 的 ACP 不支持指定工作目录，已跳过 MCP 服务 {name}"
+                            )));
+                        }
+                    }
+                    options
+                }
+                Err(e) => {
+                    if e.to_string() != "未找到 OpenCode" {
+                        notify(Event::Problem(format!("OpenCode 不可用，{e}")))
+                    }
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        let mut other_options = if wire.multi_executor() {
             match pi::prepare(&mut pi_cfg, wire, &self.stop, notify) {
                 Ok(options) => options,
                 Err(e) => {
@@ -205,6 +231,7 @@ impl Worker {
             Vec::new()
         };
 
+        other_options.extend(open_code_options);
         let pi_cfg = &pi_cfg;
         thread::scope(|scope| {
             let mut client: Option<codex::Client> = None;
@@ -222,7 +249,7 @@ impl Worker {
                     if self.changed(cfg) {
                         break;
                     }
-                    catalog = pi_options.clone();
+                    catalog = other_options.clone();
                     client = None;
                     let problem = match result {
                         Ok((link, mut models)) => {
@@ -236,12 +263,12 @@ impl Worker {
                     wire.register(machine, (!catalog.is_empty()).then_some(catalog.as_slice()))?;
                     let mut state = activity.lock().unwrap();
                     state.ready = !catalog.is_empty();
-                    state.executors = match (client.is_some(), pi_options.is_empty()) {
-                        (true, false) => "Codex 和 Pi",
-                        (true, true) => "Codex",
-                        _ => "Pi",
-                    }
-                    .into();
+                    state.executors = [Executor::Codex, Executor::Pi, Executor::OpenCode]
+                        .into_iter()
+                        .filter(|k| catalog.iter().any(|m| m.executor == *k))
+                        .map(Executor::name)
+                        .collect::<Vec<_>>()
+                        .join("、");
                     if let Some(e) = problem
                         && catalog.is_empty()
                     {
@@ -279,7 +306,7 @@ impl Worker {
                     match probe() {
                         Ok((link, models)) => {
                             catalog = models;
-                            catalog.extend_from_slice(&pi_options);
+                            catalog.extend_from_slice(&other_options);
                             client = Some(link);
                             wire.register(machine, Some(&catalog))?;
                         }
@@ -317,19 +344,31 @@ impl Worker {
                                 .unwrap()
                                 .heartbeat(&task.call.id, ok, notify)
                         };
+                        if task.execution.executor != Executor::OpenCode {
+                            self.open_code.forget(&task);
+                        }
+                        if task.execution.executor != Executor::Pi {
+                            self.pi.forget(&task);
+                        }
+                        let recording = crate::journal::Turn::open(&cfg.workspace, wire, &task);
                         let result = match task.execution.executor {
-                            Executor::Codex => {
-                                self.pi.forget(&task);
-                                codex::execute_monitored(
-                                    cfg,
-                                    wire,
-                                    &task,
-                                    link.as_ref().expect("validated Codex client"),
-                                    &self.stop,
-                                    notify.clone(),
-                                    beat,
-                                )
-                            }
+                            Executor::Codex => codex::execute_monitored(
+                                cfg,
+                                wire,
+                                &task,
+                                link.as_ref().expect("validated Codex client"),
+                                &self.stop,
+                                notify.clone(),
+                                beat,
+                            ),
+                            Executor::OpenCode => self.open_code.execute(
+                                cfg,
+                                wire,
+                                &task,
+                                &self.stop,
+                                notify.clone(),
+                                &mut beat,
+                            ),
                             Executor::Pi => self.pi.execute(
                                 pi_cfg,
                                 wire,
@@ -339,6 +378,12 @@ impl Worker {
                                 &mut beat,
                             ),
                         };
+                        let status = match &result {
+                            Ok(_) => "done",
+                            Err(e) if e.is::<codex::Suspension>() || e.is::<Revoked>() => "stopped",
+                            Err(_) => "failed",
+                        };
+                        recording.finish(status);
                         self.deliver(cfg, wire, notify, &task, result, recheck);
                         let mut state = activity.lock().unwrap();
                         state.recovering.remove(&task.call.id);

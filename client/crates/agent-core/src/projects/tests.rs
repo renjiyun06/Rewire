@@ -185,6 +185,54 @@ fn large_directories_are_sorted_and_paged() {
 }
 
 // Launched only by server/test-projects.py on a disposable loopback image.
+#[test]
+fn download_returns_exact_blocks_and_detects_invalid_sources() {
+    use crate::wire::projects::DOWNLOAD_BLOCK;
+    use sha2::{Digest, Sha256};
+    fixture(|mut q, root, tmp| {
+        let allowed = std::slice::from_ref(&root);
+        q.action = "download".into();
+        assert_eq!(browse(&q, allowed), Err(DENIED));
+        let src = root.join("子目录/合同.xlsx");
+        q.parts = vec!["子目录".into(), "合同.xlsx".into()];
+        let bytes = vec![0xaf; DOWNLOAD_BLOCK as usize + 7];
+        fs::write(&src, &bytes).unwrap();
+        let head = browse(&q, allowed).unwrap();
+        assert_eq!(head["size"], bytes.len());
+        assert_eq!(
+            head["data"],
+            rune_base64::STANDARD.encode(&bytes[..DOWNLOAD_BLOCK as usize])
+        );
+        q.offset = 1;
+        let last = browse(&q, allowed).unwrap();
+        assert_eq!(last["version"], head["version"]);
+        assert_eq!(last["offset"], 1);
+        assert_eq!(last["digest"], format!("{:x}", Sha256::digest([0xaf; 7])));
+        assert_eq!(last["data"], rune_base64::STANDARD.encode(&[0xaf; 7]));
+        q.offset = 2;
+        assert_eq!(browse(&q, allowed), Err("file-changed"));
+        q.offset = 0;
+        fs::rename(&src, tmp.join("old")).unwrap();
+        fs::write(&src, &bytes).unwrap();
+        assert_ne!(browse(&q, allowed).unwrap()["version"], head["version"]);
+        fs::write(&src, []).unwrap();
+        assert_eq!(browse(&q, allowed).unwrap()["data"], "");
+        assert_eq!(browse(&q, &[]), Err(DENIED));
+        fs::hard_link(&src, tmp.join("other")).unwrap();
+        assert_eq!(browse(&q, allowed), Err(DENIED));
+        for name in ["..", "x/y", "子目录"] {
+            q.parts = vec![name.into()];
+            assert!(browse(&q, allowed).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(tmp.join("old"), root.join("link")).unwrap();
+            q.parts = vec!["link".into()];
+            assert!(browse(&q, allowed).is_err());
+        }
+    });
+}
+
 // Register without an executor, just like a machine awaiting initial login.
 #[test]
 #[ignore = "requires the isolated loopback relay"]

@@ -45,7 +45,7 @@ fn main() -> Result<()> {
     match cmd {
         "--help" | "-h" => {
             println!(
-                "Rewire Agent {VERSION} (Linux)\n  rewire-agent run        以前台进程运行节点，按 Ctrl+C 停止\n  rewire-agent --check    检查本机配置、Codex 和 Pi，未注册节点\n  rewire-agent --version  显示版本"
+                "Rewire Agent {VERSION} (Linux)\n  rewire-agent run        以前台进程运行节点，按 Ctrl+C 停止\n  rewire-agent --check    检查本机配置、Codex、Pi 和 OpenCode，未注册节点\n  rewire-agent --version  显示版本"
             );
             return Ok(());
         }
@@ -87,7 +87,15 @@ fn main() -> Result<()> {
             Ok(m) => println!("Pi 已识别 {} 个 OpenRouter 模型", m.len()),
             Err(e) => println!("Pi 不可用，{e}"),
         }
-        ensure!(codex.is_ok() || pi.is_ok(), "没有可用的执行器");
+        let oc = rewire_core::opencode::catalog(&cwd, &STOP);
+        match &oc {
+            Ok(m) => println!("OpenCode 已识别 {} 个模型", m.len()),
+            Err(e) => println!("OpenCode 不可用，{e}"),
+        }
+        ensure!(
+            codex.is_ok() || pi.is_ok() || oc.is_ok(),
+            "没有可用的执行器"
+        );
         return Ok(());
     }
     let _single = profile.prepare()?;

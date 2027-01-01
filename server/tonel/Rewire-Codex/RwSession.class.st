@@ -275,7 +275,8 @@ RwSession >> resetExecutionContext [
     "Called under the relay lock. Keep the Rewire session and its transcript."
     history ifNotEmpty: [ history last at: 'contextAfter' put: true ].
     threadId := nil.
-    historyRevision := historyRevision + 1
+    historyRevision := historyRevision + 1.
+    (RwRelay respondsTo: #journalContext:) ifTrue: [ RwRelay journalContext: self ]
 ]
 
 { #category : 'execution settings' }
@@ -608,6 +609,9 @@ RwSession >> remember: aCall request: requestId [
     "Some older relays append the turn before queue insertion."
     self isArchived ifTrue: [ self error: '会话已归档' ].
     lastCall := aCall.
+    "Legacy submit: also reaches this hook for program calls. The Rowboat
+    connector owns its transcript, even when the session is shared."
+    aCall class == (Smalltalk globals at: #RwRowboatInvocation ifAbsent: [ nil ]) ifTrue: [ ^ self ].
     history add: { 'id' -> aCall id copy. 'request' -> requestId copy.
        'question' -> aCall question copy. 'state' -> 'queued'. 'answer' -> ''.
        'at' -> aCall startedAt asUnixTime } asDictionary.
@@ -731,4 +735,57 @@ RwSession >> replyFile: asset offset: offset limit: limit [
                     ^ { 'ok' -> true. 'size' -> size. 'offset' -> offset.
                         'data' -> (ZnBase64Encoder new encode: bytes) } asDictionary ] ] ] ].
     ^ nil
+]
+
+{ #category : 'history' }
+RwSession >> overviewExcept: seen [
+    "Called under the relay lock only when this transcript changes. Keep the
+    order of questions even if answers arrive out of order. A voice retry
+    gets a different invocation id, so it cannot inherit a stale read."
+    | items |
+    items := OrderedCollection new.
+    history do: [ :turn | | uid state |
+        uid := turn at: 'id'.
+        state := turn at: 'state'.
+        ((state = 'completed' or: [ state = 'failed' ]) and: [
+            (seen includes: uid) not and: [ (turn at: 'answer') notEmpty ] ]) ifTrue: [
+            items add: { 'id' -> uid. 'failed' -> (state = 'failed').
+                'at' -> (turn at: 'answeredAt' ifAbsent: [0]) } asDictionary ] ].
+    ^ items asArray
+]
+
+{ #category : 'activity journal' }
+RwSession >> activityAfter: cursor [
+    "Pass 0 for the newest page. Continue with the last returned seq."
+    ^ RwRelay journalRead: self id asString data: { 'after' -> cursor } asDictionary
+]
+
+{ #category : 'activity journal' }
+RwSession >> activityForCall: identifier after: cursor [
+    ^ RwRelay journalRead: self id asString data:
+        { 'after' -> cursor. 'call' -> identifier asString } asDictionary
+]
+
+{ #category : 'activity journal' }
+RwSession >> activityBefore: cursor [
+    ^ RwRelay journalRead: self id asString data: { 'before' -> cursor } asDictionary
+]
+
+{ #category : 'activity journal' }
+RwSession >> activityForCall: identifier before: cursor [
+    ^ RwRelay journalRead: self id asString data:
+        { 'before' -> cursor. 'call' -> identifier asString } asDictionary
+]
+
+{ #category : 'activity journal' }
+RwSession >> activityRelatedTo: identifier before: cursor [
+    "Trusted session inspection. Match explicit Rowboat references, never timestamps."
+    ^ RwRelay journalQuery: { 'op' -> 'read'. 'id' -> self id asString.
+        'reference' -> identifier asString. 'before' -> cursor } asDictionary
+]
+
+{ #category : 'activity journal' }
+RwSession >> activityIssuesBefore: cursor [
+    ^ RwRelay journalQuery: { 'op' -> 'read'. 'id' -> self id asString.
+        'issues' -> true. 'before' -> cursor } asDictionary
 ]

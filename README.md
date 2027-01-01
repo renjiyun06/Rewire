@@ -95,26 +95,30 @@ python3 -B server/test-image-storage.py . --test-snapshot
 | 版本来源 | 版本与核对方式 |
 | --- | --- |
 | 公开镜像内置的 Windows 代理 | **0.21.5**，随 [`workbench/clean/`](workbench/clean/) 分发 |
-| 当前代理源码 | **0.36.2**，见 [`client/VERSION`](client/VERSION) |
+| 当前代理源码 | **0.43.0**，见 [`client/VERSION`](client/VERSION) |
 | 局域网页提供的 Windows 代理 | 由运行中的镜像提供，版本和 SHA-256 记录在 [`agent/lan.json`](agent/lan.json) |
 
-安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.36.2/index.html` 即可查看两端的安装包和校验清单。
+安装包不随 Git 分发。完成[验收与归档](#验收与归档)后，打开本机的 `releases/0.43.0/index.html` 即可查看两端的安装包和校验清单。
 
 ### 桌面功能
 
 | 功能与预览 | 操作 | 代理版本要求 |
 | --- | --- | --- |
+| [会话时间线](#会话时间线) | 按调用查看已记录的活动，切换执行器或上下文后仍可回看。 | 服务端加载第八项。执行节点 ≥ 0.41.0，Windows 查看「活动」需 ≥ 0.42.0，网页刷新即可。 |
 | [回复中的图片和文件](Windows.md#回复中的图片和文件) | 在回复中查看缩略图、放大图片和下载原件，支持跨设备回看。 | 执行节点和 Windows 查看端 ≥ 0.33.0，服务端加载第七项，网页刷新后生效 |
 | [只读项目目录](Windows.md#只读项目目录) | 在任一主机下选择已有目录，按需展开文件树。手机、桌面网页和 Windows 代理共享项目。 | 目标节点和 Windows 查看端 ≥ 0.30.0，服务端加载第六项。显示盘符需 Windows 目标节点 ≥ 0.30.1 |
+| [下载远程项目文件](Windows.md#下载远程项目文件) | 在 Windows 代理里点远程文件名，选择本机保存位置。点眼睛图标可单独预览。 | 两端代理 ≥ 0.39.0，服务端加载新版项目和 Web 账号支持 |
+| [用本机应用打开项目文件](Windows.md#只读项目目录) | 单击本机项目中的 PDF、Office、WPS、音视频或压缩包，用默认应用打开只读副本。从 v0.39.0 起，常见图片和 CSV、TSV 也能单击打开，源码和脚本交给记事本。 | Windows 代理 ≥ 0.37.0，沿用已有项目目录服务 |
 | [只读文件预览](server/web-https.md#只读项目目录) | 点项目里的文件查看 Markdown、源码、纯文本和图片。手机可直接返回原目录。Windows 查看端从 v0.36.1 起可在左侧文件树直接切换预览。 | 目标节点及 Windows 查看端 ≥ 0.36.0，服务端加载最新第六项，手机和桌面网页刷新后生效 |
-| [本机 MCP 服务](Windows.md#本机-mcp-服务) | Windows 在「本机设置」添加 HTTP 服务、本地命令或粘贴 JSON。[Ubuntu](client/packaging/ubuntu/README) 读取本机文件。Codex、Pi 和所有会话共用，内置 Rewire 始终保留。 | 执行节点 ≥ 0.32.0，无需升级服务端 |
+| [本机 MCP 服务](Windows.md#本机-mcp-服务) | Windows 在「本机设置」添加 HTTP 服务、本地命令或粘贴 JSON。[Ubuntu](client/packaging/ubuntu/README) 读取本机文件。Codex、Pi 和 OpenCode 共用，OpenCode 跳过指定独立工作目录的本地命令，内置 Rewire 始终保留。 | 执行节点 ≥ 0.32.0，无需升级服务端 |
 | [侧栏操作](client/packaging/release/host-project-host-menu.png) | 鼠标移到主机、项目、分组或会话行上即可看到「⋯」。选中、键盘聚焦或打开菜单时按钮保持可见。分组收起后仍提示运行状态。 | Windows 查看端 ≥ 0.36.2，目标代理无需为此升级 |
 | [项目下的会话和分组](Windows.md#项目下的会话和分组) | 点[项目旁的「⋯」](client/packaging/release/host-project-actions.png)，可新建会话或分组，也可拖入或移出同一主机的会话和整组。展开「项目文件」浏览目录。 | 手机、桌面网页或 Windows 查看端 ≥ 0.31.0，服务端加载最新第六项。整理已有会话无需升级目标节点 |
 | [会话分组和排序](Windows.md#会话分组和排序) | 在主机下建分组、嵌套子分组，桌面可拖动会话或整组排序，手机点「⋯ → 调整顺序」。 | Windows 查看端 ≥ 0.29.0，服务端需加载最新第六步，目标代理无需升级 |
-| [一对一聊天](Windows.md#一对一聊天) | 用网页账号选择联系人、按主题聊天，手机、桌面网页和 Windows 共享消息与未读数。普通用户只能查看自己参与的聊天。 | Windows ≥ 0.34.0，服务端启用 Web 聊天 |
+| [会话概览](Windows.md#会话概览) | Windows 工作区和[桌面网页](server/web-https.md#会话概览)左上角汇总进行中、待看和需关注的会话。点开后可按主机、项目和分组定位。 | Windows ≥ 0.38.0 或桌面浏览器，服务端启用新版 Web 账号，已登录的网页需刷新 |
+| [一对一聊天](Windows.md#一对一聊天) | 普通用户可在 Windows 或网页上选择联系人，按主题聊天。拥有者可在手机网页私聊，桌面网页和新版 Windows 代理均隐藏私聊入口。 | Windows ≥ 0.34.0，服务端启用 Web 聊天 |
 | [桌面登录](Windows.md#桌面登录) | 用 Web 账号进入，本机后台接单独立运行。「视图 → 退出登录」锁定窗口。 | Windows ≥ 0.28.0，服务端需启用新版 [Web 账号](server/web-https.md#web-账号) |
 | [回复通知](Windows.md#回复通知) | 从 Windows 代理发送消息后，收到正式回复会自动提醒。点通知回到会话。 | Windows ≥ 0.27.0 |
-| 执行器与模型 | 空闲时可按会话切换 Codex 和 Pi（OpenRouter）。每次切换都会开启新上下文，保留聊天记录。配置见 [Windows](Windows.md#执行器与模型) 和 [Ubuntu](client/packaging/ubuntu/README)。 | 桌面查看端和目标代理 ≥ 0.24.0 |
+| 执行器与模型 | 空闲时可按会话切换 Codex、Pi 和 OpenCode。Pi 与 OpenCode 都能使用 OpenRouter。每次切换都会开启新上下文，保留聊天记录。配置见 [Windows](Windows.md#执行器与模型) 和 [Ubuntu](client/packaging/ubuntu/README)。 | Pi 要求两端 ≥ 0.24.0，OpenCode 要求两端 ≥ 0.40.0、服务端重载第四项，网页刷新 |
 | [取消本次](client/packaging/release/header-cancel-running.png) | 在活动条或「调用队列」中取消当前调用。保留排队顺序和暂停状态，已完成的操作不会撤销。 | Windows 查看端 ≥ 0.23.5，执行端支持暂停即可 |
 | [主机版本](client/packaging/release/host-windows.png) | 在状态页右上角查看主机上报的代理版本。鼠标移到主机上时整行高亮，资源图表隐藏采样时长和刷新间隔。 | Windows 查看端 ≥ 0.23.4，目标代理无需为此升级 |
 | [远程新建会话](client/packaging/release/host-project-host-menu.png) | 点侧栏中已就绪的远程主机旁的「⋯ → 新建会话」。 | Windows 查看端 ≥ 0.23.3，目标代理无需升级 |
@@ -133,6 +137,7 @@ python3 -B server/test-image-storage.py . --test-snapshot
 5. [`server/install-agent-reconnect.st`](server/install-agent-reconnect.st) 更新代理接入和注册超时处理。已安装前四项的镜像可直接执行第五项，运行中的代理会在下次连接时使用新设置。
 6. [`server/install-session-archive.st`](server/install-session-archive.st) 加载[只读项目目录](server/web-https.md#只读项目目录)、[桌面网页会话分组和拖动排序](server/web-https.md#桌面网页的会话分组)、[手机分组与排序](server/web-https.md#在手机上整理会话和项目)、[手机网页会话置顶](server/web-https.md#置顶会话)、[桌面网页归档](server/web-https.md#归档和移回会话)和 Windows 代理的对应接口。Windows 代理从 v0.25.0 起支持[归档](Windows.md#归档会话)，从 v0.29.0 起与桌面网页共享[分组和排序](Windows.md#会话分组和排序)。已安装网页分组、归档或置顶的镜像可重新执行这一步。前几项也会加载当前源码，请在完成第七项后再开放服务。
 7. [`server/install-reply-files.st`](server/install-reply-files.st) 加载回复文件的发布、会话内读取和网页预览。已安装第六项的镜像可直接执行此脚本。服务端将正文引用的原件和预览保存在镜像同目录的 `reply-files/`，备份和恢复时请和镜像一并保管，勿放进静态网站或公开目录。
+8. 按[会话时间线](#会话时间线)部署独立写入服务，再加载 [install-activity-journal.st](server/install-activity-journal.st)。
 
 第七项也会加载[聊天录音存储](#聊天录音存储)。已支持回复文件的服务端可以单独运行 [`server/install-voice-files.st`](server/install-voice-files.st)，无需更新代理或网页。旧录音按下文单独迁移。
 
@@ -143,6 +148,8 @@ python3 -B server/test-image-storage.py . --test-snapshot
 ```sh
 python3 -B server/test-remote-activity.py
 python3 -B server/test-pi.py /path/to/rewire-agent
+# 单独安装 OpenCode CLI 2.7.0 后，可在临时镜像中通过本地模拟模型检查 ACP 和 MCP
+python3 -B server/test-opencode.py /path/to/rewire-agent
 python3 -B server/test-agent-reconnect.py
 python3 -B server/test-session-archive.py
 python3 -B server/test-reply-files.py
@@ -171,6 +178,37 @@ python3 -B server/test-projects.py
 - 失联期间远程暂停可能延迟。收到暂停或撤销指令后，代理会立即处理。
 
 </details>
+
+## 会话时间线
+
+**每个 Rewire 会话共用一条按序号追加的时间线。** 桌面网页和 Windows 代理可点击或上拉输入框上沿的短条，在「活动」「时间线」「调用队列」之间切换。桌面网页首次打开默认显示「活动」，标题旁的「时间线」可直达同一面板的时间线页签。只读网页保留调用队列。手机网页从「更多操作 → 会话时间线」查看活动和时间线。同一调用暂停、恢复时保留调用编号，每次领取另有执行编号。时间来自各节点，跨设备排序请用服务端序号。每页最多 60 条记录。
+
+**Windows 代理 0.43.0 和网页的「活动」与「时间线」在底部自动跟随新记录。** 向上滚动即可暂停跟随。接近顶部时会自动加载上一页，并保留当前阅读位置。滚到底部就会恢复跟随。离开底部较远时，也可以点面板下方的「回到最新」。Windows 代理 0.42.0 仍通过「查看更早记录」和「回到最新」切换。
+
+Windows 代理 0.43.0 和网页的时间线用与活动条相同的图标标记操作，把同一步的开始和结束合在一行。一次执行中，连续成功的同类工具操作会折叠显示次数和累计耗时。点击分组查看每一步，再点某一步查看原始记录、时间和序号。进行中、失败和中断的步骤分别显示。
+
+**「活动」是同一条时间线的消息视图。** Windows 查看端从 0.42.0 起支持该视图。服务端按会话筛选请求、可见进度、执行器回复及重要状态，再按原序号分页。两个视图共用权限和脱敏规则。本机和远端的操作相同，无需导入执行器的 JSONL。0.41.0 已写入的时间线可直接使用，升级服务端时需重启独立的写入服务并重新加载下面的脚本。
+
+升级时先在运行镜像的 Ubuntu 用户下启动写入服务。默认仓库目录为 `~/Rewire`，路径不同时需相应调整服务里的两个路径。服务只读写本机私有目录，不开放网络端口。
+
+```sh
+cd ~/Rewire
+systemctl --user enable "$PWD/server/rewire-activity.service"
+systemctl --user restart rewire-activity.service
+systemctl --user is-active rewire-activity.service
+```
+
+再在目标 Pharo 镜像里执行以下脚本。加载完成后刷新网页。旧代理仍可使用，时间线只记录服务端可见的阶段。节点升级并重新连接后，新领取的调用会持续上传。升级前未采集的活动无法回填。
+
+```smalltalk
+Smalltalk compiler evaluate: (Smalltalk imageDirectory parent / 'server' / 'install-activity-journal.st') contents
+```
+
+- **保留内容**包括调用和执行编号、执行器、工具起止、步骤编号、耗时、可见进度说明、结果状态与执行器结束。说明和本地确认最多约 4 KiB，节点会过滤常见敏感字段。思考只记阶段，不采集内部正文、原始工具参数、命令、文件补丁或工具返回内容。请勿在进度说明中填写凭据。
+- **完整性**依靠节点的 `activity-outbox-v1` 待发送目录和服务端 SQLite 事务。不要手动清除待发送内容。服务端按每次领取的连续序号确认，重复上报不会重复展示。已交回结果但 30 秒内未同步执行尾部时，会标记记录可能不完整。后续迟到的活动会标明补传。执行器未提供的步骤、节点写入前发生的故障无法还原。
+- **存储与恢复**使用 `workbench/activity-v1/events.sqlite3`，与镜像分开保存，默认不自动清理。按私有会话数据管理，监控磁盘空间。在线备份请使用 SQLite 备份接口，避免只拷贝主文件而漏掉 WAL。恢复旧镜像后需重新加载脚本和发布相应的下载包。
+- **受信任的 Pharo 查询**可向相应会话发送 `activityAfter: 0` 读取最新一页，再用末条 `seq` 续读，或用 `activityBefore:` 回看。可用 `activityForCall:before:`、`activityRelatedTo:before:` 和 `activityIssuesBefore:` 按调用、明确的 Rowboat 引用和异常查询，初始游标为 0。仅在授权的会话、空间或私聊范围内调查。Rowboat 的 `mentionIds` 表示调用方收到的交接请求，实际投递和对外发布仍需向 Rowboat 核实。
+- **回归测试**可运行 `python3 -B server/test-activity-journal.py` 以及 `node server/test-web-journal.cjs`。后者需要 Playwright Core，可通过 `CHROME_BIN` 指定 Chrome。运行 `python3 -B server/test-activity-journal.py /path/to/rewire-agent pi` 或将末项改为 `opencode`，可在独立镜像用本地模拟模型验证代理上报。
 
 ## 在 Ubuntu 上打包
 

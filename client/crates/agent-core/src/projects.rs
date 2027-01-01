@@ -1,5 +1,8 @@
 //! The picker and directory listings only return metadata. A separate request
-//! can preview one regular file under the same roots, without starting a turn.
+//! can preview or download one regular file under the same roots, without starting a turn.
+mod download;
+#[cfg(all(windows, feature = "desktop"))]
+pub(crate) mod local;
 pub(crate) mod preview;
 mod regular;
 use crate::wire::Wire;
@@ -234,13 +237,33 @@ fn kind(e: &fs::DirEntry) -> io::Result<u8> {
     })
 }
 
+fn project_path(root: &str, parts: &[String], allowed: &[PathBuf]) -> Result<PathBuf> {
+    let path = Path::new(root);
+    if parts.len() > 128 || !valid_root(path) || !allowed.iter().any(|r| path.starts_with(r)) {
+        return Err(DENIED);
+    }
+    // Rebuild from components so redundant separators do not change the selection.
+    let mut path: PathBuf = path.components().collect();
+    for name in parts {
+        if !component(name) {
+            return Err(DENIED);
+        }
+        path.push(name);
+    }
+    if path.as_os_str().len() > 4096 {
+        return Err(DENIED);
+    }
+    Ok(path)
+}
+
 fn browse(req: &Request, allowed: &[PathBuf]) -> Result<Value> {
     let picker = req.action == "pick";
     let check = req.action == "check";
     let reading = req.action == "read";
+    let downloading = req.action == "download";
     if req.offset > 1_000_000
-        || req.parts.len() > 128
-        || (!picker && !check && !reading && req.action != "list")
+        || (!picker && !check && !reading && !downloading && req.action != "list")
+        || (downloading && req.parts.is_empty())
         || (reading && (req.parts.is_empty() || req.offset != 0))
         || ((picker || check) && !req.parts.is_empty())
     {
@@ -265,25 +288,16 @@ fn browse(req: &Request, allowed: &[PathBuf]) -> Result<Value> {
         }
         return Ok(page);
     }
-    let mut path = PathBuf::from(&req.path);
-    if !valid_root(&path) || !allowed.iter().any(|r| path.starts_with(r)) {
-        return Err(DENIED);
-    }
-    // Rebuild from components so redundant separators do not change the selection.
-    path = path.components().collect();
-    for name in &req.parts {
-        if !component(name) {
-            return Err(DENIED);
-        }
-        path.push(name);
-    }
-    if path.as_os_str().len() > 4096 {
-        return Err(DENIED);
-    }
-    if reading {
+    let path = project_path(&req.path, &req.parts, allowed)?;
+    if reading || downloading {
         let parent = path.parent().ok_or(DENIED)?;
         let directory = Directory::open(parent)?;
-        return preview::render(&directory, req.parts.last().ok_or(DENIED)?);
+        let name = req.parts.last().ok_or(DENIED)?;
+        return if downloading {
+            download::block(&directory, name, req.offset)
+        } else {
+            preview::render(&directory, name)
+        };
     }
     let dir = Directory::open(&path)?;
     let entries = fs::read_dir(dir.path()).map_err(io_reason)?;

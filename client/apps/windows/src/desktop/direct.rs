@@ -7,7 +7,7 @@ use crate::account::{
 };
 use std::cell::Cell;
 mod ui;
-pub(super) use ui::{body, dialog, header, member, section};
+pub(super) use ui::{body, dialog, header, member};
 const SECTION: &str = "section:chats";
 
 struct Draft {
@@ -72,9 +72,6 @@ impl State {
     pub(super) fn creating(&self) -> bool {
         self.dialog.is_some()
     }
-    pub(super) fn unread(&self) -> bool {
-        self.inbox.threads.iter().any(|t| t.unread > 0)
-    }
     pub(super) fn leave(&mut self) {
         self.feed = Feed::default();
         self.opening = None;
@@ -102,7 +99,7 @@ impl State {
     }
 }
 
-fn request(form: &login::Form, q: Query) -> bool {
+pub(super) fn request(form: &login::Form, q: Query) -> bool {
     form.name().is_some()
         && form
             .sender
@@ -307,6 +304,7 @@ pub(super) fn receive(s: &mut Desktop, tx: &mut Tx, attempt: u64, query: Query, 
     }
     let d = &mut s.direct;
     match query {
+        Query::Overview { seen, .. } => overview::receive(s, tx, response, seen),
         Query::List { .. } => {
             d.listing = false;
             d.issue = None;

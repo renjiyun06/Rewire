@@ -651,3 +651,326 @@ fn file_navigation_preserves_unsaved_settings_and_keeps_controls_visible() {
         assert!(matches!(rx.try_recv(), Ok(Action::Open(id)) if id=="b"));
     }
 }
+
+fn wait_for_copy(rt: &mut Runtime<Desktop>) {
+    for _ in 0..200 {
+        let mut changed = false;
+        rt.update(|s, tx| changed = projects::poll(s, tx));
+        if changed {
+            settle(rt);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("local copy timed out");
+}
+
+#[test]
+fn local_documents_dispatch_copies_and_preview_actions_never_run_code() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let root = tmp.join("办公");
+    fs::create_dir_all(&root).unwrap();
+    let doc = "演示 文件.PPTX";
+    let script = "test.js";
+    let image = "原图.png";
+    fs::write(root.join(doc), b"presentation").unwrap();
+    fs::write(root.join(script), b"// text").unwrap();
+    fs::write(
+        root.join(image),
+        include_bytes!("../../../../assets/tray-dark-32.png"),
+    )
+    .unwrap();
+    let (mut s, rx) = fixture();
+    s.cfg.workspace = tmp.join("workspace");
+    let mut event = update(Some("a"), true);
+    if let Event::Chat(page, _, _) = &mut event {
+        let g = &mut page.groups[0];
+        assert!(g.local);
+        g.project_read = true;
+        g.project_binding = Some("connection-A".into());
+        g.projects.push(Project {
+            id: "p".into(),
+            name: "办公".into(),
+            icon: "book".into(),
+            icon_version: 0,
+            path: root.to_str().unwrap().into(),
+        });
+    }
+    s.receive(event);
+    s.draft = TextEdit::new("保留草稿");
+    let mut rt = Runtime::new(s, view, (740., 580.), Env::new(true, 1.25));
+    settle(&mut rt);
+    press(&mut rt, "project-p-");
+    complete(
+        &mut rt,
+        page(
+            "",
+            &[
+                (doc, Kind::File),
+                (script, Kind::File),
+                (image, Kind::File),
+                ("link.pdf", Kind::Link),
+            ],
+        ),
+    );
+    assert!(rect(&rt, "file-project-p-link.pdf").is_none());
+    press(&mut rt, &format!("file-project-p-{doc}"));
+    assert!(rt.state.in_chat());
+    wait_for_copy(&mut rt);
+    let mut requests = rt.take_path_requests();
+    assert_eq!(requests.len(), 1);
+    let copy = requests.remove(0).path;
+    assert_eq!(copy.file_name().unwrap(), doc);
+    assert!(copy.starts_with(tmp.join("project-copies")));
+    assert_eq!(fs::read(&copy).unwrap(), b"presentation");
+    assert!(fs::metadata(&copy).unwrap().permissions().readonly());
+    assert!(rect(&rt, "project-save-copy").is_some());
+    press(&mut rt, "project-reveal");
+    assert_eq!(rt.take_path_requests()[0].path, copy);
+    press(&mut rt, "project-save-copy");
+    let saved = tmp.join("演示 另存.pptx");
+    rt.resolve_file_dialog(Some(saved.clone())).unwrap();
+    settle(&mut rt);
+    wait_for_copy(&mut rt);
+    assert_eq!(fs::read(&saved).unwrap(), b"presentation");
+    assert!(rt.take_path_requests().is_empty());
+    press(&mut rt, "project-copy-close");
+    assert!(rect(&rt, "project-copy-status").is_none());
+
+    press(&mut rt, &format!("file-project-p-{image}"));
+    wait_for_copy(&mut rt);
+    let picture = rt.take_path_requests().remove(0).path;
+    assert_eq!(
+        fs::read(&picture).unwrap(),
+        fs::read(root.join(image)).unwrap()
+    );
+    assert!(rt.state.in_chat());
+    press(&mut rt, &format!("preview-project-p-{image}"));
+    assert!(rt.take_path_requests().is_empty());
+    rt.update(|s, _| s.sidebar_collapsed = true);
+    settle(&mut rt);
+    press(&mut rt, "file-open-local");
+    wait_for_copy(&mut rt);
+    assert!(rect(&rt, "project-reveal").is_some());
+    rt.update(|s, _| s.sidebar_collapsed = false);
+    settle(&mut rt);
+    let original = rt.take_path_requests().remove(0).path;
+    assert_ne!(original, root.join(image));
+    assert_eq!(
+        fs::read(&original).unwrap(),
+        fs::read(root.join(image)).unwrap()
+    );
+    press(&mut rt, &format!("file-project-p-{script}"));
+    wait_for_copy(&mut rt);
+    let script_copy = rt.take_open_with_requests().remove(0);
+    assert!(script_copy.application.ends_with("notepad.exe"));
+    assert!(rt.take_path_requests().is_empty());
+    press(&mut rt, &format!("preview-project-p-{script}"));
+    rt.update(|s, _| projects::provide_text(s, "// text"));
+    settle(&mut rt);
+    assert!(rect(&rt, "file-source").is_some());
+    assert!(rt.take_open_with_requests().is_empty());
+    press(&mut rt, "file-open-local");
+    wait_for_copy(&mut rt);
+    assert!(rt.take_path_requests().is_empty());
+    let mut editors = rt.take_open_with_requests();
+    assert_eq!(editors.len(), 1);
+    let editor = editors.remove(0);
+    assert!(editor.application.is_absolute() && editor.application.ends_with("notepad.exe"));
+    assert_eq!(fs::read(&editor.paths[0]).unwrap(), b"// text");
+    press(&mut rt, "file-close");
+    assert_eq!(rt.state.draft.text, "保留草稿");
+    assert!(rx.try_recv().is_err());
+    for path in [
+        copy,
+        picture,
+        original,
+        script_copy.paths[0].clone(),
+        editor.paths[0].clone(),
+    ] {
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+    fs::remove_dir_all(tmp).unwrap();
+}
+
+#[test]
+fn remote_drive_names_never_dispatch_to_local_applications() {
+    let (mut s, _rx) = fixture();
+    let mut event = sample(true);
+    if let Event::Chat(page, _, _) = &mut event {
+        let g = &mut page.groups[1];
+        g.outline = None;
+        g.projects.push(Project {
+            id: "p".into(),
+            name: "远程".into(),
+            icon: "book".into(),
+            icon_version: 0,
+            path: r"C:\work".into(),
+        });
+    }
+    s.receive(event);
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.));
+    settle(&mut rt);
+    press(&mut rt, "project-p-");
+    complete(
+        &mut rt,
+        page("", &[("remote.pdf", Kind::File), ("remote.js", Kind::File)]),
+    );
+    for name in ["remote.pdf", "remote.js"] {
+        press(&mut rt, &format!("file-project-p-{name}"));
+        assert!(rt.state.projects.file.is_some());
+        assert!(rect(&rt, "file-open-local").is_none());
+        assert!(rt.file_dialog().is_none() && rect(&rt, "file-download").is_none());
+        assert!(rect(&rt, "project-copy-status").is_none());
+        assert!(rt.take_path_requests().is_empty() && rt.take_open_with_requests().is_empty());
+    }
+}
+
+#[test]
+fn remote_click_downloads_original_and_separate_preview_keeps_drafts() {
+    use crate::account::{Command, download::Block};
+    use std::{fs, sync::mpsc, time::Duration};
+    let tmp = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&tmp).unwrap();
+    let dest = tmp.join("另存.xlsx");
+    let (mut s, rx) = fixture();
+    let (sender, commands) = mpsc::channel();
+    s.login.sender = Some(sender);
+    let mut event = sample(true);
+    if let Event::Chat(page, _, _) = &mut event {
+        let g = &mut page.groups[1];
+        assert!(!g.local);
+        g.outline = None;
+        g.project_download = true;
+        g.project_read = true;
+        g.projects.push(Project {
+            id: "p".into(),
+            name: "异地".into(),
+            icon: "book".into(),
+            icon_version: 0,
+            path: r"C:\office".into(),
+        });
+    }
+    s.receive(event);
+    s.draft = TextEdit::new("保留草稿");
+    let mut rt = Runtime::new(s, view, (740., 535.), Env::new(true, 1.25));
+    settle(&mut rt);
+    press(&mut rt, "project-p-");
+    complete(
+        &mut rt,
+        page(
+            "",
+            &[
+                ("预算.xlsx", Kind::File),
+                ("notes.md", Kind::File),
+                ("link", Kind::Link),
+                ("images.png", Kind::File),
+            ],
+        ),
+    );
+    assert!(rect(&rt, "file-project-p-link").is_none());
+    assert!(rect(&rt, "preview-project-p-预算.xlsx").is_none());
+    for name in ["预算.xlsx", "notes.md", "images.png"] {
+        press(&mut rt, &format!("file-project-p-{name}"));
+        let dialog = &rt.file_dialog().unwrap().1;
+        assert_eq!(dialog.file_name.as_deref(), Some(name));
+        assert!(!dialog.add_to_recent && dialog.directory.is_none());
+        rt.resolve_file_dialog(None).unwrap();
+        settle(&mut rt);
+        assert!(rt.state.in_chat() && commands.try_recv().is_err());
+    }
+    press(&mut rt, "preview-project-p-notes.md");
+    rt.update(|s, _| projects::provide_text(s, "# 只读"));
+    settle(&mut rt);
+    assert!(rect(&rt, "file-document").is_some());
+    assert!(rect(&rt, "file-open-local").is_none());
+    press(&mut rt, "file-download");
+    rt.resolve_file_dialog(None).unwrap();
+    settle(&mut rt);
+    press(&mut rt, "file-close");
+    let start = |rt: &mut Runtime<Desktop>| {
+        press(rt, "file-project-p-预算.xlsx");
+        rt.resolve_file_dialog(Some(dest.clone())).unwrap();
+        settle(rt);
+        let Command::Download(_, q, reply) = commands.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("expected download")
+        };
+        assert_eq!(q.offset, 0);
+        assert_eq!(q.parts, vec!["预算.xlsx"]);
+        assert_eq!(q.binding, "server-B");
+        assert!(!dest.exists());
+        reply
+    };
+    let block = |n| {
+        Ok(Block {
+            size: 4,
+            bytes: vec![0, n],
+            version: format!("{n:064x}"),
+        })
+    };
+    let wait = |rt: &mut Runtime<Desktop>, key| {
+        for _ in 0..120 {
+            rt.update(|s, tx| {
+                projects::poll(s, tx);
+            });
+            if rect(rt, key).is_some() {
+                return;
+            }
+            settle(rt);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("missing {key}");
+    };
+    let cancel = start(&mut rt);
+    press(&mut rt, "download-close");
+    cancel.send(block(1)).unwrap();
+    assert!(!dest.exists());
+    start(&mut rt).send(block(1)).unwrap();
+    let Command::Download(_, q, reply) = commands.recv_timeout(Duration::from_secs(2)).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(q.offset, 1);
+    reply.send(block(2)).unwrap();
+    wait(&mut rt, "download-retry");
+    assert!(!dest.exists());
+    start(&mut rt)
+        .send(Ok(Block {
+            size: 3,
+            version: "1".repeat(64),
+            bytes: vec![0, 254, 255],
+        }))
+        .unwrap();
+    wait(&mut rt, "download-reveal");
+    assert_eq!(fs::read(&dest).unwrap(), [0, 254, 255]);
+    assert!(rt.take_path_requests().is_empty() && rt.take_open_with_requests().is_empty());
+    press(&mut rt, "download-reveal");
+    assert_eq!(rt.take_path_requests().remove(0).path, dest);
+    assert_eq!(rt.state.draft.text, "保留草稿");
+    assert!(rx.try_recv().is_err());
+    fs::remove_file(&dest).unwrap();
+    let pending = start(&mut rt);
+    rt.update(|s, _| s.groups[1].project_binding = Some("changed".into()));
+    pending
+        .send(Ok(Block {
+            size: 0,
+            version: "1".repeat(64),
+            bytes: vec![],
+        }))
+        .unwrap();
+    rt.update(|s, tx| {
+        projects::poll(s, tx);
+    });
+    for _ in 0..100 {
+        if fs::read_dir(&tmp).unwrap().next().is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!dest.exists());
+    fs::remove_dir(&tmp).unwrap();
+}

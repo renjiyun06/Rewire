@@ -1,5 +1,4 @@
-//! Per-turn observer of local stdio notifications. Only a bounded projection
-//! of the display steps may leave the executor, on demand (see remote).
+//! The live strip is bounded. Durable events are projected independently, before eviction.
 pub mod remote;
 use crate::{
     wire::Lease,
@@ -244,6 +243,26 @@ impl Timeline {
     }
 }
 
+fn journal_step(s: &Step, title: &str) {
+    let kind = match s.kind {
+        Kind::Read => "read",
+        Kind::Search => "search",
+        Kind::Edit => "edit",
+        Kind::Command => "command",
+        Kind::Tool => "tool",
+        Kind::Think => "think",
+        Kind::Context => "context",
+        Kind::Plan => "plan",
+        Kind::Note => "note",
+    };
+    let status = match s.status {
+        Status::Running => "running",
+        Status::Done => "done",
+        Status::Stopped => "stopped",
+        Status::Failed => "failed",
+    };
+    crate::journal::event(kind, status, title, s.seq, s.duration_ms);
+}
 pub struct Report {
     state: Timeline,
     start: Instant,
@@ -275,9 +294,20 @@ impl Report {
         self.forwarder.offer(wire, lease, &self.state, after);
     }
     pub fn item(&mut self, item: &Value, completed: bool) {
-        self.dirty |= self
+        if self
             .state
-            .observe(item, completed, self.start.elapsed().as_millis() as u64);
+            .observe(item, completed, self.start.elapsed().as_millis() as u64)
+        {
+            self.dirty = true;
+            if let Some(s) = self.state.steps.iter().rev().find(|s| item["id"] == s.id) {
+                let text = if s.kind == Kind::Note {
+                    item["text"].as_str().unwrap_or(&s.title)
+                } else {
+                    &s.title
+                };
+                journal_step(s, text);
+            }
+        }
     }
     pub fn plan(&mut self, params: &Value) {
         // Only counts, not the model's plan text.
@@ -287,11 +317,93 @@ impl Report {
         let done = rows.iter().filter(|s| s["status"] == "completed").count();
         let item =
             serde_json::json!({"id":format!("plan-update:{}",self.state.total),"type":"plan"});
-        self.item(&item, true);
+        self.dirty |= self
+            .state
+            .observe(&item, true, self.start.elapsed().as_millis() as u64);
         if let Some(s) = self.state.steps.back_mut()
             && s.kind == Kind::Plan
         {
             s.title = format!("更新计划 · 已完成 {done}/{} 步", rows.len());
+            journal_step(s, &s.title);
+        }
+    }
+    // ACP status deltas need not repeat the original operation. Only retain
+    // the display label, never raw input/output, shell commands or free text.
+    pub(crate) fn acp(&mut self, update: &Value) {
+        match update["sessionUpdate"].as_str() {
+            Some("plan") => return self.plan(update),
+            Some("compaction_update") => {
+                let completed = matches!(update["status"].as_str(), Some("completed" | "failed"));
+                return self.item(&serde_json::json!({"id":update["compactionId"],"type":"contextCompaction","status":update["status"]}),completed);
+            }
+            Some("tool_call") => {}
+            _ => return,
+        }
+        let Some(id) = update["toolCallId"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 250)
+        else {
+            return;
+        };
+        let id = format!("acp:{id}");
+        let previous = self.state.steps.iter().rev().find(|s| s.id == id);
+        let path = file(&update["path"]);
+        let (kind, title) = match update["kind"].as_str() {
+            Some("read") => (Kind::Read, named("读取", path)),
+            Some("search" | "fetch") => (Kind::Search, "搜索".into()),
+            Some("edit" | "delete" | "move") => (Kind::Edit, named("修改文件", path)),
+            Some("execute") => (Kind::Command, "执行命令".into()),
+            Some("think") => (Kind::Think, "思考".into()),
+            _ => {
+                let name = update["name"]
+                    .as_str()
+                    .filter(|name| {
+                        name.len() <= 80
+                            && name
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                    })
+                    .unwrap_or("");
+                let label = if name == "rewire_rewire_eval" {
+                    "rewire_eval"
+                } else {
+                    name
+                };
+                (Kind::Tool, named("调用工具", label.into()))
+            }
+        };
+        let completed = matches!(
+            update["status"].as_str(),
+            Some("completed" | "failed" | "cancelled")
+        );
+        let (kind, title) = if let Some(prev) = previous
+            && update["kind"].is_null()
+            && update["name"].is_null()
+        {
+            (prev.kind, prev.title.clone())
+        } else {
+            (kind, title)
+        };
+        if self
+            .state
+            .steps
+            .iter()
+            .any(|s| s.id == id && s.status != Status::Running)
+        {
+            return;
+        }
+        let changed = self.state.observe(
+            &serde_json::json!({"id":id,"type":"mcpToolCall","status":update["status"]}),
+            completed,
+            self.start.elapsed().as_millis() as u64,
+        );
+        if let Some(step) = self.state.steps.iter_mut().rev().find(|s| s.id == id) {
+            step.kind = kind;
+            step.title = title;
+            if changed {
+                journal_step(step, &step.title);
+            }
+            self.dirty = true;
         }
     }
     pub fn tick(&mut self) {
@@ -308,8 +420,19 @@ impl Report {
         }
     }
     pub fn finish(mut self, status: Status) {
+        let pending: Vec<_> = self
+            .state
+            .steps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| (s.status == Status::Running).then_some(i))
+            .collect();
         self.state
             .end(status, self.start.elapsed().as_millis() as u64);
+        for index in pending {
+            let step = &self.state.steps[index];
+            journal_step(step, &step.title);
+        }
         self.publish()
     }
 }

@@ -4,6 +4,13 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+// A 512 KiB block fits in one Base64 JSON reply under the gateway's 1 MiB limit.
+pub const DOWNLOAD_BLOCK: u64 = 512 * 1024;
+pub const MAX_DOWNLOAD: u64 = 1_000_001 * DOWNLOAD_BLOCK;
+
+#[cfg(all(windows, feature = "desktop"))]
+pub use crate::projects::local::{DownloadFile, suggested_name};
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Project {
     pub id: String,

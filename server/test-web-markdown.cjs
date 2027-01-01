@@ -75,8 +75,12 @@ for(const busy of [true,true,false]){
 }
 const list=window.document.createElement("div");
 const welcome=window.document.createElement("div");
-const render=window.eval("(list,bubble,el,media={retry(){}},isArchived=()=>false)=>{"+script.slice(end,script.indexOf("function size()",end))+
+const render=window.eval("(list,bubble,el,media={retry(){}},isArchived=()=>false,readObserver=null,onScreen=new Set())=>{"+script.slice(end,script.indexOf("function size()",end))+
   script.slice(script.indexOf("function label(tag,text,cls)"),script.indexOf("// Match the desktop picker."))+";return render;}")(list,bubble,()=>welcome);
+const itemRef="rwfile:"+"a".repeat(32);
+render([{state:"running",question:itemRef}],true);
+assert.equal(list.querySelector(".mine p").textContent,itemRef);
+assert.equal(list.querySelector(".mine a, .mine button"),null);
 for(const state of ["queued","connecting","opening","running","suspended","pausing","finishing"]){
   render([{state,parts:[{kind:"voice",millis:3000}],at:1798105124,answer:""}],true);
   assert.equal(list.childElementCount,1,state);

@@ -461,7 +461,7 @@ async function run(browser,engine,width,height,phone){
     assert.equal(await loc("send-note").innerText(),"");
     assert.ok(await visible("phone-processing"));
     await click("phone-more");await check("actions");
-    assert.deepEqual(await loc("phone-actions").locator("button,a").evaluateAll(rows=>rows.map(item=>item.id)),["phone-details","toggle-pause","menu-appearance","install"]);
+    assert.deepEqual(await loc("phone-actions").locator("button,a").evaluateAll(rows=>rows.map(item=>item.id)),["phone-details","toggle-pause","phone-journal","menu-appearance","install"]);
     await click("install");
     assert.ok(await visible("install-help")&&!await visible("phone-sheet"));
     await loc("install-help").locator("button").tap();

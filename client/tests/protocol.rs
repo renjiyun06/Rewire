@@ -19,6 +19,9 @@ mod replies;
 #[path = "../apps/windows/src/transcript.rs"]
 mod transcript;
 #[cfg(windows)]
+#[path = "../apps/windows/src/usage.rs"]
+mod usage;
+#[cfg(windows)]
 mod agent {
     include!("../apps/windows/src/agent.rs");
     impl Control {
@@ -84,6 +87,40 @@ fn respond(mut stream: std::net::TcpStream, body: String) -> Result<()> {
         body.len()
     )?;
     Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn remote_activity_retries_from_the_last_confirmed_timeline_event() -> Result<()> {
+    use wire::history::{History, View};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let client = wire::local(listener.local_addr()?);
+    let relay = std::thread::spawn(move || -> Result<()> {
+        for (after, seq) in [(0, 91), (91, 0), (91, 754)] {
+            let (stream, request) = receive(&listener, "/agent")?;
+            assert_eq!(request["op"], "journal-read");
+            assert_eq!(request["id"], "remote");
+            assert_eq!(request["projection"], "activity");
+            assert_eq!(request["after"], after);
+            assert!(request.get("thread").is_none());
+            if seq == 0 {
+                respond(stream, json!({"ok":false,"reason":"register"}).to_string())?;
+                continue;
+            }
+            let page = json!({"id":"remote","ok":true,"projection":"activity",
+                "more":false,"pending":false,"rows":[{"seq":seq,"kind":"note",
+                "text":"原样保留","call":"c","at":123000,"status":"done"}]});
+            respond(stream, page.to_string())?;
+        }
+        Ok(())
+    });
+    let mut history = History::new("remote".into(), View::Activity, 0);
+    assert!(history.poll(&client)?);
+    assert!(history.poll(&client).is_err());
+    assert_eq!(history.rows().len(), 1);
+    assert!(history.poll(&client)?);
+    assert_eq!(history.rows().iter().map(|r| r.seq).collect::<Vec<_>>(), [91, 754]);
+    relay.join().unwrap()
 }
 
 #[cfg(windows)]
@@ -1352,6 +1389,7 @@ fn lease(key: &str) -> wire::Lease {
         "22222222-2222-4222-8222-222222222222"
     };
     wire::Lease {
+        journal: None,
         resume: false,
         session_id: Some(format!("s-{key}")),
         call: wire::Call {

@@ -60,7 +60,7 @@ fn footer_stays_fixed_while_switching_directories_settings_and_connection() {
 }
 
 #[test]
-fn spinner_yields_the_right_edge_only_while_more_is_visible() {
+fn spinner_stays_in_its_column_when_the_menu_is_revealed() {
     for (width, scale) in [(664., 1.), (740., 1.25), (940., 1.5)] {
         let selected = "a";
         let (mut s, rx) = fixture();
@@ -80,7 +80,8 @@ fn spinner_yields_the_right_edge_only_while_more_is_visible() {
         settle(&mut rt);
         let shifted = rect(&rt, "session-spinner-c").unwrap();
         let [left, top, w, h] = rect(&rt, "session-more-c").unwrap();
-        assert!(shifted[0] < idle[0] && shifted[0] + shifted[2] < left);
+        assert_eq!(shifted, idle);
+        assert!(shifted[0] + shifted[2] < left);
         assert_eq!(rect(&rt, "session-spinner-b"), Some(main));
         rt.pointer_move(left + w / 2., top + h / 2.);
         settle(&mut rt);
@@ -127,7 +128,10 @@ fn selected_session_reserves_room_for_more_without_hover() {
         let [x, _, w, _] = rect(&rt, &format!("session-spinner-{selected}")).unwrap();
         let [left, ..] = rect(&rt, &format!("session-more-{selected}")).unwrap();
         assert!(x + w < left);
-        assert!(rect(&rt, &format!("session-spinner-{other}")).unwrap()[0] > x);
+        assert_eq!(
+            rect(&rt, &format!("session-spinner-{other}")).unwrap()[0],
+            x
+        );
     }
 }
 

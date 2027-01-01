@@ -19,6 +19,9 @@ function progressFixture(){
   window.fetch=async(url,init)=>{
     const packet=init.body&&JSON.parse(init.body);
     const id=init.headers["X-Rewire-Session"];
+    if(packet?.op==="web-journal"){
+      return {ok:true,json:async()=>({id,ok:true,projection:"activity",more:false,rows:[]})};
+    }
     if(packet?.op==="web-activity"){
       demo.reads.push({id,...packet});
       const after=demo.full?0:packet.after;
@@ -138,8 +141,9 @@ async function run(browser,engine,width,height,desktop=false){
     await page.evaluate(()=>{sample.control.paused=true;sample.control.currentCall.state="suspended";refresh()});
     await $("#phone-processing").waitFor({state:"hidden"});
     await tap("#show-calls");
+    assert.equal(await $("#call-queue [role=tab]").count(),desktop?3:0);
+    if(desktop)await tap("#journal-queue");
     assert.equal(await $("#queue-rows .phone-cancel").count(),1);
-    assert.equal(await $("#call-queue [role=tab]").count(),0);
     await tap("#hide-calls");
     await page.evaluate(()=>{sample.control.paused=false;sample.control.currentCall.state="running";refresh()});
     await tap(cancel);

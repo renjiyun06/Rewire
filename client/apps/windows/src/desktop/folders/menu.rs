@@ -85,6 +85,7 @@ pub(in crate::desktop) fn folder_row(
     f: &Folder,
     entry: &Entry,
     width: f32,
+    flags: overview::Flags,
 ) -> El {
     let open = !s.folders.folded.contains(&f.id);
     let left = indent(entry.depth, width);
@@ -111,14 +112,10 @@ pub(in crate::desktop) fn folder_row(
     } else {
         draggable(g, &f.id, &f.name, header)
     };
-    let header = if !open && entry.busy {
-        header.pr(SPACE_XS).child(
-            spinner(TYPE_UI, SUB)
-                .key(format!("folder-spinner-{}", f.id))
-                .help("正在处理"),
-        )
-    } else {
+    let header = if open {
         header
+    } else {
+        flags.decorate(header.pr(SPACE_XS), &format!("folder-{}", f.id))
     };
     let item = action_row(s, g, &f.id, &f.name, header, !open && entry.current);
     drop_row(s, g, &f.id, true, left, item)

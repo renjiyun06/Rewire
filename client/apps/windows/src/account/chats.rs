@@ -42,6 +42,12 @@ pub struct Line {
 #[derive(Serialize, Clone)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Query {
+    // The account worker owns the only authenticated transport. These
+    // acknowledgements never enter private chat history or node messages.
+    Overview {
+        seen: Vec<String>,
+        check: Vec<(String, String)>,
+    },
     List {
         revision: String,
     },
@@ -67,7 +73,21 @@ pub enum Query {
         request: String,
     },
 }
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ResultNote {
+    pub id: String,
+    pub at: i64,
+    pub failed: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct Overview {
+    pub unread: std::collections::HashMap<String, Vec<ResultNote>>,
+    pub confirmed: Vec<String>,
+}
+
 pub enum Reply {
+    Overview(Overview),
     Inbox(Inbox),
     Messages(History),
     Written(String),
@@ -116,8 +136,16 @@ impl Web {
             query,
         })
         .map_err(|_| Error::Invalid)?;
+        let api = if matches!(query, Query::Overview { .. }) {
+            if !active.user.owner {
+                return Err(Error::ReadOnly);
+            }
+            "web-account"
+        } else {
+            "web-chats"
+        };
         let mut r = self
-            .request("web-chats", &body, Some(&active.cookie))
+            .request(api, &body, Some(&active.cookie))
             .map_err(|_| Error::Network)?;
         match r.status().as_u16() {
             204 if matches!(query, Query::List { .. } | Query::Read { .. }) => {
@@ -138,6 +166,7 @@ impl Web {
             .read_to_vec()
             .map_err(|_| Error::Network)?;
         Ok(match query {
+            Query::Overview { .. } => Reply::Overview(decode(&body)?),
             Query::List { .. } => Reply::Inbox(decode(&body)?),
             Query::History { .. } => Reply::Messages(decode(&body)?),
             Query::Create { .. } | Query::Send { .. } => {

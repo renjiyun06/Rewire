@@ -5,11 +5,16 @@ Run install-web-users.st on cold boot. No snapshot, service restart or agent upd
 root := Smalltalk imageDirectory parent.
 tonel := root / 'server' / 'tonel'.
 access := RwMcpServer propertyAt: #webAccess ifAbsent: [ self error: 'Web accounts must be installed first' ].
+Smalltalk compiler evaluate: (root / 'server' / 'install-shared-files.st') contents.
 loader := MCPackageLoader new.
 definitions := TonelParser parseString: (tonel / 'Rewire-Web' / 'RwWebChats.class.st') contents.
 (Smalltalk globals includesKey: #RwWebChats) ifFalse: [ definitions first loadWithLoader: loader ].
 changes := definitions allButFirst asOrderedCollection.
-{ RwWebAccess -> #(pageFor: authorize:secure:peer:server: refreshInterfaceFrom: loadFrom:).
+{ RwSession -> #(overviewExcept:).
+  RwRelay -> #(register:agent:from: addProjectsTo: requestProject:owner:viewer:peer:
+      validProjectPage:for: forwardProject:producer:).
+  RwWebAccess -> #(pageFor: authorize:secure:peer:server: refreshInterfaceFrom: loadFrom:
+      overview:key:server: initializeOverview account:key:peer:server: download:key:peer:server:).
   RwHomePage -> #(chatLayout chatScript chatStyles script) } do: [ :spec | | cls source |
     cls := spec key.
     source := (tonel / cls package name / (cls name asString, '.class.st')) contents.
@@ -27,6 +32,7 @@ old := OrderedCollection new.
     old add: {behavior. def selector. behavior compiledMethodAt: def selector ifAbsent: [nil]}.
     behavior compile: def source classified: def category ].
   (Smalltalk globals at: #RwWebChats) installFrom: root.
+  access initializeOverview.
   access refreshInterfaceFrom: root ]
     on: Error do: [ :error |
         old reverseDo: [ :item |

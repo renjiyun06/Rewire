@@ -488,7 +488,7 @@ RwMcpServer >> start [
     http := (ZnServer on: self class port)
         bindingAddress: self class bindingAddress;
         maximumEntitySize: 1048576;
-        maximumNumberOfConcurrentConnections: 16;
+        maximumNumberOfConcurrentConnections: 64;
         delegate: self;
         yourself.
     self installReader.

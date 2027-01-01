@@ -10,6 +10,7 @@ pub enum Executor {
     #[default]
     Codex,
     Pi,
+    OpenCode,
 }
 impl Executor {
     fn codex(&self) -> bool {
@@ -19,6 +20,7 @@ impl Executor {
         match self {
             Self::Codex => "Codex",
             Self::Pi => "Pi",
+            Self::OpenCode => "OpenCode",
         }
     }
 }
